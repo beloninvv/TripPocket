@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -7,6 +7,12 @@ import { ModalHeader } from '../../src/components/ModalHeader';
 import { TripForm, TripFormValues } from '../../src/components/TripForm';
 import { deleteTrip, getTrip, updateTrip } from '../../src/repositories/tripsRepo';
 import { reconvertTripExpenses } from '../../src/services/currency';
+import { confirmAction, notify } from '../../src/components/feedback';
+import {
+  assertWriteIdentity,
+  captureWriteIdentity,
+} from '../../src/services/accountGuard';
+import { AccountIdentityMismatchError } from '../../src/sync/identity';
 import { Colors } from '../../src/theme';
 import { useTheme } from '../../src/theme/ThemeProvider';
 
@@ -36,33 +42,48 @@ export default function EditTripScreen() {
 
   async function onSubmit(values: TripFormValues) {
     if (!id) return;
-    await updateTrip(id, {
-      name: values.name,
-      baseCurrency: values.baseCurrency,
-      budget: values.budget,
-      startDate: values.startDate,
-      endDate: values.endDate,
-    });
-    // Сменили базовую валюту — приводим amount_base всех трат к новой базе
-    if (initial && values.baseCurrency !== initial.baseCurrency) {
-      await reconvertTripExpenses(id, values.baseCurrency);
+    const identity = captureWriteIdentity();
+    try {
+      assertWriteIdentity(identity);
+      await updateTrip(id, {
+        name: values.name,
+        baseCurrency: values.baseCurrency,
+        budget: values.budget,
+        startDate: values.startDate,
+        endDate: values.endDate,
+      });
+      // Сменили базовую валюту — приводим amount_base всех трат к новой базе
+      if (initial && values.baseCurrency !== initial.baseCurrency) {
+        await reconvertTripExpenses(id, values.baseCurrency);
+      }
+      router.back();
+    } catch (error) {
+      if (error instanceof AccountIdentityMismatchError) {
+        notify(t('account.changedDuringSave'));
+      } else {
+        notify(t('common.error'), error instanceof Error ? error.message : String(error));
+      }
     }
-    router.back();
   }
 
-  function onDelete() {
+  async function onDelete() {
     if (!id || !initial) return;
-    Alert.alert(initial.name, t('trips.deleteConfirm'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.delete'),
-        style: 'destructive',
-        onPress: async () => {
-          await deleteTrip(id);
-          router.back();
-        },
-      },
-    ]);
+    const ok = await confirmAction({
+      title: initial.name,
+      message: t('trips.deleteConfirm'),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      destructive: true,
+    });
+    if (!ok) return;
+    const identity = captureWriteIdentity();
+    try {
+      assertWriteIdentity(identity);
+      await deleteTrip(id);
+      router.back();
+    } catch (error) {
+      notify(t('common.error'), error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (

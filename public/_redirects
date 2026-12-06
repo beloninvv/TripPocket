@@ -1,0 +1,6 @@
+# Login is a real same-origin document, never the private SPA shell.
+/login /login/index.html 200
+/login/ /login/index.html 200
+
+# SPA fallback for the isolated application shell.
+/* /index.html 200

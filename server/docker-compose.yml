@@ -1,0 +1,29 @@
+name: trippocket-server-dev
+
+# Local, disposable development database only.
+# Bind is limited to loopback; never expose this port publicly.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: "no"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in server/.env}
+      TRIPPOCKET_MIGRATOR_PASSWORD: ${TRIPPOCKET_MIGRATOR_PASSWORD:?set TRIPPOCKET_MIGRATOR_PASSWORD in server/.env}
+      TRIPPOCKET_APP_PASSWORD: ${TRIPPOCKET_APP_PASSWORD:?set TRIPPOCKET_APP_PASSWORD in server/.env}
+    ports:
+      - "127.0.0.1:${TRIPPOCKET_DB_PORT:-55432}:5432"
+    volumes:
+      - trippocket_pgdata:/var/lib/postgresql/data
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    shm_size: 128mb
+
+volumes:
+  trippocket_pgdata:
+    name: trippocket_server_pgdata

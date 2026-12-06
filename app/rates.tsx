@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -21,6 +21,12 @@ import {
 } from '../src/repositories/ratesRepo';
 import { getSetting } from '../src/repositories/settingsRepo';
 import { fetchAndCacheRates } from '../src/services/currency';
+import { confirmAction, notify } from '../src/components/feedback';
+import {
+  assertWriteIdentity,
+  captureWriteIdentity,
+} from '../src/services/accountGuard';
+import { AccountIdentityMismatchError } from '../src/sync/identity';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../src/theme';
 import { useTheme } from '../src/theme/ThemeProvider';
 
@@ -95,48 +101,66 @@ export default function ManualRatesScreen() {
 
   async function onSave() {
     if (rate == null) return;
+    const identity = captureWriteIdentity();
     setSaving(true);
     try {
       // Пара в обе стороны: работает при любой базовой валюте поездки
+      assertWriteIdentity(identity);
       await setManualRate(paidCur, gotCur, rate);
+      assertWriteIdentity(identity);
       await setManualRate(gotCur, paidCur, 1 / rate);
       setPaid('');
       setGot('');
       await reload();
       const pair = `${gotCur} ↔ ${paidCur}`;
-      Alert.alert(t('rates.savedTitle'), t('rates.recalcAsk', { pair }), [
-        { text: t('rates.recalcNo'), style: 'cancel' },
-        {
-          text: t('rates.recalcYes'),
-          onPress: async () => {
-            const home = (await getSetting('base_currency')) || 'RUB';
-            const n1 = await repriceTransactions(paidCur, gotCur, rate!, home);
-            const n2 = await repriceTransactions(gotCur, paidCur, 1 / rate!, home);
-            Alert.alert('', t('rates.recalcDone', { count: n1 + n2 }));
-          },
-        },
-      ]);
+      const recalc = await confirmAction({
+        title: t('rates.savedTitle'),
+        message: t('rates.recalcAsk', { pair }),
+        confirmLabel: t('rates.recalcYes'),
+        cancelLabel: t('rates.recalcNo'),
+      });
+      if (recalc) {
+        assertWriteIdentity(identity);
+        const home = (await getSetting('base_currency')) || 'RUB';
+        // The account can change while rates are fetched; fetchAndCacheRates
+        // checks its own identity before caching.
+        assertWriteIdentity(identity);
+        const n1 = await repriceTransactions(paidCur, gotCur, rate, home);
+        assertWriteIdentity(identity);
+        const n2 = await repriceTransactions(gotCur, paidCur, 1 / rate, home);
+        notify(t('rates.recalcDone', { count: n1 + n2 }));
+      }
+    } catch (error) {
+      if (error instanceof AccountIdentityMismatchError) {
+        notify(t('account.changedDuringSave'));
+      } else {
+        notify(t('common.error'), error instanceof Error ? error.message : String(error));
+      }
     } finally {
       setSaving(false);
     }
   }
 
-  function onRemove(row: RateRow) {
+  async function onRemove(row: RateRow) {
     const pair = `${row.currency} ↔ ${row.base}`;
-    Alert.alert('', t('rates.removeConfirm', { pair }), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.delete'),
-        style: 'destructive',
-        onPress: async () => {
-          await clearManualRate(row.base, row.currency);
-          // Возвращаем авто-курсы из API (офлайн — подтянутся позже)
-          fetchAndCacheRates(row.base).catch(() => {});
-          fetchAndCacheRates(row.currency).catch(() => {});
-          await reload();
-        },
-      },
-    ]);
+    const ok = await confirmAction({
+      message: t('rates.removeConfirm', { pair }),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      destructive: true,
+    });
+    if (!ok) return;
+    const identity = captureWriteIdentity();
+    try {
+      assertWriteIdentity(identity);
+      await clearManualRate(row.base, row.currency);
+      // Возвращаем авто-курсы из API (офлайн — подтянутся позже)
+      fetchAndCacheRates(row.base).catch(() => {});
+      fetchAndCacheRates(row.currency).catch(() => {});
+      await reload();
+    } catch (error) {
+      notify(t('common.error'), error instanceof Error ? error.message : String(error));
+    }
   }
 
   if (!paidCur) return <View style={styles.container} />;

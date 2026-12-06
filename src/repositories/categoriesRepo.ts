@@ -2,6 +2,7 @@ import { getDb } from '../db';
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { CategoryRow, TransactionType } from '../db/types';
 import { uuid } from '../lib/id';
+import { runSerialized, serializedTransaction, type SyncDatabase } from '../sync/db';
 
 export async function listCategories(kind?: TransactionType): Promise<CategoryRow[]> {
   const where = ['user_id = ?'];
@@ -26,38 +27,42 @@ export async function addCategory(
   opts?: { icon?: string; kind?: TransactionType; sphereId?: string | null }
 ): Promise<string> {
   const id = uuid();
-  const order = await nextSortOrder();
-  await getDb().runAsync(
-    `INSERT INTO categories (id, user_id, name, icon, is_default, sort_order, kind, sphere_id)
-     VALUES (?, ?, ?, ?, 0, ?, ?, ?)`,
-    [
-      id,
-      LOCAL_USER_ID,
-      name.trim(),
-      opts?.icon ?? null,
-      order,
-      opts?.kind ?? 'expense',
-      opts?.sphereId ?? null,
-    ]
-  );
+  const db = getDb();
+  await serializedTransaction(db, async (tx) => {
+    const db = tx;
+    const order = await nextSortOrder(db);
+    await db.runAsync(
+      `INSERT INTO categories (id, user_id, name, icon, is_default, sort_order, kind, sphere_id)
+       VALUES (?, ?, ?, ?, 0, ?, ?, ?)`,
+      [
+        id,
+        LOCAL_USER_ID,
+        name.trim(),
+        opts?.icon ?? null,
+        order,
+        opts?.kind ?? 'expense',
+        opts?.sphereId ?? null,
+      ]
+    );
+  });
   return id;
 }
 
 export async function renameCategory(id: string, name: string): Promise<void> {
-  await getDb().runAsync('UPDATE categories SET name = ? WHERE id = ?', [name.trim(), id]);
+  await runSerialized(getDb(), 'UPDATE categories SET name = ? WHERE id = ?', [name.trim(), id]);
 }
 
 export async function setCategorySphere(id: string, sphereId: string | null): Promise<void> {
-  await getDb().runAsync('UPDATE categories SET sphere_id = ? WHERE id = ?', [sphereId, id]);
+  await runSerialized(getDb(), 'UPDATE categories SET sphere_id = ? WHERE id = ?', [sphereId, id]);
 }
 
 /** Удаляет категорию. UI перед этим проверяет, что по ней нет записей. */
 export async function deleteCategory(id: string): Promise<void> {
-  await getDb().runAsync('DELETE FROM categories WHERE id = ?', [id]);
+  await runSerialized(getDb(), 'DELETE FROM categories WHERE id = ?', [id]);
 }
 
-async function nextSortOrder(): Promise<number> {
-  const row = await getDb().getFirstAsync<{ max: number | null }>(
+async function nextSortOrder(db: SyncDatabase = getDb() as unknown as SyncDatabase): Promise<number> {
+  const row = await db.getFirstAsync<{ max: number | null }>(
     'SELECT MAX(sort_order) AS max FROM categories WHERE user_id = ?',
     [LOCAL_USER_ID]
   );

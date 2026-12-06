@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -9,6 +9,12 @@ import { ModalHeader } from '../../src/components/ModalHeader';
 import { TextField } from '../../src/components/TextField';
 import { evalExpression } from '../../src/lib/calc';
 import { createFund, deleteFund, getFund, updateFund } from '../../src/repositories/fundsRepo';
+import { confirmAction, notify } from '../../src/components/feedback';
+import {
+  assertWriteIdentity,
+  captureWriteIdentity,
+} from '../../src/services/accountGuard';
+import { AccountIdentityMismatchError } from '../../src/sync/identity';
 import { Colors, spacing } from '../../src/theme';
 import { useTheme } from '../../src/theme/ThemeProvider';
 
@@ -41,6 +47,7 @@ export default function EditFundScreen() {
 
   async function onSave() {
     if (!canSave) return;
+    const identity = captureWriteIdentity();
     setSaving(true);
     try {
       const values = {
@@ -49,27 +56,39 @@ export default function EditFundScreen() {
         goal: positive(goal),
         targetDate,
       };
+      assertWriteIdentity(identity);
       if (id) await updateFund(id, values);
       else await createFund(values);
       router.back();
+    } catch (error) {
+      if (error instanceof AccountIdentityMismatchError) {
+        notify(t('account.changedDuringSave'));
+      } else {
+        notify(t('common.error'), error instanceof Error ? error.message : String(error));
+      }
     } finally {
       setSaving(false);
     }
   }
 
-  function onDelete() {
+  async function onDelete() {
     if (!id) return;
-    Alert.alert(name, t('funds.deleteConfirm'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.delete'),
-        style: 'destructive',
-        onPress: async () => {
-          await deleteFund(id);
-          router.dismissAll();
-        },
-      },
-    ]);
+    const ok = await confirmAction({
+      title: name,
+      message: t('funds.deleteConfirm'),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      destructive: true,
+    });
+    if (!ok) return;
+    const identity = captureWriteIdentity();
+    try {
+      assertWriteIdentity(identity);
+      await deleteFund(id);
+      router.dismissAll();
+    } catch (error) {
+      notify(t('common.error'), error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (

@@ -1,0 +1,1200 @@
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import type { FastifyInstance } from 'fastify';
+import type { Pool, QueryResultRow } from 'pg';
+import { buildApp } from '../../src/app.js';
+import type { Mailer, OtpMessage } from '../../src/auth/mailer.js';
+import { parseEnv } from '../../src/config/env.js';
+import { runMigrations } from '../../src/db/migrate.js';
+import { createPool } from '../../src/db/pool.js';
+import { withTenant } from '../../src/db/tenant.js';
+import { assertDisposableTestDatabase } from '../helpers/test-database.js';
+
+const migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+const runtimeUrl = process.env.TEST_DATABASE_URL;
+
+const skip =
+  migrationUrl?.trim() || runtimeUrl?.trim()
+    ? false
+    : 'Set TEST_MIGRATION_DATABASE_URL and TEST_DATABASE_URL to run database integration tests';
+
+class FakeMailer implements Mailer {
+  messages: OtpMessage[] = [];
+
+  async sendOtp(message: OtpMessage): Promise<void> {
+    this.messages.push(message);
+  }
+}
+
+type PushResult = {
+  results: Array<{
+    operationId: string;
+    entity: string;
+    key: string;
+    kind: 'put' | 'delete';
+    version: string;
+    replayed: boolean;
+  }>;
+  cursor: string;
+};
+
+type PullResult = {
+  changes: Array<{
+    cursor: string;
+    entity: string;
+    key: string;
+    kind: 'put' | 'delete';
+    version: string;
+    data: Record<string, unknown> | null;
+  }>;
+  nextCursor: string;
+  hasMore: boolean;
+};
+
+type Operation = Record<string, unknown>;
+
+function cookiesFrom(headers: Record<string, unknown>): string {
+  const raw = headers['set-cookie'];
+  const values = Array.isArray(raw) ? raw : raw !== undefined ? [raw] : [];
+  return values.map((value) => String(value).split(';')[0]).join('; ');
+}
+
+function put(
+  operationId: string,
+  entity: string,
+  key: string,
+  baseVersion: string,
+  data: Record<string, unknown>
+): Operation {
+  return { operationId, entity, key, kind: 'put', baseVersion, data };
+}
+
+function del(
+  operationId: string,
+  entity: string,
+  key: string,
+  baseVersion: string
+): Operation {
+  return { operationId, entity, key, kind: 'delete', baseVersion };
+}
+
+const sphere = (name: string, overrides: Record<string, unknown> = {}) => ({
+  name,
+  icon: null,
+  monthly_limit: null,
+  daily_limit: null,
+  is_default: false,
+  sort_order: 0,
+  ...overrides,
+});
+
+const category = (name: string, overrides: Record<string, unknown> = {}) => ({
+  name,
+  icon: null,
+  is_default: false,
+  sort_order: 0,
+  kind: 'expense',
+  sphere_id: null,
+  ...overrides,
+});
+
+const transaction = (categoryId: string, overrides: Record<string, unknown> = {}) => ({
+  type: 'expense',
+  amount: '10.00',
+  currency: 'RUB',
+  amount_home: '10.00',
+  rate_home: '1.0',
+  amount_base: null,
+  rate_used: null,
+  category_id: categoryId,
+  sphere_id: null,
+  trip_id: null,
+  note: null,
+  one_time: false,
+  spent_at: 1_700_000_000_000,
+  created_at: 1_700_000_000_000,
+  ...overrides,
+});
+
+const TABLES = [
+  'sync_operations',
+  'sync_journal',
+  'sync_records',
+  'sync_state',
+  'otp_send_events',
+  'otp_verify_events',
+  'allowed_emails',
+  '"session"',
+  'account',
+  'verification',
+  '"rateLimit"',
+  '"user"',
+  'spheres',
+  'categories',
+  'trips',
+  'transactions',
+  'templates',
+  'rates',
+  'funds',
+  'fund_entries',
+  'settings',
+].join(', ');
+
+describe('sync protocol integration', { skip }, () => {
+  let admin: Pool;
+  let runtime: Pool;
+  let app: FastifyInstance;
+  const mailer = new FakeMailer();
+  let env: ReturnType<typeof parseEnv>;
+  let ownerSequence = 0;
+  // The sync routes require the client account assertion header. Tests map a
+  // session cookie back to the owner the client file is bound to.
+  const ownerByCookie = new Map<string, string>();
+
+  before(async () => {
+    const targets = assertDisposableTestDatabase(runtimeUrl, migrationUrl);
+
+    await runMigrations({
+      connectionString: targets.migrationUrl,
+      sslMode: 'disable',
+      sslCaPath: null,
+    });
+
+    admin = createPool({
+      connectionString: targets.migrationUrl,
+      sslMode: 'disable',
+      sslCaPath: null,
+      max: 4,
+      connectionTimeoutMs: 5_000,
+      statementTimeoutMs: 10_000,
+      applicationName: 'trippocket-sync-integration-admin',
+    });
+    runtime = createPool({
+      connectionString: targets.runtimeUrl,
+      sslMode: 'disable',
+      sslCaPath: null,
+      max: 16,
+      connectionTimeoutMs: 5_000,
+      statementTimeoutMs: 15_000,
+      applicationName: 'trippocket-sync-integration-runtime',
+    });
+
+    await admin.query(`TRUNCATE TABLE ${TABLES} RESTART IDENTITY CASCADE`);
+
+    env = parseEnv({
+      NODE_ENV: 'test',
+      AUTH_TEST_MODE: 'true',
+      PUBLIC_ORIGIN: 'http://localhost:8787',
+      DATABASE_URL: runtimeUrl,
+      BETTER_AUTH_SECRET: 'sync-integration-secret-with-enough-entropy-1234567890',
+      OTP_MIN_RESPONSE_MS: '0',
+      OTP_COOLDOWN_SECONDS: '0',
+      SYNC_HTTP_OWNER_LIMIT: '100000',
+      SYNC_HTTP_GLOBAL_LIMIT: '100000',
+      SYNC_HTTP_MAX_INFLIGHT_PER_OWNER: '32',
+      SYNC_HTTP_MAX_INFLIGHT: '128',
+      SYNC_HTTP_MAX_TRACKED_OWNERS: '1024',
+    });
+
+    const built = await buildApp({ env, pool: runtime, mailer, turnstile: null });
+    app = built.app;
+    await app.ready();
+  });
+
+  after(async () => {
+    if (app) await app.close();
+    if (admin) await admin.end();
+    if (runtime) await runtime.end();
+  });
+
+  async function waitForMessage(email: string, fromIndex: number): Promise<OtpMessage> {
+    const deadline = Date.now() + 3_000;
+    while (Date.now() < deadline) {
+      const message = mailer.messages.slice(fromIndex).find((item) => item.email === email);
+      if (message) return message;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`No OTP message for ${email}`);
+  }
+
+  async function newOwner(label: string): Promise<{ ownerId: string; cookie: string }> {
+    ownerSequence += 1;
+    const email = `sync-${label}-${ownerSequence}@example.com`;
+    await admin.query(
+      'INSERT INTO allowed_emails (email) VALUES ($1) ON CONFLICT (email) DO NOTHING',
+      [email]
+    );
+
+    const beforeMessages = mailer.messages.length;
+    const request = await app.inject({
+      method: 'POST',
+      url: '/api/otp/request',
+      headers: { origin: env.publicOrigin },
+      payload: { email },
+    });
+    assert.equal(request.statusCode, 202);
+
+    const message = await waitForMessage(email, beforeMessages);
+    const verify = await app.inject({
+      method: 'POST',
+      url: '/api/otp/verify',
+      headers: { origin: env.publicOrigin },
+      payload: { email, otp: message.otp },
+    });
+    assert.equal(verify.statusCode, 200);
+    const cookie = cookiesFrom(verify.headers);
+    assert.ok(cookie.includes('session_token'));
+
+    const me = await app.inject({
+      method: 'GET',
+      url: '/api/me',
+      headers: { cookie },
+    });
+    assert.equal(me.statusCode, 200);
+    const ownerId = me.json().user.id as string;
+    ownerByCookie.set(cookie, ownerId);
+    return { ownerId, cookie };
+  }
+
+  function ownerHeader(cookie: string): string {
+    const ownerId = ownerByCookie.get(cookie);
+    assert.ok(ownerId, 'test session has no bound owner');
+    return ownerId;
+  }
+
+  async function push(cookie: string, operations: Operation[]) {
+    return app.inject({
+      method: 'POST',
+      url: '/api/sync/push',
+      headers: {
+        cookie,
+        origin: env.publicOrigin,
+        'x-trippocket-owner': ownerHeader(cookie),
+      },
+      payload: { operations },
+    });
+  }
+
+  async function pull(cookie: string, cursor = '0', limit = 100) {
+    return app.inject({
+      method: 'GET',
+      url: `/api/sync/pull?cursor=${encodeURIComponent(cursor)}&limit=${limit}`,
+      headers: { cookie, 'x-trippocket-owner': ownerHeader(cookie) },
+    });
+  }
+
+  async function tenantQuery<T extends QueryResultRow>(
+    ownerId: string,
+    sql: string,
+    params: unknown[] = []
+  ) {
+    return withTenant(runtime, ownerId, (client) => client.query<T>(sql, params));
+  }
+
+  function pushBody(response: { json: () => unknown }): PushResult {
+    return response.json() as PushResult;
+  }
+
+  function pullBody(response: { json: () => unknown }): PullResult {
+    return response.json() as PullResult;
+  }
+
+  it('roundtrips all nine entities and preserves decimals and timestamps', async () => {
+    const { ownerId, cookie } = await newOwner('roundtrip');
+    const operations = [
+      put('rt-sphere', 'spheres', 'sphere_travel', '0', sphere('Travel', {
+        icon: 'airplane-outline',
+        daily_limit: '2000',
+        is_default: true,
+      })),
+      put('rt-category', 'categories', 'default_food', '0', category('food', {
+        icon: 'restaurant-outline',
+        is_default: true,
+        sphere_id: 'sphere_travel',
+      })),
+      put('rt-trip', 'trips', 'trip_1', '0', {
+        name: 'Trip',
+        base_currency: 'RUB',
+        budget: '100000.00',
+        start_date: 1_700_000_000_000,
+        end_date: 1_700_086_400_000,
+        created_at: 1_700_000_000_000,
+      }),
+      put('rt-tx', 'transactions', 'tx_1', '0', transaction('default_food', {
+        amount: '12345678901234567890.123456789',
+        amount_home: '1.2300',
+        rate_home: '0.000000000123456789',
+        amount_base: '0',
+        rate_used: null,
+        sphere_id: 'sphere_travel',
+        trip_id: 'trip_1',
+        note: 'lunch',
+        spent_at: 9_007_199_254_740_991,
+      })),
+      put('rt-template', 'templates', 'tpl_1', '0', {
+        name: 'Coffee',
+        amount: '350.50',
+        currency: 'RUB',
+        category_id: 'default_food',
+        note: null,
+        sort_order: 1,
+      }),
+      put('rt-rate', 'rates', 'USD:EUR', '0', {
+        rate: '0.92',
+        updated_at: 1_700_000_000_000,
+        manual: true,
+      }),
+      put('rt-fund', 'funds', 'fund_1', '0', {
+        name: 'Japan',
+        currency: 'RUB',
+        budget: '500000',
+        goal: '300000',
+        target_date: null,
+        created_at: 1_700_000_000_000,
+      }),
+      put('rt-entry', 'fund_entries', 'fe_1', '0', {
+        fund_id: 'fund_1',
+        type: 'deposit',
+        amount: '10000',
+        source: 'me',
+        note: null,
+        spent_at: 1_700_000_000_000,
+        created_at: 1_700_000_000_000,
+      }),
+      put('rt-setting', 'settings', 'language', '0', { value: 'en' }),
+    ];
+
+    const pushed = await push(cookie, operations);
+    assert.equal(pushed.statusCode, 200);
+    const pushedBody = pushBody(pushed);
+    assert.equal(pushedBody.results.length, 9);
+    assert.ok(pushedBody.results.every((result) => result.version === '1'));
+    assert.equal(pushedBody.cursor, '9');
+
+    const pulled = await pull(cookie, '0', 100);
+    assert.equal(pulled.statusCode, 200);
+    const pulledBody = pullBody(pulled);
+    assert.equal(pulledBody.changes.length, 9);
+    assert.equal(pulledBody.nextCursor, '9');
+    assert.equal(pulledBody.hasMore, false);
+
+    const byKey = new Map(pulledBody.changes.map((change) => [`${change.entity}:${change.key}`, change]));
+    assert.deepEqual(byKey.get('transactions:tx_1')?.data, transaction('default_food', {
+      amount: '12345678901234567890.123456789',
+      amount_home: '1.2300',
+      rate_home: '0.000000000123456789',
+      amount_base: '0',
+      rate_used: null,
+      sphere_id: 'sphere_travel',
+      trip_id: 'trip_1',
+      note: 'lunch',
+      spent_at: 9_007_199_254_740_991,
+    }));
+    assert.deepEqual(byKey.get('rates:USD:EUR')?.data, {
+      rate: '0.92',
+      updated_at: 1_700_000_000_000,
+      manual: true,
+    });
+    assert.deepEqual(byKey.get('settings:language')?.data, { value: 'en' });
+
+    const stored = await tenantQuery<{
+      amount: string;
+      amount_home: string;
+      rate_home: string;
+      amount_base: string;
+      rate_used: string | null;
+      spent_at: string;
+      one_time: number;
+    }>(
+      ownerId,
+      `SELECT amount::text AS amount, amount_home::text AS amount_home,
+              rate_home::text AS rate_home, amount_base::text AS amount_base,
+              rate_used::text AS rate_used, spent_at::text AS spent_at, one_time
+         FROM transactions WHERE owner_id = $1 AND id = 'tx_1'`,
+      [ownerId]
+    );
+    assert.equal(stored.rows[0]?.amount, '12345678901234567890.123456789');
+    assert.equal(stored.rows[0]?.amount_home, '1.2300');
+    assert.equal(stored.rows[0]?.rate_home, '0.000000000123456789');
+    // Zero is preserved as zero and null is not coerced to zero.
+    assert.equal(stored.rows[0]?.amount_base, '0');
+    assert.equal(stored.rows[0]?.rate_used, null);
+    assert.equal(stored.rows[0]?.spent_at, '9007199254740991');
+    assert.equal(stored.rows[0]?.one_time, 0);
+
+    const defaultFlag = await tenantQuery<{ is_default: number }>(
+      ownerId,
+      'SELECT is_default FROM spheres WHERE owner_id = $1 AND id = $2',
+      [ownerId, 'sphere_travel']
+    );
+    assert.equal(defaultFlag.rows[0]?.is_default, 1);
+
+    // A later update is appended after the initial page cursor.
+    const updated = await push(cookie, [
+      put('rt-tx-update', 'transactions', 'tx_1', '1', transaction('default_food', {
+        amount: '12345678901234567890.123456789',
+        amount_home: '1.2300',
+        rate_home: '0.000000000123456789',
+        amount_base: '0',
+        rate_used: null,
+        sphere_id: 'sphere_travel',
+        trip_id: 'trip_1',
+        note: 'dinner',
+        spent_at: 9_007_199_254_740_991,
+      })),
+    ]);
+    assert.equal(updated.statusCode, 200);
+    assert.equal(pushBody(updated).results[0]?.version, '2');
+    assert.equal(pushBody(updated).cursor, '10');
+
+    const nextPage = pullBody(await pull(cookie, '9', 100));
+    assert.equal(nextPage.changes.length, 1);
+    assert.equal(nextPage.changes[0]?.kind, 'put');
+    assert.equal(nextPage.changes[0]?.version, '2');
+    assert.equal(nextPage.changes[0]?.data?.note, 'dinner');
+
+    const deleted = await push(cookie, [del('rt-template-delete', 'templates', 'tpl_1', '1')]);
+    assert.equal(deleted.statusCode, 200);
+    assert.equal(pushBody(deleted).results[0]?.version, '2');
+    const afterDelete = pullBody(await pull(cookie, '10', 100));
+    assert.equal(afterDelete.changes.length, 1);
+    assert.equal(afterDelete.changes[0]?.kind, 'delete');
+    assert.equal(afterDelete.changes[0]?.data, null);
+    const templateRows = await tenantQuery<{ count: string }>(
+      ownerId,
+      'SELECT count(*)::text AS count FROM templates WHERE owner_id = $1',
+      [ownerId]
+    );
+    assert.equal(templateRows.rows[0]?.count, '0');
+  });
+
+  it('isolates owners with identical default ids and rejects forged ownership and foreign links', async () => {
+    const a = await newOwner('owner-a');
+    const b = await newOwner('owner-b');
+
+    const aPush = await push(a.cookie, [
+      put('a-sphere', 'spheres', 'sphere_travel', '0', sphere('Travel')),
+      put('a-category', 'categories', 'default_food', '0', category('food', {
+        sphere_id: 'sphere_travel',
+      })),
+    ]);
+    assert.equal(aPush.statusCode, 200);
+
+    const bPush = await push(b.cookie, [
+      put('b-sphere', 'spheres', 'sphere_travel', '0', sphere('B Travel')),
+      put('b-category', 'categories', 'default_food', '0', category('b food', {
+        sphere_id: 'sphere_travel',
+      })),
+    ]);
+    assert.equal(bPush.statusCode, 200);
+
+    const aPull = pullBody(await pull(a.cookie));
+    const bPull = pullBody(await pull(b.cookie));
+    assert.equal(aPull.changes.length, 2);
+    assert.equal(bPull.changes.length, 2);
+    assert.equal(
+      aPull.changes.find((change) => change.entity === 'spheres')?.data?.name,
+      'Travel'
+    );
+    assert.equal(
+      bPull.changes.find((change) => change.entity === 'spheres')?.data?.name,
+      'B Travel'
+    );
+
+    // The same composite rates key and settings key must stay owner-scoped.
+    const aRate = await push(a.cookie, [
+      put('a-rate', 'rates', 'USD:EUR', '0', {
+        rate: '0.90',
+        updated_at: 1_700_000_000_000,
+        manual: true,
+      }),
+      put('a-language', 'settings', 'language', '0', { value: 'en' }),
+    ]);
+    const bRate = await push(b.cookie, [
+      put('b-rate', 'rates', 'USD:EUR', '0', {
+        rate: '0.80',
+        updated_at: 1_700_000_000_001,
+        manual: false,
+      }),
+      put('b-language', 'settings', 'language', '0', { value: 'ru' }),
+    ]);
+    assert.equal(aRate.statusCode, 200);
+    assert.equal(bRate.statusCode, 200);
+
+    const aScoped = pullBody(await pull(a.cookie));
+    const bScoped = pullBody(await pull(b.cookie));
+    const aRateChange = aScoped.changes.find(
+      (change) => change.entity === 'rates' && change.key === 'USD:EUR'
+    );
+    const bRateChange = bScoped.changes.find(
+      (change) => change.entity === 'rates' && change.key === 'USD:EUR'
+    );
+    assert.equal(aRateChange?.data?.rate, '0.90');
+    assert.equal(bRateChange?.data?.rate, '0.80');
+    assert.equal(
+      aScoped.changes.find((change) => change.entity === 'settings')?.data?.value,
+      'en'
+    );
+    assert.equal(
+      bScoped.changes.find((change) => change.entity === 'settings')?.data?.value,
+      'ru'
+    );
+
+    const beforeForge = bScoped.changes.length;
+    const forgedOwner = await push(b.cookie, [
+      put('b-forged-owner', 'spheres', 'sphere_forged', '0', {
+        ...sphere('Forged'),
+        owner_id: a.ownerId,
+      }),
+    ]);
+    assert.equal(forgedOwner.statusCode, 400);
+
+    const forgedTopLevel = await app.inject({
+      method: 'POST',
+      url: '/api/sync/push',
+      headers: {
+        cookie: b.cookie,
+        origin: env.publicOrigin,
+        'x-trippocket-owner': ownerHeader(b.cookie),
+      },
+      payload: {
+        operations: [
+          {
+            ...put('b-forged-top', 'spheres', 'sphere_forged_top', '0', sphere('Forged')),
+            ownerId: a.ownerId,
+          },
+        ],
+      },
+    });
+    assert.equal(forgedTopLevel.statusCode, 400);
+
+    const foreignLink = await push(b.cookie, [
+      put('b-foreign-link', 'transactions', 'tx_foreign', '0', transaction('a-category')),
+    ]);
+    assert.equal(foreignLink.statusCode, 409);
+    assert.equal(foreignLink.json().error, 'DEPENDENCY_CONFLICT');
+
+    const bAfterFailures = pullBody(await pull(b.cookie));
+    assert.equal(bAfterFailures.changes.length, beforeForge);
+
+    const ownCategory = await push(b.cookie, [
+      put('b-own-category', 'categories', 'cat_b', '0', category('B category')),
+      put('b-own-tx', 'transactions', 'tx_b', '0', transaction('cat_b')),
+    ]);
+    assert.equal(ownCategory.statusCode, 200);
+
+    const aAfter = pullBody(await pull(a.cookie));
+    assert.equal(aAfter.changes.length, 4);
+    const aCategory = await tenantQuery<{ name: string }>(
+      a.ownerId,
+      'SELECT name FROM categories WHERE owner_id = $1 AND id = $2',
+      [a.ownerId, 'default_food']
+    );
+    assert.equal(aCategory.rows[0]?.name, 'food');
+  });
+
+  it('makes retries durable and rejects a reused operation id with a different payload', async () => {
+    const { ownerId, cookie } = await newOwner('idempotency');
+    const operation = put('idem-create', 'spheres', 'sphere_idem', '0', sphere('Idem'));
+
+    const first = await push(cookie, [operation]);
+    assert.equal(first.statusCode, 200);
+    const firstBody = pushBody(first);
+    assert.equal(firstBody.results[0]?.version, '1');
+    assert.equal(firstBody.results[0]?.replayed, false);
+    assert.equal(firstBody.cursor, '1');
+
+    const retry = await push(cookie, [operation]);
+    assert.equal(retry.statusCode, 200);
+    const retryBody = pushBody(retry);
+    assert.equal(retryBody.results[0]?.version, '1');
+    assert.equal(retryBody.results[0]?.replayed, true);
+    assert.equal(retryBody.cursor, '1');
+
+    const afterRetry = pullBody(await pull(cookie));
+    assert.equal(afterRetry.changes.length, 1);
+
+    const differentPayload = await push(cookie, [
+      put('idem-create', 'spheres', 'sphere_idem', '0', sphere('Changed')),
+    ]);
+    assert.equal(differentPayload.statusCode, 409);
+    assert.equal(differentPayload.json().error, 'IDEMPOTENCY_CONFLICT');
+    const stored = await tenantQuery<{ name: string }>(
+      ownerId,
+      'SELECT name FROM spheres WHERE owner_id = $1 AND id = $2',
+      [ownerId, 'sphere_idem']
+    );
+    assert.equal(stored.rows[0]?.name, 'Idem');
+    assert.equal(pullBody(await pull(cookie)).changes.length, 1);
+
+    const duplicateBatch = await push(cookie, [
+      put('duplicate-op', 'spheres', 'sphere_dupe_a', '0', sphere('A')),
+      put('duplicate-op', 'spheres', 'sphere_dupe_b', '0', sphere('B')),
+    ]);
+    assert.equal(duplicateBatch.statusCode, 400);
+    assert.equal(duplicateBatch.json().error, 'DUPLICATE_OPERATION_ID');
+    assert.equal(pullBody(await pull(cookie)).changes.length, 1);
+  });
+
+  it('rolls back every new operation when one operation in the batch conflicts', async () => {
+    const { ownerId, cookie } = await newOwner('rollback');
+    const batch = await push(cookie, [
+      put('rb-create', 'spheres', 'sphere_rb', '0', sphere('Created')),
+      put('rb-stale', 'spheres', 'sphere_rb', '0', sphere('Stale')),
+    ]);
+    assert.equal(batch.statusCode, 409);
+    assert.equal(batch.json().error, 'SYNC_CONFLICT');
+    assert.equal(batch.json().operationId, 'rb-stale');
+
+    assert.equal(pullBody(await pull(cookie)).changes.length, 0);
+    const rows = await tenantQuery<{ count: string }>(
+      ownerId,
+      'SELECT count(*)::text AS count FROM spheres WHERE owner_id = $1',
+      [ownerId]
+    );
+    assert.equal(rows.rows[0]?.count, '0');
+
+    // The rolled-back operation id was not recorded, so a clean retry works.
+    const retry = await push(cookie, [put('rb-create', 'spheres', 'sphere_rb', '0', sphere('Created'))]);
+    assert.equal(retry.statusCode, 200);
+    assert.equal(pushBody(retry).results[0]?.version, '1');
+
+    const missingCategory = await push(cookie, [
+      put('rb-create-2', 'spheres', 'sphere_rb_2', '0', sphere('Second')),
+      put('rb-bad-tx', 'transactions', 'tx_rb', '0', transaction('missing_category')),
+    ]);
+    assert.equal(missingCategory.statusCode, 409);
+    assert.equal(missingCategory.json().error, 'DEPENDENCY_CONFLICT');
+    const spheres = await tenantQuery<{ count: string }>(
+      ownerId,
+      'SELECT count(*)::text AS count FROM spheres WHERE owner_id = $1',
+      [ownerId]
+    );
+    assert.equal(spheres.rows[0]?.count, '1');
+  });
+
+  it('enforces CAS versions, stale conflicts and explicit tombstone resurrection', async () => {
+    const { ownerId, cookie } = await newOwner('cas');
+    const created = await push(cookie, [put('cas-create', 'spheres', 'sphere_cas', '0', sphere('One'))]);
+    assert.equal(created.statusCode, 200);
+
+    const updated = await push(cookie, [put('cas-update', 'spheres', 'sphere_cas', '1', sphere('Two'))]);
+    assert.equal(updated.statusCode, 200);
+    assert.equal(pushBody(updated).results[0]?.version, '2');
+
+    const stale = await push(cookie, [put('cas-stale', 'spheres', 'sphere_cas', '1', sphere('Stale'))]);
+    assert.equal(stale.statusCode, 409);
+    assert.deepEqual(stale.json(), {
+      error: 'SYNC_CONFLICT',
+      operationId: 'cas-stale',
+      entity: 'spheres',
+      key: 'sphere_cas',
+      currentVersion: '2',
+      deleted: false,
+      data: sphere('Two'),
+    });
+
+    const deleted = await push(cookie, [del('cas-delete', 'spheres', 'sphere_cas', '2')]);
+    assert.equal(deleted.statusCode, 200);
+    assert.equal(pushBody(deleted).results[0]?.version, '3');
+
+    const staleAfterDelete = await push(cookie, [
+      put('cas-old-write', 'spheres', 'sphere_cas', '1', sphere('Old')),
+    ]);
+    assert.equal(staleAfterDelete.statusCode, 409);
+    assert.deepEqual(staleAfterDelete.json(), {
+      error: 'SYNC_CONFLICT',
+      operationId: 'cas-old-write',
+      entity: 'spheres',
+      key: 'sphere_cas',
+      currentVersion: '3',
+      deleted: true,
+      data: null,
+    });
+
+    const wrongRestore = await push(cookie, [
+      put('cas-wrong-restore', 'spheres', 'sphere_cas', '2', sphere('Restored')),
+    ]);
+    assert.equal(wrongRestore.statusCode, 409);
+    assert.equal(wrongRestore.json().currentVersion, '3');
+
+    const restored = await push(cookie, [
+      put('cas-restore', 'spheres', 'sphere_cas', '3', sphere('Restored')),
+    ]);
+    assert.equal(restored.statusCode, 200);
+    assert.equal(pushBody(restored).results[0]?.version, '4');
+    const rows = await tenantQuery<{ name: string }>(
+      ownerId,
+      'SELECT name FROM spheres WHERE owner_id = $1 AND id = $2',
+      [ownerId, 'sphere_cas']
+    );
+    assert.equal(rows.rows[0]?.name, 'Restored');
+
+    // baseVersion 0 is create-only: a blind delete must not invent a tombstone
+    // for a record the owner has never seen.
+    const missingDelete = await push(cookie, [
+      del('cas-missing-delete', 'spheres', 'sphere_never', '0'),
+    ]);
+    assert.equal(missingDelete.statusCode, 409);
+    assert.deepEqual(missingDelete.json(), {
+      error: 'SYNC_CONFLICT',
+      operationId: 'cas-missing-delete',
+      entity: 'spheres',
+      key: 'sphere_never',
+      currentVersion: '0',
+      deleted: false,
+      data: null,
+    });
+    const neverRows = await tenantQuery<{ count: string }>(
+      ownerId,
+      'SELECT count(*)::text AS count FROM sync_records WHERE owner_id = $1 AND record_key = $2',
+      [ownerId, 'sphere_never']
+    );
+    assert.equal(neverRows.rows[0]?.count, '0');
+
+    const oldDelete = await push(cookie, [del('cas-old-delete', 'spheres', 'sphere_cas', '2')]);
+    assert.equal(oldDelete.statusCode, 409);
+    assert.equal(oldDelete.json().currentVersion, '4');
+  });
+
+  it('rejects parent deletes with dependencies and accepts child-first ordering', async () => {
+    const { ownerId, cookie } = await newOwner('dependencies');
+    const seed = await push(cookie, [
+      put('dep-sphere', 'spheres', 'sphere_dep', '0', sphere('Deps')),
+      put('dep-category', 'categories', 'cat_dep', '0', category('Dep category', {
+        sphere_id: 'sphere_dep',
+      })),
+      put('dep-trip', 'trips', 'trip_dep', '0', {
+        name: 'Dep trip',
+        base_currency: 'RUB',
+        budget: null,
+        start_date: null,
+        end_date: null,
+        created_at: 1_700_000_000_000,
+      }),
+      put('dep-tx', 'transactions', 'tx_dep', '0', transaction('cat_dep', {
+        sphere_id: 'sphere_dep',
+        trip_id: 'trip_dep',
+      })),
+      put('dep-fund', 'funds', 'fund_dep', '0', {
+        name: 'Dep fund',
+        currency: 'RUB',
+        budget: null,
+        goal: null,
+        target_date: null,
+        created_at: 1_700_000_000_000,
+      }),
+      put('dep-entry', 'fund_entries', 'fe_dep', '0', {
+        fund_id: 'fund_dep',
+        type: 'deposit',
+        amount: '100',
+        source: 'me',
+        note: null,
+        spent_at: 1_700_000_000_000,
+        created_at: 1_700_000_000_000,
+      }),
+    ]);
+    assert.equal(seed.statusCode, 200);
+    const initialCursor = pushBody(seed).cursor;
+
+    const dependencyDeletes: Array<[string, string, string]> = [
+      ['dep-delete-sphere', 'spheres', 'sphere_dep'],
+      ['dep-delete-trip', 'trips', 'trip_dep'],
+      ['dep-delete-fund', 'funds', 'fund_dep'],
+      ['dep-delete-category', 'categories', 'cat_dep'],
+    ];
+    for (const [operationId, entity, key] of dependencyDeletes) {
+      const rejected = await push(cookie, [del(operationId, entity, key, '1')]);
+      assert.equal(rejected.statusCode, 409, entity);
+      assert.equal(rejected.json().error, 'DEPENDENCY_CONFLICT');
+    }
+
+    const unchanged = pullBody(await pull(cookie, initialCursor));
+    assert.equal(unchanged.changes.length, 0);
+    const stillThere = await tenantQuery<{ count: string }>(
+      ownerId,
+      'SELECT count(*)::text AS count FROM transactions WHERE owner_id = $1',
+      [ownerId]
+    );
+    assert.equal(stillThere.rows[0]?.count, '1');
+
+    const childFirst = await push(cookie, [
+      del('dep-delete-tx', 'transactions', 'tx_dep', '1'),
+      del('dep-delete-category-ok', 'categories', 'cat_dep', '1'),
+      del('dep-delete-sphere-ok', 'spheres', 'sphere_dep', '1'),
+    ]);
+    assert.equal(childFirst.statusCode, 200);
+    assert.deepEqual(
+      pushBody(childFirst).results.map((result) => result.version),
+      ['2', '2', '2']
+    );
+
+    const fundChildFirst = await push(cookie, [
+      del('dep-delete-entry', 'fund_entries', 'fe_dep', '1'),
+      del('dep-delete-fund-ok', 'funds', 'fund_dep', '1'),
+    ]);
+    assert.equal(fundChildFirst.statusCode, 200);
+
+    // No invisible SET NULL or CASCADE may have rewritten another row.
+    const txRows = await tenantQuery<{ count: string }>(
+      ownerId,
+      'SELECT count(*)::text AS count FROM transactions WHERE owner_id = $1',
+      [ownerId]
+    );
+    assert.equal(txRows.rows[0]?.count, '0');
+    const categoryRows = await tenantQuery<{ count: string }>(
+      ownerId,
+      'SELECT count(*)::text AS count FROM categories WHERE owner_id = $1',
+      [ownerId]
+    );
+    assert.equal(categoryRows.rows[0]?.count, '0');
+    const fundRows = await tenantQuery<{ count: string }>(
+      ownerId,
+      'SELECT count(*)::text AS count FROM funds WHERE owner_id = $1',
+      [ownerId]
+    );
+    assert.equal(fundRows.rows[0]?.count, '0');
+
+    // An explicit child update also clears a dependency before the parent
+    // delete. The transaction and category stop pointing at the sphere first,
+    // then the sphere is removed; no invisible SET NULL rewrites rows.
+    const setNullSeed = await push(cookie, [
+      put('dep-setnull-sphere', 'spheres', 'sphere_setnull', '0', sphere('Set null')),
+      put('dep-setnull-category', 'categories', 'cat_setnull', '0', category('Set null cat', {
+        sphere_id: 'sphere_setnull',
+      })),
+      put('dep-setnull-tx', 'transactions', 'tx_setnull', '0', transaction('cat_setnull', {
+        sphere_id: 'sphere_setnull',
+      })),
+    ]);
+    assert.equal(setNullSeed.statusCode, 200);
+
+    const clearTransaction = await push(cookie, [
+      put('dep-clear-tx-sphere', 'transactions', 'tx_setnull', '1', transaction('cat_setnull', {
+        sphere_id: null,
+      })),
+    ]);
+    assert.equal(clearTransaction.statusCode, 200);
+
+    const clearAndDelete = await push(cookie, [
+      put('dep-clear-category-sphere', 'categories', 'cat_setnull', '1', category('Set null cat', {
+        sphere_id: null,
+      })),
+      del('dep-delete-setnull-sphere', 'spheres', 'sphere_setnull', '1'),
+    ]);
+    assert.equal(clearAndDelete.statusCode, 200);
+
+    const cleared = await tenantQuery<{
+      sphere_id: string | null;
+      category_sphere: string | null;
+    }>(
+      ownerId,
+      `SELECT t.sphere_id, c.sphere_id AS category_sphere
+         FROM transactions t
+         JOIN categories c
+           ON c.owner_id = t.owner_id AND c.id = t.category_id
+        WHERE t.owner_id = $1 AND t.id = 'tx_setnull'`,
+      [ownerId]
+    );
+    assert.equal(cleared.rows[0]?.sphere_id, null);
+    assert.equal(cleared.rows[0]?.category_sphere, null);
+    const gone = await tenantQuery<{ count: string }>(
+      ownerId,
+      'SELECT count(*)::text AS count FROM spheres WHERE owner_id = $1 AND id = $2',
+      [ownerId, 'sphere_setnull']
+    );
+    assert.equal(gone.rows[0]?.count, '0');
+  });
+
+  it('serializes concurrent pushes and paginates commit-ordered cursors without gaps', async () => {
+    const { cookie } = await newOwner('concurrency');
+
+    const race = await Promise.all([
+      push(cookie, [put('race-a', 'spheres', 'sphere_race', '0', sphere('A'))]),
+      push(cookie, [put('race-b', 'spheres', 'sphere_race', '0', sphere('B'))]),
+    ]);
+    assert.deepEqual(
+      race.map((response) => response.statusCode).sort((left, right) => left - right),
+      [200, 409]
+    );
+    const winner = race.find((response) => response.statusCode === 200);
+    assert.ok(winner);
+    const winnerBody = pushBody(winner);
+    assert.equal(winnerBody.cursor, '1');
+
+    const afterRace = pullBody(await pull(cookie));
+    assert.equal(afterRace.changes.length, 1);
+    assert.equal(afterRace.changes[0]?.version, '1');
+
+    const retryLoser = await push(cookie, [
+      put('race-loser-retry', 'spheres', 'sphere_race', '1', sphere('Loser retry')),
+    ]);
+    assert.equal(retryLoser.statusCode, 200);
+    assert.equal(pushBody(retryLoser).cursor, '2');
+
+    // Two concurrent batches for different keys must both commit, with
+    // contiguous journal sequences regardless of completion order.
+    const batchA = Array.from({ length: 10 }, (_, index) =>
+      put(`batch-a-${index}`, 'spheres', `sphere_a_${index}`, '0', sphere(`A ${index}`))
+    );
+    const batchB = Array.from({ length: 10 }, (_, index) =>
+      put(`batch-b-${index}`, 'spheres', `sphere_b_${index}`, '0', sphere(`B ${index}`))
+    );
+    const concurrent = await Promise.all([push(cookie, batchA), push(cookie, batchB)]);
+    assert.deepEqual(concurrent.map((response) => response.statusCode), [200, 200]);
+
+    let cursor = '2';
+    const seen: string[] = [];
+    for (;;) {
+      const page = pullBody(await pull(cookie, cursor, 7));
+      for (const change of page.changes) seen.push(change.cursor);
+      cursor = page.nextCursor;
+      if (!page.hasMore) break;
+    }
+    assert.deepEqual(
+      seen,
+      Array.from({ length: 20 }, (_, index) => String(index + 3))
+    );
+
+    // A 100-operation push is atomic from a concurrent pull's point of view:
+    // every observed page is either empty or contains the whole batch.
+    const beforeBulk = cursor;
+    const bulk = Array.from({ length: 100 }, (_, index) =>
+      put(`bulk-${index}`, 'spheres', `sphere_bulk_${index}`, '0', sphere(`Bulk ${index}`))
+    );
+    const bulkPush = push(cookie, bulk);
+    const observedCounts: number[] = [];
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      const observed = pullBody(await pull(cookie, beforeBulk, 500));
+      observedCounts.push(observed.changes.length);
+      if (observed.changes.length > 0) break;
+    }
+    const bulkResponse = await bulkPush;
+    assert.equal(bulkResponse.statusCode, 200);
+    assert.equal(pushBody(bulkResponse).cursor, '122');
+    assert.ok(observedCounts.every((count) => count === 0 || count === 100));
+
+    const finalPage = pullBody(await pull(cookie, beforeBulk, 500));
+    assert.equal(finalPage.changes.length, 100);
+    assert.deepEqual(
+      finalPage.changes.map((change) => change.cursor),
+      Array.from({ length: 100 }, (_, index) => String(index + 23))
+    );
+  });
+
+  it('binds every push and pull to the authenticated owner before any sync work', async () => {
+    const a = await newOwner('bind-a');
+    const b = await newOwner('bind-b');
+
+    const seeded = await push(a.cookie, [
+      put('bind-a-sphere', 'spheres', 'sphere_bind_a', '0', sphere('A only')),
+    ]);
+    assert.equal(seeded.statusCode, 200);
+
+    // A client file bound to A cannot continue with B's session: the request
+    // is rejected before admission, body parsing or journal reads and never
+    // exposes any of A's rows.
+    const switchedPush = await app.inject({
+      method: 'POST',
+      url: '/api/sync/push',
+      headers: {
+        cookie: b.cookie,
+        origin: env.publicOrigin,
+        'x-trippocket-owner': a.ownerId,
+      },
+      payload: { operations: [put('bind-b-write', 'spheres', 'sphere_bind_b', '0', sphere('B write'))] },
+    });
+    assert.equal(switchedPush.statusCode, 409);
+    assert.deepEqual(switchedPush.json(), { error: 'ACCOUNT_CHANGED' });
+
+    const switchedPushNoOrigin = await app.inject({
+      method: 'POST',
+      url: '/api/sync/push',
+      headers: { origin: env.publicOrigin, 'x-trippocket-owner': b.ownerId },
+      payload: { operations: [] },
+    });
+    assert.equal(switchedPushNoOrigin.statusCode, 401);
+
+    const switchedPull = await app.inject({
+      method: 'GET',
+      url: '/api/sync/pull?cursor=0&limit=1',
+      headers: { cookie: b.cookie, 'x-trippocket-owner': a.ownerId },
+    });
+    assert.equal(switchedPull.statusCode, 409);
+    assert.deepEqual(switchedPull.json(), { error: 'ACCOUNT_CHANGED' });
+
+    const switchedSessions = await app.inject({
+      method: 'GET',
+      url: '/api/sessions',
+      headers: { cookie: b.cookie, 'x-trippocket-owner': a.ownerId },
+    });
+    assert.equal(switchedSessions.statusCode, 409);
+    assert.deepEqual(switchedSessions.json(), { error: 'ACCOUNT_MISMATCH' });
+
+    // Bootstrap starts with a pull page, so the same check covers it.
+    const bootstrapPull = await app.inject({
+      method: 'GET',
+      url: '/api/sync/pull?cursor=0&limit=100',
+      headers: { cookie: a.cookie, 'x-trippocket-owner': b.ownerId },
+    });
+    assert.equal(bootstrapPull.statusCode, 409);
+    assert.deepEqual(bootstrapPull.json(), { error: 'ACCOUNT_CHANGED' });
+
+    // Missing and empty owner assertions are rejected as malformed requests
+    // rather than being treated as the session owner.
+    for (const response of [
+      await app.inject({
+        method: 'POST',
+        url: '/api/sync/push',
+        headers: { cookie: b.cookie, origin: env.publicOrigin },
+        payload: { operations: [put('bind-missing', 'spheres', 'sphere_missing', '0', sphere('x'))] },
+      }),
+      await app.inject({
+        method: 'GET',
+        url: '/api/sync/pull?cursor=0&limit=1',
+        headers: { cookie: b.cookie },
+      }),
+      await app.inject({
+        method: 'GET',
+        url: '/api/sync/pull?cursor=0&limit=1',
+        headers: { cookie: b.cookie, 'x-trippocket-owner': '' },
+      }),
+    ]) {
+      assert.equal(response.statusCode, 400);
+      assert.equal(response.json().error, 'INVALID_REQUEST');
+    }
+
+    // B's business rows and journal stay empty: the rejected A-bound request
+    // could not write through B or expose A's history.
+    const bPage = pullBody(await pull(b.cookie));
+    assert.equal(bPage.changes.length, 0);
+    const bSpheres = await tenantQuery<{ count: string }>(
+      b.ownerId,
+      'SELECT count(*)::text AS count FROM spheres WHERE owner_id = $1',
+      [b.ownerId]
+    );
+    assert.equal(bSpheres.rows[0]?.count, '0');
+    const bJournal = await tenantQuery<{ count: string }>(
+      b.ownerId,
+      'SELECT count(*)::text AS count FROM sync_journal WHERE owner_id = $1',
+      [b.ownerId]
+    );
+    assert.equal(bJournal.rows[0]?.count, '0');
+
+    // A's own history is intact and visible only to A.
+    const aPage = pullBody(await pull(a.cookie));
+    assert.equal(aPage.changes.length, 1);
+    assert.equal(aPage.changes[0]?.data?.name, 'A only');
+  });
+
+  it('requires a session and CSRF origin, and enforces protocol limits', async () => {
+    const { cookie } = await newOwner('limits');
+
+    const anonymousPush = await app.inject({
+      method: 'POST',
+      url: '/api/sync/push',
+      headers: { origin: env.publicOrigin },
+      payload: { operations: [put('anon', 'spheres', 'sphere_anon', '0', sphere('Anon'))] },
+    });
+    assert.equal(anonymousPush.statusCode, 401);
+
+    const noOrigin = await app.inject({
+      method: 'POST',
+      url: '/api/sync/push',
+      headers: { cookie },
+      payload: { operations: [put('no-origin', 'spheres', 'sphere_no_origin', '0', sphere('No origin'))] },
+    });
+    assert.equal(noOrigin.statusCode, 403);
+
+    const anonymousPull = await app.inject({ method: 'GET', url: '/api/sync/pull' });
+    assert.equal(anonymousPull.statusCode, 401);
+
+    const pullWithoutOrigin = await pull(cookie);
+    assert.equal(pullWithoutOrigin.statusCode, 200);
+
+    for (const operations of [[], Array.from({ length: 101 }, (_, index) =>
+      put(`limit-${index}`, 'spheres', `sphere_limit_${index}`, '0', sphere(`Limit ${index}`))
+    )]) {
+      const response = await push(cookie, operations);
+      assert.equal(response.statusCode, 400);
+    }
+
+    for (const query of ['limit=0', 'limit=501', 'cursor=abc', 'cursor=9223372036854775808']) {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/sync/pull?${query}`,
+        headers: { cookie, 'x-trippocket-owner': ownerHeader(cookie) },
+      });
+      assert.equal(response.statusCode, 400, query);
+    }
+
+    const categoryPush = await push(cookie, [
+      put('limit-category', 'categories', 'cat_limit', '0', category('Limit category')),
+    ]);
+    assert.equal(categoryPush.statusCode, 200);
+
+    // Valid body above the global 16 KiB limit but below the push 512 KiB cap.
+    const largeValid = Array.from({ length: 100 }, (_, index) =>
+      put(`large-valid-${index}`, 'transactions', `tx_large_${index}`, '0', transaction('cat_limit', {
+        note: 'x'.repeat(3_000),
+      }))
+    );
+    const largeValidResponse = await push(cookie, largeValid);
+    assert.equal(largeValidResponse.statusCode, 200);
+    assert.equal(pushBody(largeValidResponse).results.length, 100);
+
+    // The route-specific body limit returns 413 before entity validation.
+    const tooLarge = Array.from({ length: 100 }, (_, index) =>
+      put(`large-too-${index}`, 'transactions', `tx_too_${index}`, '0', transaction('cat_limit', {
+        note: 'x'.repeat(6_000),
+      }))
+    );
+    const tooLargeResponse = await push(cookie, tooLarge);
+    assert.equal(tooLargeResponse.statusCode, 413);
+    assert.equal(tooLargeResponse.json().error, 'PAYLOAD_TOO_LARGE');
+  });
+
+  it('rejects invalid entity payloads and unknown settings without writing', async () => {
+    const { ownerId, cookie } = await newOwner('invalid');
+    const invalidOperations = [
+      put('invalid-currency', 'spheres', 'sphere_invalid_currency', '0', sphere('Bad', {
+        daily_limit: 'not-a-number',
+      })),
+      put('invalid-setting', 'settings', 'session_token', '0', { value: 'secret' }),
+      put('invalid-setting-value', 'settings', 'language', '0', { value: 'fr' }),
+      put('invalid-rate-key', 'rates', 'USDEUR', '0', {
+        rate: '1',
+        updated_at: 1_700_000_000_000,
+        manual: false,
+      }),
+      put('invalid-flag', 'spheres', 'sphere_invalid_flag', '0', {
+        ...sphere('Bad flag'),
+        is_default: 'yes',
+      }),
+      put('invalid-owner', 'spheres', 'sphere_invalid_owner', '0', {
+        ...sphere('Bad owner'),
+        owner_id: 'someone',
+      }),
+    ];
+
+    for (const operation of invalidOperations) {
+      const response = await push(cookie, [operation]);
+      assert.equal(response.statusCode, 400, String(operation.operationId));
+    }
+
+    const pulled = pullBody(await pull(cookie));
+    assert.equal(pulled.changes.length, 0);
+    const settingsRows = await tenantQuery<{ count: string }>(
+      ownerId,
+      'SELECT count(*)::text AS count FROM settings WHERE owner_id = $1',
+      [ownerId]
+    );
+    assert.equal(settingsRows.rows[0]?.count, '0');
+    const sphereRows = await tenantQuery<{ count: string }>(
+      ownerId,
+      'SELECT count(*)::text AS count FROM spheres WHERE owner_id = $1',
+      [ownerId]
+    );
+    assert.equal(sphereRows.rows[0]?.count, '0');
+  });
+});

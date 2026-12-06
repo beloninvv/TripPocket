@@ -1,0 +1,621 @@
+# TripPocket production-like self-hosting stack.
+#
+# Run from the deploy/ directory:
+#   docker compose --env-file compose.env up -d
+#
+# Design constraints encoded here:
+#   * PostgreSQL, the API, migrate jobs and backups have no published ports.
+#   * Only Caddy publishes a loopback-only port for local tests. The public
+#     entry point is the named Cloudflare tunnel to caddy:8080.
+#   * The API uses the least-privilege runtime role and the runtime env file.
+#   * The migrator uses a separate role and a separate one-shot job.
+#   * The backup role is read-only and BYPASSRLS so pg_dump can read across
+#     FORCE RLS tenants without becoming a superuser.
+#   * No docker socket, privileged container, host work folder or repo root is
+#     mounted into the API.
+
+name: ${COMPOSE_PROJECT_NAME:-trippocket}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  logging: *default-logging
+
+x-server: &server
+  build:
+    context: ..
+    dockerfile: server/Dockerfile
+    args:
+      NODE_IMAGE: ${NODE_IMAGE:-node:22.23.5-bookworm-slim}
+  image: ${COMPOSE_PROJECT_NAME:-trippocket}-server:local
+  user: "10001:10001"
+  <<: *hardening
+  mem_limit: 512m
+  cpus: 1.0
+  pids_limit: 128
+  tmpfs:
+    - /tmp
+
+x-backup: &backup
+  build:
+    context: ./backup
+    dockerfile: Dockerfile
+    args:
+      POSTGRES_IMAGE: ${POSTGRES_IMAGE:-postgres:16.16-bookworm}
+      RESTIC_IMAGE: ${RESTIC_IMAGE:-restic/restic:0.20.0}
+  image: ${COMPOSE_PROJECT_NAME:-trippocket}-backup:local
+  user: "999:999"
+  <<: *hardening
+  mem_limit: 512m
+  cpus: 1.0
+  pids_limit: 128
+  tmpfs:
+    - /tmp
+
+services:
+  secret-init:
+    image: ${ALPINE_IMAGE:-alpine:3.22.2}
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 64m
+    pids_limit: 32
+    secrets:
+      - postgres_admin_password
+      - trippocket_app_password
+      - trippocket_migrator_password
+      - trippocket_backup_password
+      - restic_password
+      - database_ca
+    volumes:
+      - ./scripts/materialize-secrets.sh:/materialize.sh:ro
+      - postgres_secrets:/output/postgres
+      - migrator_secrets:/output/migrator
+      - runtime_secrets:/output/runtime
+      - backup_secrets:/output/backup
+      - restore_secrets:/output/restore
+    entrypoint: ["/bin/sh", "/materialize.sh"]
+
+  # One-shot ownership bootstrap for Docker named volumes. Runs as root so it
+  # can chown the volumes to the unprivileged PostgreSQL/backup users, then
+  # exits. It has no network and mounts only the TLS source read-only.
+  volume-init:
+    image: ${ALPINE_IMAGE:-alpine:3.22.2}
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 32
+    volumes:
+      - postgres_data:/pgdata
+      - postgres_tls:/tls
+      - backup_repo:/backup/repo
+      - backup_state:/backup/state
+      - ${POSTGRES_TLS_DIR:-./secrets/tls}:/tls-src:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /pgdata /backup/repo /backup/state
+        chown -R 999:999 /pgdata /backup/repo /backup/state
+        chmod 0700 /pgdata
+        rm -f /tls/*
+        cp /tls-src/ca.crt /tls-src/server.crt /tls-src/server.key /tls/
+        chown 999:999 /tls/ca.crt /tls/server.crt /tls/server.key
+        chmod 0644 /tls/ca.crt /tls/server.crt
+        chmod 0600 /tls/server.key
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16.16-bookworm}
+    user: "999:999"
+    restart: unless-stopped
+    <<: *hardening
+    mem_limit: 1g
+    cpus: 1.5
+    pids_limit: 256
+    shm_size: 256mb
+    stop_grace_period: 60s
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    depends_on:
+      secret-init:
+        condition: service_completed_successfully
+      volume-init:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: trippocket
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+      POSTGRES_INITDB_ARGS: "--data-checksums --auth-local=trust --auth-host=scram-sha-256"
+      TRIPPOCKET_APP_PASSWORD_FILE: /run/secrets/trippocket_app_password
+      TRIPPOCKET_MIGRATOR_PASSWORD_FILE: /run/secrets/trippocket_migrator_password
+      TRIPPOCKET_BACKUP_PASSWORD_FILE: /run/secrets/trippocket_backup_password
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/postgresql/tls/server.crt
+      - -c
+      - ssl_key_file=/etc/postgresql/tls/server.key
+      - -c
+      - ssl_ca_file=/etc/postgresql/tls/ca.crt
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - listen_addresses=*
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=50
+      - -c
+      - max_wal_size=1GB
+      - -c
+      - checkpoint_completion_target=0.9
+    volumes:
+      - postgres_secrets:/run/secrets:ro
+      - postgres_data:/var/lib/postgresql/data
+      - postgres_tls:/etc/postgresql/tls:ro
+      - ./sql/init:/docker-entrypoint-initdb.d:ro
+      - ${PG_HBA_FILE:-./secrets/pg_hba.conf}:/etc/postgresql/pg_hba.conf:ro
+    networks:
+      - db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d trippocket"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  # Idempotent role/database/schema bootstrap. Runs as the PostgreSQL
+  # superuser over TLS and only manipulates roles, database ownership and
+  # schema grants. It never creates application data.
+  db-setup:
+    image: ${POSTGRES_IMAGE:-postgres:16.16-bookworm}
+    user: "999:999"
+    restart: "no"
+    <<: *hardening
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    tmpfs:
+      - /tmp
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: trippocket
+      PGUSER: postgres
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/secrets/database_ca
+    volumes:
+      - postgres_secrets:/run/secrets:ro
+      - ./sql:/sql:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        export PGPASSWORD="$$(cat /run/secrets/postgres_admin_password)"
+        export TRIPPOCKET_APP_PASSWORD="$$(cat /run/secrets/trippocket_app_password)"
+        export TRIPPOCKET_MIGRATOR_PASSWORD="$$(cat /run/secrets/trippocket_migrator_password)"
+        export TRIPPOCKET_BACKUP_PASSWORD="$$(cat /run/secrets/trippocket_backup_password)"
+        exec psql -v ON_ERROR_STOP=1 -f /sql/db-setup.sql
+    networks:
+      - db
+
+  # One-shot schema migration with the migration role. It runs before the API
+  # and exits. The runtime role is never used for DDL.
+  migrate:
+    <<: *server
+    restart: "no"
+    env_file:
+      - path: ${MIGRATOR_ENV_FILE:-./secrets/migrator.env}
+        format: raw
+    depends_on:
+      db-setup:
+        condition: service_completed_successfully
+    command: ["dist/db/migrate-cli.js"]
+    volumes:
+      - migrator_secrets:/run/secrets:ro
+    networks:
+      - db
+
+  # After migrations exist, grant the read-only backup role SELECT on every
+  # current table/sequence and on future migrator-created objects.
+  backup-grants:
+    image: ${POSTGRES_IMAGE:-postgres:16.16-bookworm}
+    user: "10001:10001"
+    restart: "no"
+    <<: *hardening
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    tmpfs:
+      - /tmp
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: trippocket
+      PGUSER: trippocket_migrator
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/secrets/database_ca
+    volumes:
+      - migrator_secrets:/run/secrets:ro
+      - ./sql:/sql:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        export PGPASSWORD="$$(cat /run/secrets/trippocket_migrator_password)"
+        exec psql -v ON_ERROR_STOP=1 -f /sql/after-migrate.sql
+    networks:
+      - db
+
+  api:
+    <<: *server
+    restart: unless-stopped
+    env_file:
+      - path: ${RUNTIME_ENV_FILE:-./secrets/runtime.env}
+        format: raw
+    volumes:
+      - runtime_secrets:/run/secrets:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - app
+      - db
+      # Outbound only: SMTP, Turnstile and other allowlisted provider calls.
+      # No ports are published and no other service lives on this network.
+      - egress
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # Same-origin public edge. It terminates HTTP inside the Docker network;
+  # Cloudflare terminates public TLS at the tunnel. Only loopback is published
+  # for local smoke tests.
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2.11.9}
+    user: "10001:10001"
+    restart: unless-stopped
+    <<: *hardening
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    tmpfs:
+      - /tmp
+      - /config
+      - /data
+    environment:
+      CLOUDFLARED_TRUSTED_CIDR: ${CLOUDFLARED_TRUSTED_CIDR:-172.28.20.2/32}
+      CADDY_ACCESS_LOG: ${CADDY_ACCESS_LOG:-}
+    volumes:
+      - ${CADDYFILE:-./Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ${WEB_DIST_DIR:-../dist-web-pilot}:/srv:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      app:
+        ipv4_address: ${CADDY_APP_IP:-172.28.30.10}
+      edge:
+        ipv4_address: ${CADDY_EDGE_IP:-172.28.20.10}
+    ports:
+      - "127.0.0.1:${CADDY_HTTP_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # Optional named Cloudflare tunnel. Start with:
+  #   docker compose --env-file compose.env --profile tunnel up -d
+  # It has no published ports and reaches Caddy only on the edge network.
+  cloudflared:
+    profiles: ["tunnel"]
+    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:2026.11.0}
+    user: "65532:65532"
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    tmpfs:
+      - /tmp
+    command:
+      - tunnel
+      - --no-autoupdate
+      - --config
+      - /etc/cloudflared/config.yml
+      - run
+    volumes:
+      - tunnel_secrets:/etc/cloudflared:ro
+    depends_on:
+      tunnel-init:
+        condition: service_completed_successfully
+      caddy:
+        condition: service_healthy
+    networks:
+      edge:
+        ipv4_address: ${CLOUDFLARED_IP:-172.28.20.2}
+
+  tunnel-init:
+    profiles: ["tunnel"]
+    image: ${ALPINE_IMAGE:-alpine:3.22.2}
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 64m
+    pids_limit: 32
+    volumes:
+      - ./scripts/materialize-tunnel.sh:/materialize.sh:ro
+      - ${CLOUDFLARED_CONFIG_FILE:-./cloudflared/config.yml}:/source/config.yml:ro
+      - ${CLOUDFLARED_CREDS_DIR:-./secrets/cloudflared}:/source/creds:ro
+      - tunnel_secrets:/output
+    entrypoint: ["/bin/sh", "/materialize.sh"]
+
+  # -------------------------------------------------------------------------
+  # Maintenance profiles. None of these start with a normal `up`.
+  # -------------------------------------------------------------------------
+  backup:
+    <<: *backup
+    profiles: ["maintenance"]
+    env_file:
+      - path: ${BACKUP_ENV_FILE:-./secrets/backup.env}
+        format: raw
+    volumes:
+      - backup_secrets:/run/secrets:ro
+      - backup_repo:/backup/repo
+      - backup_state:/backup/state
+    command: ["backup"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db
+      # Offsite restic repositories (S3/B2/SFTP) need outbound access.
+      - egress
+
+  prune:
+    <<: *backup
+    profiles: ["maintenance"]
+    env_file:
+      - path: ${BACKUP_ENV_FILE:-./secrets/backup.env}
+        format: raw
+    volumes:
+      - backup_secrets:/run/secrets:ro
+      - backup_repo:/backup/repo
+      - backup_state:/backup/state
+    command: ["prune"]
+    networks:
+      - egress
+
+  ops-check:
+    <<: *backup
+    profiles: ["maintenance"]
+    env_file:
+      - path: ${BACKUP_ENV_FILE:-./secrets/backup.env}
+        format: raw
+    volumes:
+      - backup_secrets:/run/secrets:ro
+      - backup_repo:/backup/repo
+      - backup_state:/backup/state
+    command: ["ops-check"]
+    networks:
+      - db
+      - egress
+
+  # -------------------------------------------------------------------------
+  # Restore profile. Run only through scripts/restore-from-backup.sh so the
+  # target name and confirmation guards are enforced. These services must
+  # never be part of a normal `up`.
+  # -------------------------------------------------------------------------
+  restore-migrate:
+    <<: *server
+    profiles: ["restore"]
+    restart: "no"
+    environment:
+      NODE_ENV: production
+      TARGET_DATABASE: ${RESTORE_TARGET_DATABASE:-}
+      DATABASE_SSL_MODE: verify-full
+      DATABASE_SSL_CA_PATH: /run/secrets/database_ca
+      DATABASE_POOL_MAX: "2"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        : "$${TARGET_DATABASE:?restore target required}"
+        export DATABASE_URL="postgres://trippocket_app:$$(cat /run/secrets/trippocket_app_password)@postgres:5432/$${TARGET_DATABASE}?sslmode=verify-full"
+        export MIGRATION_DATABASE_URL="postgres://trippocket_migrator:$$(cat /run/secrets/trippocket_migrator_password)@postgres:5432/$${TARGET_DATABASE}?sslmode=verify-full"
+        exec node dist/db/migrate-cli.js
+    networks:
+      - db
+
+    volumes:
+      - migrator_secrets:/run/secrets:ro
+  restore-data:
+    <<: *backup
+    profiles: ["restore"]
+    env_file:
+      - path: ${BACKUP_ENV_FILE:-./secrets/backup.env}
+        format: raw
+    environment:
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-/backup/repo}
+      PGUSER: postgres
+      RESTORE_TARGET_DATABASE: ${RESTORE_TARGET_DATABASE:-}
+      RESTORE_CONFIRM: ${RESTORE_CONFIRM:-}
+      RESTORE_SNAPSHOT: ${RESTORE_SNAPSHOT:-latest}
+    volumes:
+      - restore_secrets:/run/secrets:ro
+      - backup_repo:/backup/repo
+      - backup_state:/backup/state
+    command: ["restore-data"]
+    networks:
+      - db
+      - egress
+
+  restore-verify:
+    image: ${POSTGRES_IMAGE:-postgres:16.16-bookworm}
+    user: "999:999"
+    profiles: ["restore"]
+    restart: "no"
+    <<: *hardening
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    tmpfs:
+      - /tmp
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/secrets/database_ca
+      RESTORE_TARGET_DATABASE: ${RESTORE_TARGET_DATABASE:-}
+    volumes:
+      - restore_secrets:/run/secrets:ro
+      - ./sql:/sql:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        : "$${RESTORE_TARGET_DATABASE:?restore target required}"
+        export PGPASSWORD="$$(cat /run/secrets/postgres_admin_password)"
+        export PGDATABASE="$${RESTORE_TARGET_DATABASE}"
+        exec psql -v ON_ERROR_STOP=1 -f /sql/verify-restore.sql
+    networks:
+      - db
+
+  # Temporary readiness check against the restored database. The command
+  # overrides DATABASE_URL with the target database; all other production
+  # validation still applies. Start via scripts/restore-from-backup.sh
+  # --start-api and stop it immediately afterwards.
+  restore-api:
+    <<: *server
+    profiles: ["restore"]
+    restart: "no"
+    env_file:
+      - path: ${RUNTIME_ENV_FILE:-./secrets/runtime.env}
+        format: raw
+    environment:
+      TARGET_DATABASE: ${RESTORE_TARGET_DATABASE:-}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        : "$${TARGET_DATABASE:?restore target required}"
+        export DATABASE_URL="postgres://trippocket_app:$$(cat /run/secrets/trippocket_app_password)@postgres:5432/$${TARGET_DATABASE}?sslmode=verify-full"
+        exec node dist/index.js
+    networks:
+      - app
+      - db
+
+    volumes:
+      - runtime_secrets:/run/secrets:ro
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.28.20.0/24}
+  app:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${APP_SUBNET:-172.28.30.0/24}
+  db:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${DB_SUBNET:-172.28.40.0/24}
+  # Outbound-only network for the API and backup jobs. It has no published
+  # ports and no inbound service; Docker NAT provides egress to SMTP, Turnstile
+  # and the offsite restic repository.
+  egress:
+
+volumes:
+  postgres_data:
+  postgres_tls:
+  backup_repo:
+  backup_state:
+  postgres_secrets:
+  migrator_secrets:
+  runtime_secrets:
+  backup_secrets:
+  restore_secrets:
+  tunnel_secrets:
+
+secrets:
+  postgres_admin_password:
+    file: ${POSTGRES_ADMIN_PASSWORD_FILE:-./secrets/postgres_admin_password}
+  trippocket_app_password:
+    file: ${TRIPPOCKET_APP_PASSWORD_FILE:-./secrets/trippocket_app_password}
+  trippocket_migrator_password:
+    file: ${TRIPPOCKET_MIGRATOR_PASSWORD_FILE:-./secrets/trippocket_migrator_password}
+  trippocket_backup_password:
+    file: ${TRIPPOCKET_BACKUP_PASSWORD_FILE:-./secrets/trippocket_backup_password}
+  restic_password:
+    file: ${RESTIC_PASSWORD_FILE:-./secrets/restic_password}
+  database_ca:
+    file: ${DATABASE_CA_FILE:-./secrets/tls/ca.crt}

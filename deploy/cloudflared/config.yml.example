@@ -1,0 +1,26 @@
+# Named Cloudflare tunnel configuration example.
+#
+# Copy to deploy/cloudflared/config.yml (gitignored) after creating the tunnel
+# with `cloudflared tunnel create trippocket`. Do not commit the tunnel id,
+# account tag or credentials.
+#
+# The ingress target is the Caddy container on the private edge network. TLS is
+# terminated at Cloudflare, so this leg is plain HTTP inside Docker and is never
+# reachable from the host.
+tunnel: REPLACE_WITH_TUNNEL_UUID
+credentials-file: /etc/cloudflared/creds/REPLACE_WITH_TUNNEL_UUID.json
+
+no-autoupdate: true
+
+ingress:
+  - hostname: trippocket.example
+    service: http://caddy:8080
+    originRequest:
+      # Preserve the public Host header so Caddy and the API see the public
+      # origin, not the container name.
+      httpHostHeader: trippocket.example
+      connectTimeout: 10s
+      noHappyEyeballs: false
+      disableChunkedEncoding: false
+  # Everything else is refused; there is no catch-all proxy.
+  - service: http_status:404

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -15,6 +15,11 @@ import {
 } from '../src/repositories/categoriesRepo';
 import { listSpheres } from '../src/repositories/spheresRepo';
 import { categoryHasTransactions } from '../src/repositories/transactionsRepo';
+import { notify } from '../src/components/feedback';
+import {
+  assertWriteIdentity,
+  captureWriteIdentity,
+} from '../src/services/accountGuard';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../src/theme';
 import { useTheme } from '../src/theme/ThemeProvider';
 
@@ -67,22 +72,34 @@ export default function CategoriesScreen() {
   async function onAdd() {
     const trimmed = name.trim();
     if (!trimmed) return;
-    await addCategory(trimmed, {
-      icon: group.kind === 'income' ? 'cash-outline' : 'pricetag-outline',
-      kind: group.kind,
-      sphereId: group.kind === 'income' ? null : group.sphereId,
-    });
-    setName('');
-    await reload();
+    const identity = captureWriteIdentity();
+    try {
+      assertWriteIdentity(identity);
+      await addCategory(trimmed, {
+        icon: group.kind === 'income' ? 'cash-outline' : 'pricetag-outline',
+        kind: group.kind,
+        sphereId: group.kind === 'income' ? null : group.sphereId,
+      });
+      setName('');
+      await reload();
+    } catch (error) {
+      notify(t('common.error'), error instanceof Error ? error.message : String(error));
+    }
   }
 
   async function onDelete(cat: CategoryRow) {
-    if (await categoryHasTransactions(cat.id)) {
-      Alert.alert('', t('categories.inUse'), [{ text: t('common.done') }]);
-      return;
+    try {
+      if (await categoryHasTransactions(cat.id)) {
+        notify(t('categories.inUse'));
+        return;
+      }
+      const identity = captureWriteIdentity();
+      assertWriteIdentity(identity);
+      await deleteCategory(cat.id);
+      await reload();
+    } catch (error) {
+      notify(t('common.error'), error instanceof Error ? error.message : String(error));
     }
-    await deleteCategory(cat.id);
-    await reload();
   }
 
   return (

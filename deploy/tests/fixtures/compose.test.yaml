@@ -1,0 +1,25 @@
+# Test-only Compose override.
+#
+# The disposable test must never make a real Turnstile, SMTP or offsite restic
+# request. Marking the egress network internal keeps the API and backup jobs
+# off the public internet, and the /etc/hosts pins make any accidental
+# Turnstile/SMTP attempt fail on loopback inside the API container.
+services:
+  restrepo:
+    profiles: ["remote"]
+    image: restic/rest-server:0.14.0
+    environment:
+      DISABLE_AUTHENTICATION: "1"
+    volumes:
+      - remote_repo:/data
+    networks:
+      - egress
+  api:
+    extra_hosts:
+      - "challenges.cloudflare.com:127.0.0.1"
+      - "smtp.trippocket.test:127.0.0.1"
+networks:
+  egress:
+    internal: true
+volumes:
+  remote_repo:

@@ -3,6 +3,8 @@ import { LOCAL_USER_ID } from '../db/migrations';
 import type { TripRow } from '../db/types';
 import { uuid } from '../lib/id';
 import { getSetting, setSetting } from './settingsRepo';
+import { deleteTripRows } from './entityMutations';
+import { runSerialized, serializedTransaction } from '../sync/db';
 
 export type NewTrip = {
   name: string;
@@ -26,24 +28,36 @@ export async function getTrip(id: string): Promise<TripRow | null> {
 
 export async function createTrip(data: NewTrip): Promise<string> {
   const id = uuid();
-  await getDb().runAsync(
-    `INSERT INTO trips (id, user_id, name, base_currency, budget, start_date, end_date, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      id,
-      LOCAL_USER_ID,
-      data.name.trim(),
-      data.baseCurrency,
-      data.budget ?? null,
-      data.startDate ?? null,
-      data.endDate ?? null,
-      Date.now(),
-    ]
-  );
-  // Первая созданная поездка становится активной автоматически
-  if (!(await getActiveTripId())) {
-    await setActiveTrip(id);
-  }
+  const db = getDb();
+  await serializedTransaction(db, async (tx) => {
+    const db = tx;
+    await db.runAsync(
+      `INSERT INTO trips (id, user_id, name, base_currency, budget, start_date, end_date, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        LOCAL_USER_ID,
+        data.name.trim(),
+        data.baseCurrency,
+        data.budget ?? null,
+        data.startDate ?? null,
+        data.endDate ?? null,
+        Date.now(),
+      ]
+    );
+    // Первая созданная поездка становится активной автоматически.
+    const active = await db.getFirstAsync<{ value: string }>(
+      "SELECT value FROM settings WHERE key = 'active_trip_id'",
+      []
+    );
+    if (!active?.value) {
+      await db.runAsync(
+        `INSERT INTO settings (key, value) VALUES ('active_trip_id', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [id]
+      );
+    }
+  });
   return id;
 }
 
@@ -57,23 +71,12 @@ export async function updateTrip(id: string, data: Partial<NewTrip>): Promise<vo
   if (data.endDate !== undefined) { fields.push('end_date = ?'); values.push(data.endDate); }
   if (fields.length === 0) return;
   values.push(id);
-  await getDb().runAsync(`UPDATE trips SET ${fields.join(', ')} WHERE id = ?`, values);
+  await runSerialized(getDb(), `UPDATE trips SET ${fields.join(', ')} WHERE id = ?`, values);
 }
 
-/** Удаляет поездку вместе со всеми её тратами. */
+/** Удаляет поездку вместе со всеми её тратами из актуального журнала. */
 export async function deleteTrip(id: string): Promise<void> {
-  const db = getDb();
-  await db.withTransactionAsync(async () => {
-    await db.runAsync('DELETE FROM expenses WHERE trip_id = ?', [id]);
-    await db.runAsync('DELETE FROM trips WHERE id = ?', [id]);
-  });
-  if ((await getActiveTripId()) === id) {
-    const next = await getDb().getFirstAsync<TripRow>(
-      'SELECT * FROM trips WHERE user_id = ? ORDER BY created_at DESC LIMIT 1',
-      [LOCAL_USER_ID]
-    );
-    await setActiveTrip(next?.id ?? '');
-  }
+  await deleteTripRows(getDb(), id);
 }
 
 export async function getActiveTripId(): Promise<string | null> {

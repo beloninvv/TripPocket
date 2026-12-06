@@ -1,10 +1,14 @@
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
 import '../src/i18n';
+import { WebPilotStatus } from '../src/components/WebPilotStatus';
+import { ToastHost } from '../src/components/ToastHost';
 import { DatabaseProvider } from '../src/providers/DatabaseProvider';
+import { WebAccountGate } from '../src/providers/auth/WebAccountGate';
 import { ThemeProvider, useTheme } from '../src/theme/ThemeProvider';
 
 function ThemedApp() {
@@ -12,6 +16,8 @@ function ThemedApp() {
   return (
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
+      <WebPilotStatus />
+      <ToastHost />
       <Stack
         screenOptions={{
           headerShown: false,
@@ -29,8 +35,19 @@ function ThemedApp() {
         <Stack.Screen name="templates" options={{ presentation: 'modal' }} />
         <Stack.Screen name="converter" options={{ presentation: 'modal' }} />
         <Stack.Screen name="rates" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="conflicts" options={{ presentation: 'modal' }} />
       </Stack>
     </>
+  );
+}
+
+function NativeApp() {
+  return (
+    <DatabaseProvider>
+      <ThemeProvider>
+        <ThemedApp />
+      </ThemeProvider>
+    </DatabaseProvider>
   );
 }
 
@@ -38,11 +55,15 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <DatabaseProvider>
-          <ThemeProvider>
+        {Platform.OS === 'web' ? (
+          // Private screens and repositories only mount after /api/me, the
+          // owner-bound SQLite file and bootstrap have succeeded.
+          <WebAccountGate>
             <ThemedApp />
-          </ThemeProvider>
-        </DatabaseProvider>
+          </WebAccountGate>
+        ) : (
+          <NativeApp />
+        )}
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

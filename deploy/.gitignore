@@ -1,0 +1,11 @@
+# Operator state. Never commit real secrets, TLS keys, generated env files,
+# local encrypted test repositories, or logs.
+.env
+.env.*
+!.env.example
+secrets/
+backups/
+cloudflared/config.yml
+cloudflared/credentials.json
+tests/.tmp/
+*.log

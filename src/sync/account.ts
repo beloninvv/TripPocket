@@ -1,0 +1,444 @@
+import { assertSameOwner, bootstrapAccount, isBootstrapComplete } from './bootstrap';
+import { serializedTransaction, flushWrites, type SyncDatabase } from './db';
+import { SyncHttpError, SyncNetworkError, type SyncTransport } from './transport';
+import { ensureSyncSchema, getMeta, setMeta } from './schema';
+import { SyncEngine, type SyncEngineOptions } from './engine';
+import {
+  AccountIdentityMismatchError,
+  assertAccountIdentity,
+  type AccountIdentity,
+} from './identity';
+import type { AccountLock, AccountLockAdapter } from './lock';
+import type { SyncConflictRecord, SyncConflictResolution, SyncCycleResult, SyncOutboxEntry, SyncStatus } from './types';
+
+export const ACCOUNT_FILE_PREFIX = 'trippocket-account-';
+
+export class SyncAccountMismatchError extends Error {
+  constructor(
+    readonly fileName: string,
+    readonly storedOwner: string | null,
+    readonly requestedOwner: string
+  ) {
+    super('This account database belongs to another server user');
+    this.name = 'SyncAccountMismatchError';
+  }
+}
+
+/**
+ * How a completed owner-bound account is opened.
+ *
+ * - `revalidate` (default) attempts `/api/me`; a pure network/5xx failure still
+ *   opens the saved wallet offline, while a malformed response, 401 or another
+ *   owner is surfaced and never disguised as offline.
+ * - `trusted_offline` skips the network entirely. Only use it for an already
+ *   completed file when the UI explicitly chooses offline mode.
+ */
+export type AccountResumePolicy = 'revalidate' | 'trusted_offline';
+
+export type AccountDependencies = {
+  /** Opens (or creates) a SQLite file. Relative names live in the app data dir. */
+  openDatabase(fileName: string): Promise<SyncDatabase>;
+  /** Runs the existing app migrations on the account file. */
+  migrate(db: SyncDatabase): Promise<void>;
+  /** Deterministic hash of the server user id, e.g. SHA-256 hex. */
+  hashUserId(userId: string): Promise<string>;
+  /**
+   * Creates a transport irrevocably bound to one account owner. The account
+   * gate calls this for every open; the transport never reads a mutable global
+   * owner and never crosses accounts.
+   */
+  createTransport?: (serverUserId: string) => SyncTransport;
+  /** Single-owner test hook. Must already be bound to the requested owner. */
+  transport?: SyncTransport;
+  now?: () => number;
+  uuid?: () => string;
+  /**
+   * Strict single-writer lock held from before `openDatabase`/migrations/
+   * bootstrap until the account handle is closed. Browser tabs must fail
+   * closed; native may use `createNoopLockAdapter()` because it has one JS
+   * context.
+   */
+  accountLock?: AccountLockAdapter;
+  /**
+   * Lets the repository layer follow the active account. Called with `null`
+   * before closing a previous account (suspending `getDb`) and with the opened
+   * database afterwards. The core never imports the Expo database singleton.
+   */
+  activateDatabase?: (db: SyncDatabase | null) => void;
+  /** Switches `getDb()` into explicit account mode before the first open. */
+  beginAccountMode?: () => void;
+  /** Intentionally leaves explicit account mode (legacy/native hand-back). */
+  endAccountMode?: () => void;
+  resumePolicy?: AccountResumePolicy;
+  pollIntervalMs?: number;
+  maxBackoffMs?: number;
+  pullPageLimit?: number;
+  batchMaxOperations?: number;
+  batchMaxBytes?: number;
+};
+
+/**
+ * Deterministic, collision-resistant file name. The raw server owner id is
+ * never part of the SQLite path.
+ */
+export function accountFileName(serverUserId: string, hashHex: string): string {
+  if (!serverUserId) throw new Error('server user id is required');
+  if (!/^[0-9a-f]{32,128}$/i.test(hashHex)) {
+    throw new Error('account hash must be a hex digest of at least 128 bits');
+  }
+  return `${ACCOUNT_FILE_PREFIX}${hashHex.slice(0, 32).toLowerCase()}.db`;
+}
+
+function isTransientOpenFailure(error: unknown): boolean {
+  if (error instanceof SyncNetworkError) return true;
+  if (error instanceof SyncHttpError) {
+    return error.status === 429 || error.status === 503 || error.status >= 500;
+  }
+  return false;
+}
+
+function resolveTransport(deps: AccountDependencies, serverUserId: string): SyncTransport {
+  const transport = deps.createTransport
+    ? deps.createTransport(serverUserId)
+    : deps.transport;
+  if (!transport) throw new Error('Account dependencies must provide a sync transport');
+  if (transport.expectedOwner !== serverUserId) {
+    throw new Error('Sync transport is bound to a different account');
+  }
+  return transport;
+}
+
+/** One open account file plus its engine. */
+export class AccountSync {
+  readonly serverUserId: string;
+  readonly fileName: string;
+  readonly db: SyncDatabase;
+  readonly engine: SyncEngine;
+  readonly identity: AccountIdentity;
+  private closed = false;
+  private closing: Promise<void> | null = null;
+  private lock: AccountLock | null;
+
+  constructor(options: {
+    serverUserId: string;
+    fileName: string;
+    db: SyncDatabase;
+    engine: SyncEngine;
+    identity: AccountIdentity;
+    lock: AccountLock | null;
+  }) {
+    this.serverUserId = options.serverUserId;
+    this.fileName = options.fileName;
+    this.db = options.db;
+    this.engine = options.engine;
+    this.identity = options.identity;
+    this.lock = options.lock;
+  }
+
+  start(): void {
+    if (this.closed) throw new Error('Account is closed');
+    this.engine.start();
+  }
+
+  stop(): Promise<void> {
+    return this.engine.stop();
+  }
+
+  runOnce(): Promise<SyncCycleResult> {
+    if (this.closed) {
+      return Promise.resolve({ state: 'idle', pushed: 0, pulled: 0, cursor: '0', error: 'account closed' });
+    }
+    return this.engine.runOnce();
+  }
+
+  getStatus(): Promise<SyncStatus> {
+    return this.engine.getStatus();
+  }
+
+  getPendingOperations(): Promise<SyncOutboxEntry[]> {
+    return this.engine.getPendingOperations();
+  }
+
+  getConflicts(openOnly = true): Promise<SyncConflictRecord[]> {
+    return this.engine.getConflicts(openOnly);
+  }
+
+  resolveConflict(id: number, resolution: SyncConflictResolution): Promise<void> {
+    return this.engine.resolveConflict(id, resolution);
+  }
+
+  /** Fails when a delayed UI write belongs to a previous/closed account. */
+  assertIdentity(expected: AccountIdentity): void {
+    if (this.closed) {
+      throw new AccountIdentityMismatchError(expected, null);
+    }
+    assertAccountIdentity(this.identity, expected);
+  }
+
+  close(): Promise<void> {
+    if (this.closing) return this.closing;
+    this.closed = true;
+    this.closing = this.closeOnce();
+    return this.closing;
+  }
+
+  private async closeOnce(): Promise<void> {
+    let firstError: unknown = null;
+    try {
+      await this.engine.close();
+    } catch (error) {
+      firstError = error;
+    }
+    // A repository write queued before suspension must settle before the
+    // handle closes; repository code cannot silently retarget a new account.
+    try {
+      await flushWrites();
+      await this.db.closeAsync?.();
+    } catch (error) {
+      firstError ??= error;
+    } finally {
+      const lock = this.lock;
+      this.lock = null;
+      if (lock) {
+        try {
+          await lock.release();
+        } catch (error) {
+          firstError ??= error;
+        }
+      }
+    }
+    if (firstError) throw firstError;
+  }
+}
+
+export type OpenAccountOptions = {
+  serverUserId: string;
+  deps: AccountDependencies;
+  /** Used by the manager to publish a stable account generation. */
+  identity?: AccountIdentity;
+  /**
+   * Per-open override. The web gate uses `trusted_offline` only for an
+   * already-completed cached owner when `/api/me` is unreachable; a normal
+   * online open revalidates the session first.
+   */
+  resumePolicy?: AccountResumePolicy;
+};
+
+/**
+ * Opens an account-specific database, applies migrations and the sync schema,
+ * verifies the stored owner, performs bootstrap and returns a ready engine.
+ *
+ * The strict account lock is acquired before the file is opened and returned
+ * with the account handle. Owner and bootstrap origin are persisted before any
+ * network call, so a failed first bootstrap can be retried after reopening.
+ * A completed owner-bound file can open offline; an incomplete/new one cannot.
+ *
+ * Failures leave no half-open engine: the database and lock are released and
+ * calling this again retries cleanly.
+ */
+export async function openAccountSync(options: OpenAccountOptions): Promise<AccountSync> {
+  const { deps, serverUserId } = options;
+  const hash = await deps.hashUserId(serverUserId);
+  const fileName = accountFileName(serverUserId, hash);
+  const now = deps.now ?? Date.now;
+  const lockName = `trippocket-account:${fileName}`;
+
+  const lock = deps.accountLock ? await deps.accountLock.acquire(lockName) : null;
+  let db: SyncDatabase | null = null;
+  let committed = false;
+  try {
+    db = await deps.openDatabase(fileName);
+    const versionRow = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version', []);
+    const fresh = (versionRow?.user_version ?? 0) === 0;
+
+    await deps.migrate(db);
+    await ensureSyncSchema(db);
+
+    const storedOwner = await getMeta(db, 'server_user_id');
+    if (storedOwner !== null && storedOwner !== serverUserId) {
+      throw new SyncAccountMismatchError(fileName, storedOwner, serverUserId);
+    }
+    const existingOrigin = await getMeta(db, 'bootstrap_origin');
+    const origin = fresh ? 'fresh_seed' : 'existing_local';
+    if (storedOwner === null) {
+      if (!fresh) {
+        throw new SyncAccountMismatchError(fileName, null, serverUserId);
+      }
+      await serializedTransaction(db, async (tx) => {
+        await setMeta(tx, 'server_user_id', serverUserId);
+        if (existingOrigin === null) await setMeta(tx, 'bootstrap_origin', origin);
+      });
+    } else if (existingOrigin === null) {
+      await serializedTransaction(db, (tx) => setMeta(tx, 'bootstrap_origin', origin));
+    }
+
+    const transport = resolveTransport(deps, serverUserId);
+    const resumePolicy = options.resumePolicy ?? deps.resumePolicy ?? 'revalidate';
+    let resumedOffline = false;
+
+    if (await isBootstrapComplete(db)) {
+      if (resumePolicy === 'revalidate') {
+        try {
+          await assertSameOwner(transport, serverUserId);
+        } catch (error) {
+          if (!isTransientOpenFailure(error)) throw error;
+          resumedOffline = true;
+        }
+      } else {
+        resumedOffline = true;
+      }
+    } else {
+      await bootstrapAccount({
+        db,
+        transport,
+        expectedUserId: serverUserId,
+        now,
+        fresh,
+        pullPageLimit: deps.pullPageLimit,
+      });
+    }
+
+    const engineOptions: SyncEngineOptions = {
+      db,
+      serverUserId,
+      transport,
+      now,
+      uuid: deps.uuid,
+      // The account-lifetime lock already serializes this tab. Do not take the
+      // same lock again inside each cycle (that would self-deadlock).
+      lock: undefined,
+      pollIntervalMs: deps.pollIntervalMs,
+      maxBackoffMs: deps.maxBackoffMs,
+      pullPageLimit: deps.pullPageLimit,
+      batchMaxOperations: deps.batchMaxOperations,
+      batchMaxBytes: deps.batchMaxBytes,
+      initialState: resumedOffline ? 'offline' : undefined,
+      initialError: resumedOffline ? 'awaiting session revalidation' : undefined,
+    };
+    const engine = new SyncEngine(engineOptions);
+    const identity = options.identity ?? { ownerId: serverUserId, generation: 1 };
+    committed = true;
+    return new AccountSync({
+      serverUserId,
+      fileName,
+      db,
+      engine,
+      identity,
+      lock,
+    });
+  } finally {
+    if (!committed) {
+      try {
+        await db?.closeAsync?.();
+      } finally {
+        await lock?.release();
+      }
+    }
+  }
+}
+
+/**
+ * Serializes account switching for the app gate.
+ *
+ * Every call gets the result for the owner it requested: switches are queued
+ * instead of one caller receiving another caller's in-flight result. Same
+ * owner calls return the already active account. The previous engine is
+ * stopped, queued writes settle and its handle is closed before the next file
+ * is opened. A failed open leaves no current account and `getDb()` suspended.
+ */
+export class AccountSyncManager {
+  private current: AccountSync | null = null;
+  private currentIdentity: AccountIdentity | null = null;
+  private serial: Promise<unknown> = Promise.resolve();
+  private generation = 0;
+  private closed = false;
+  private closing: Promise<void> | null = null;
+
+  constructor(private readonly deps: AccountDependencies) {}
+
+  getCurrent(): AccountSync | null {
+    return this.current;
+  }
+
+  getIdentity(): AccountIdentity | null {
+    return this.currentIdentity;
+  }
+
+  /** UI helper: call before a write after any awaited work. */
+  assertWritable(expected: AccountIdentity): void {
+    assertAccountIdentity(this.currentIdentity, expected);
+  }
+
+  switchTo(
+    serverUserId: string,
+    options: { resumePolicy?: AccountResumePolicy } = {}
+  ): Promise<AccountSync> {
+    if (this.closed) return Promise.reject(new Error('Account manager is closed'));
+    // Every call is queued behind previous switches. Returning the currently
+    // active account immediately would be wrong while a switch to another
+    // owner is already queued: the caller would hold a handle that is about to
+    // close. Same-owner calls coalesce when they reach the front of the queue.
+    const run = this.serial.then(
+      () => this.doSwitch(serverUserId, options),
+      () => this.doSwitch(serverUserId, options)
+    );
+    this.serial = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  private async doSwitch(
+    serverUserId: string,
+    options: { resumePolicy?: AccountResumePolicy } = {}
+  ): Promise<AccountSync> {
+    if (this.closed) throw new Error('Account manager is closed');
+    if (this.current?.serverUserId === serverUserId) return this.current;
+
+    const previous = this.current;
+    this.current = null;
+    this.currentIdentity = null;
+    this.deps.beginAccountMode?.();
+    if (previous) {
+      this.deps.activateDatabase?.(null);
+      await previous.close();
+    }
+
+    const generation = this.generation + 1;
+    const next = await openAccountSync({
+      serverUserId,
+      deps: this.deps,
+      identity: { ownerId: serverUserId, generation },
+      resumePolicy: options.resumePolicy,
+    });
+    this.generation = generation;
+    this.current = next;
+    this.currentIdentity = next.identity;
+    // Existing repositories keep using `getDb()`; the account gate owns this
+    // override and suspends it before opening another account.
+    this.deps.activateDatabase?.(next.db);
+    return next;
+  }
+
+  close(options: { resumeLegacy?: boolean } = {}): Promise<void> {
+    if (this.closing) return this.closing;
+    this.closed = true;
+    this.closing = this.closeOnce(options);
+    return this.closing;
+  }
+
+  private async closeOnce(options: { resumeLegacy?: boolean }): Promise<void> {
+    try {
+      await this.serial;
+    } catch {
+      // A failed switch leaves no current account; close what is left.
+    }
+    const current = this.current;
+    this.current = null;
+    this.currentIdentity = null;
+    this.deps.activateDatabase?.(null);
+    if (current) await current.close();
+    if (options.resumeLegacy) this.deps.endAccountMode?.();
+  }
+}

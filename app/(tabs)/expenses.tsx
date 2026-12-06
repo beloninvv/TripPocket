@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -21,6 +21,11 @@ import {
 import type { TransactionWithCategory } from '../../src/repositories/transactionsRepo';
 import { deleteTransaction } from '../../src/repositories/transactionsRepo';
 import { getSetting } from '../../src/repositories/settingsRepo';
+import { confirmAction, notify } from '../../src/components/feedback';
+import {
+  assertWriteIdentity,
+  captureWriteIdentity,
+} from '../../src/services/accountGuard';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../../src/theme';
 import { useTheme } from '../../src/theme/ThemeProvider';
 
@@ -61,18 +66,22 @@ export default function JournalScreen() {
 
   const isCurrentMonth = month === startOfMonth(Date.now());
 
-  function confirmDelete(tx: TransactionWithCategory) {
-    Alert.alert('', t('expenses.deleteConfirm'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.delete'),
-        style: 'destructive',
-        onPress: async () => {
-          await deleteTransaction(tx.id);
-          await reload();
-        },
-      },
-    ]);
+  async function confirmDelete(tx: TransactionWithCategory) {
+    const ok = await confirmAction({
+      message: t('expenses.deleteConfirm'),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      destructive: true,
+    });
+    if (!ok) return;
+    const identity = captureWriteIdentity();
+    try {
+      assertWriteIdentity(identity);
+      await deleteTransaction(tx.id);
+      await reload();
+    } catch (error) {
+      notify(t('common.error'), error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (

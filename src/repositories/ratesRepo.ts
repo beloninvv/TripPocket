@@ -1,5 +1,6 @@
 import { getDb } from '../db';
 import type { RateRow } from '../db/types';
+import { runSerialized, serializedTransaction } from '../sync/db';
 
 /** Курс: сколько `base` за 1 единицу `currency`. Ручной курс имеет приоритет. */
 export async function getRate(base: string, currency: string): Promise<RateRow | null> {
@@ -24,7 +25,8 @@ export async function upsertRates(
   updatedAt = Date.now()
 ): Promise<void> {
   const db = getDb();
-  await db.withTransactionAsync(async () => {
+  await serializedTransaction(db, async (tx) => {
+    const db = tx;
     for (const [currency, rate] of Object.entries(rates)) {
       await db.runAsync(
         `INSERT INTO rates (base, currency, rate, updated_at) VALUES (?, ?, ?, ?)
@@ -42,7 +44,7 @@ export async function setManualRate(
   currency: string,
   rate: number
 ): Promise<void> {
-  await getDb().runAsync(
+  await runSerialized(getDb(),
     `INSERT INTO rates (base, currency, rate, updated_at, manual) VALUES (?, ?, ?, ?, 1)
      ON CONFLICT(base, currency) DO UPDATE SET rate = excluded.rate, updated_at = excluded.updated_at, manual = 1`,
     [base, currency, rate, Date.now()]
@@ -51,7 +53,7 @@ export async function setManualRate(
 
 /** Убирает ручной курс пары в обе стороны — дальше подтянется авто-курс из API. */
 export async function clearManualRate(a: string, b: string): Promise<void> {
-  await getDb().runAsync(
+  await runSerialized(getDb(),
     `DELETE FROM rates WHERE manual = 1
      AND ((base = ? AND currency = ?) OR (base = ? AND currency = ?))`,
     [a, b, b, a]
