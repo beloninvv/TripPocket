@@ -1,0 +1,243 @@
+import { useCallback, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+
+import { ModalHeader } from '../src/components/ModalHeader';
+import { confirmAction, notify } from '../src/components/feedback';
+import { useAccount } from '../src/providers/auth/context';
+import type { JsonObject, SyncConflictRecord } from '../src/sync/types';
+import { Colors, fontSize, fontWeight, radius, spacing } from '../src/theme';
+import { useTheme } from '../src/theme/ThemeProvider';
+
+const ENTITY_KEYS: Record<string, string> = {
+  spheres: 'sync.entity_spheres',
+  categories: 'sync.entity_categories',
+  trips: 'sync.entity_trips',
+  transactions: 'sync.entity_transactions',
+  templates: 'sync.entity_templates',
+  rates: 'sync.entity_rates',
+  funds: 'sync.entity_funds',
+  fund_entries: 'sync.entity_fund_entries',
+  settings: 'sync.entity_settings',
+};
+
+const SUMMARY_FIELDS = [
+  'name',
+  'type',
+  'amount',
+  'currency',
+  'note',
+  'spent_at',
+  'base_currency',
+  'key',
+] as const;
+
+function summarize(data: JsonObject | null, deleted: boolean | null): string {
+  if (deleted) return '—';
+  if (!data) return '—';
+  const parts: string[] = [];
+  for (const field of SUMMARY_FIELDS) {
+    const value = data[field];
+    if (value == null || value === '') continue;
+    if (typeof value === 'string' || typeof value === 'number') {
+      const text = typeof value === 'number' ? String(Number(value.toPrecision(8))) : value;
+      parts.push(`${field}: ${text.length > 60 ? `${text.slice(0, 57)}…` : text}`);
+    }
+  }
+  return parts.length > 0 ? parts.join(' · ') : '—';
+}
+
+/**
+ * Explicit, per-conflict resolution. There is no automatic last-writer-wins:
+ * the user sees both versions and chooses. Resolution errors stay visible so a
+ * failed dependency recovery is never reported as success.
+ */
+export default function ConflictsScreen() {
+  const { t, i18n } = useTranslation();
+  const account = useAccount();
+  const router = useRouter();
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [conflicts, setConflicts] = useState<SyncConflictRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [resolving, setResolving] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!account) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      setConflicts(await account.getConflicts(true));
+    } catch {
+      setError(t('conflicts.loadFailed'));
+    } finally {
+      setLoading(false);
+    }
+  }, [account, t]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load])
+  );
+
+  async function resolve(conflict: SyncConflictRecord, resolution: 'keep_local' | 'use_remote') {
+    if (!account || resolving != null) return;
+    if (resolution === 'use_remote') {
+      const ok = await confirmAction({
+        message: t('conflicts.useRemoteConfirm'),
+        confirmLabel: t('conflicts.useRemote'),
+        cancelLabel: t('common.cancel'),
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    setResolving(conflict.id);
+    setError(null);
+    try {
+      await account.resolveConflict(conflict.id, resolution);
+      await load();
+      notify(t('conflicts.resolved'));
+    } catch (err) {
+      setError(t('conflicts.resolveFailed'));
+      notify(t('conflicts.resolveFailed'));
+    } finally {
+      setResolving(null);
+    }
+  }
+
+  return (
+    <View style={styles.container}>
+      <ModalHeader title={t('conflicts.title')} onClose={() => router.back()} />
+      {!account ? (
+        <View style={styles.center}>
+          <Text style={styles.empty}>{t('conflicts.unavailable')}</Text>
+        </View>
+      ) : loading ? (
+        <View style={styles.center}>
+          <ActivityIndicator color={colors.primary} />
+        </View>
+      ) : (
+        <ScrollView contentContainerStyle={styles.body}>
+          <Text style={styles.hint}>{t('conflicts.hint')}</Text>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          {conflicts.length === 0 ? (
+            <Text style={styles.empty}>{t('conflicts.empty')}</Text>
+          ) : (
+            conflicts.map((conflict) => (
+              <View key={conflict.id} style={styles.card}>
+                <Text style={styles.cardTitle}>
+                  {t(ENTITY_KEYS[conflict.entity] ?? 'conflicts.unknownEntity')}
+                </Text>
+                <Text style={styles.cardDate}>
+                  {new Date(conflict.createdAt).toLocaleString(i18n.language)}
+                </Text>
+
+                <View style={styles.side}>
+                  <Text style={styles.sideLabel}>{t('conflicts.local')}</Text>
+                  <Text style={styles.sideValue} selectable>
+                    {summarize(conflict.localData, null)}
+                  </Text>
+                </View>
+                <View style={styles.side}>
+                  <Text style={styles.sideLabel}>{t('conflicts.server')}</Text>
+                  <Text style={styles.sideValue} selectable>
+                    {summarize(conflict.remoteData, conflict.remoteDeleted)}
+                  </Text>
+                </View>
+
+                <View style={styles.buttonRow}>
+                  <Pressable
+                    style={[styles.button, styles.buttonPrimary]}
+                    onPress={() => void resolve(conflict, 'keep_local')}
+                    disabled={resolving != null}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.buttonText}>{t('conflicts.keepLocal')}</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.button, styles.buttonDanger]}
+                    onPress={() => void resolve(conflict, 'use_remote')}
+                    disabled={resolving != null}
+                    accessibilityRole="button"
+                  >
+                    {resolving === conflict.id ? (
+                      <ActivityIndicator color={colors.onPrimary} size="small" />
+                    ) : (
+                      <Text style={styles.buttonText}>{t('conflicts.useRemote')}</Text>
+                    )}
+                  </Pressable>
+                </View>
+              </View>
+            ))
+          )}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+const makeStyles = (colors: Colors) =>
+  StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+    center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
+    body: { padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl },
+    hint: { fontSize: fontSize.sm, color: colors.textMuted, lineHeight: 20 },
+    error: {
+      fontSize: fontSize.sm,
+      color: colors.danger,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.danger,
+      borderRadius: radius.md,
+      padding: spacing.md,
+    },
+    empty: { textAlign: 'center', color: colors.textFaint, fontSize: fontSize.md },
+    card: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.lg,
+      padding: spacing.lg,
+      gap: spacing.sm,
+    },
+    cardTitle: { fontSize: fontSize.md, fontWeight: fontWeight.semibold, color: colors.text },
+    cardDate: { fontSize: fontSize.xs, color: colors.textFaint },
+    side: {
+      backgroundColor: colors.surfaceAlt,
+      borderRadius: radius.sm,
+      padding: spacing.md,
+      gap: 2,
+    },
+    sideLabel: { fontSize: fontSize.xs, color: colors.textMuted, fontWeight: fontWeight.medium },
+    sideValue: { fontSize: fontSize.sm, color: colors.text, lineHeight: 19 },
+    buttonRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
+    button: {
+      flex: 1,
+      minHeight: 44,
+      borderRadius: radius.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: spacing.md,
+    },
+    buttonPrimary: { backgroundColor: colors.primary },
+    buttonDanger: { backgroundColor: colors.danger },
+    buttonText: {
+      color: colors.onPrimary,
+      fontSize: fontSize.sm,
+      fontWeight: fontWeight.semibold,
+      textAlign: 'center',
+    },
+  });

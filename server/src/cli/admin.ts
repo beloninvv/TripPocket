@@ -1,0 +1,270 @@
+import { config as loadDotenv } from 'dotenv';
+import { EnvValidationError, parseAdminEnv } from '../config/env.js';
+import { createPool } from '../db/pool.js';
+import { isValidEmail, normalizeEmail } from '../lib/email.js';
+
+type Command = 'add' | 'remove' | 'list';
+
+export type ParsedArgs =
+  | {
+      kind: 'invite';
+      command: Command;
+      email?: string;
+      note?: string;
+      by?: string;
+    }
+  | {
+      kind: 'prune';
+      batch: number;
+      sendRetentionDays: number;
+      verifyRetentionDays: number;
+      sessionGraceHours: number;
+    };
+
+const DEFAULT_PRUNE_BATCH = 5_000;
+const DEFAULT_RETENTION_DAYS = 7;
+
+function usage(): never {
+  console.error(
+    [
+      'Usage:',
+      '  npm run admin -- invite add <email> [--note <text>] [--by <text>]',
+      '  npm run admin -- invite remove <email>',
+      '  npm run admin -- invite list',
+      '  npm run admin -- maintenance prune [--batch <n>] [--send-days <n>]',
+      '      [--verify-days <n>] [--session-grace-hours <n>]',
+    ].join('\n')
+  );
+  process.exit(2);
+}
+
+function integerFlag(raw: string, name: string, min: number, max: number): number {
+  if (!/^\d+$/.test(raw)) usage();
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    console.error(`${name} must be an integer between ${min} and ${max}.`);
+    process.exit(2);
+  }
+  return value;
+}
+
+function parsePruneArgs(argv: string[]): ParsedArgs {
+  const parsed: ParsedArgs = {
+    kind: 'prune',
+    batch: DEFAULT_PRUNE_BATCH,
+    sendRetentionDays: DEFAULT_RETENTION_DAYS,
+    verifyRetentionDays: DEFAULT_RETENTION_DAYS,
+    sessionGraceHours: 0,
+  };
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index];
+    const value = argv[index + 1];
+    if (!value) usage();
+    if (flag === '--batch') {
+      parsed.batch = integerFlag(value, '--batch', 1, 100_000);
+    } else if (flag === '--send-days') {
+      parsed.sendRetentionDays = integerFlag(value, '--send-days', 1, 3_650);
+    } else if (flag === '--verify-days') {
+      parsed.verifyRetentionDays = integerFlag(value, '--verify-days', 1, 3_650);
+    } else if (flag === '--session-grace-hours') {
+      parsed.sessionGraceHours = integerFlag(value, '--session-grace-hours', 0, 720);
+    } else {
+      usage();
+    }
+    index += 1;
+  }
+
+  return parsed;
+}
+
+function parseArgs(argv: string[]): ParsedArgs {
+  if (argv[0] === 'maintenance') {
+    if (argv[1] !== 'prune') usage();
+    return parsePruneArgs(argv.slice(2));
+  }
+
+  if (argv[0] !== 'invite') usage();
+  const command = argv[1];
+  if (command !== 'add' && command !== 'remove' && command !== 'list') usage();
+
+  if (command === 'list') {
+    if (argv.length !== 2) usage();
+    return { kind: 'invite', command };
+  }
+
+  const email = argv[2];
+  if (!email) usage();
+
+  const parsed: ParsedArgs = { kind: 'invite', command, email };
+  for (let index = 3; index < argv.length; index += 1) {
+    const flag = argv[index];
+    const value = argv[index + 1];
+    if (!value) usage();
+    if (flag === '--note' && command === 'add') {
+      parsed.note = value;
+    } else if (flag === '--by' && command === 'add') {
+      parsed.by = value;
+    } else {
+      usage();
+    }
+    index += 1;
+  }
+
+  return parsed;
+}
+
+async function main(): Promise<void> {
+  loadDotenv({ path: process.env.ENV_FILE ?? '.env', quiet: true });
+  const parsedArgs = parseArgs(process.argv.slice(2));
+  const env = parseAdminEnv(process.env);
+
+  const pool = createPool({
+    connectionString: env.adminDatabaseUrl,
+    sslMode: env.databaseSslMode,
+    sslCaPath: env.databaseSslCaPath,
+    max: 2,
+    connectionTimeoutMs: env.databaseConnectionTimeoutMs,
+    statementTimeoutMs: env.databaseStatementTimeoutMs,
+    applicationName: 'trippocket-admin',
+    onError: () => undefined,
+  });
+
+  try {
+    if (parsedArgs.kind === 'prune') {
+      const result = await pool.query<{
+        verification_deleted: string;
+        sessions_deleted: string;
+        send_events_deleted: string;
+        verify_events_deleted: string;
+      }>(
+        `SELECT verification_deleted::text,
+                sessions_deleted::text,
+                send_events_deleted::text,
+                verify_events_deleted::text
+           FROM app_prune_auth_state($1, $2, $3, $4)`,
+        [
+          parsedArgs.sendRetentionDays * 86_400,
+          parsedArgs.verifyRetentionDays * 86_400,
+          parsedArgs.sessionGraceHours * 3_600,
+          parsedArgs.batch,
+        ]
+      );
+      const row = result.rows[0];
+      console.log(
+        [
+          `Expired sign-in codes removed: ${row?.verification_deleted ?? '0'}.`,
+          `Expired sessions removed: ${row?.sessions_deleted ?? '0'}.`,
+          `OTP send events removed: ${row?.send_events_deleted ?? '0'}.`,
+          `OTP verify events removed: ${row?.verify_events_deleted ?? '0'}.`,
+          `Batch limit: ${parsedArgs.batch} row(s) per table per run.`,
+        ].join(' ')
+      );
+      return;
+    }
+
+    if (parsedArgs.command === 'list') {
+      const result = await pool.query<{
+        email: string;
+        created_at: string;
+        created_by: string | null;
+        note: string | null;
+      }>(
+        `SELECT email, created_at, created_by, note
+           FROM allowed_emails
+          ORDER BY email`
+      );
+      if (result.rows.length === 0) {
+        console.log('No invitations.');
+        return;
+      }
+      for (const row of result.rows) {
+        const extras = [
+          row.created_by ? `by=${row.created_by}` : null,
+          row.note ? `note=${row.note}` : null,
+        ].filter(Boolean);
+        console.log(
+          `${row.email}  created=${row.created_at}${extras.length > 0 ? `  ${extras.join('  ')}` : ''}`
+        );
+      }
+      return;
+    }
+
+    const rawEmail = parsedArgs.email as string;
+    const email = normalizeEmail(rawEmail);
+    if (!isValidEmail(email)) {
+      console.error('Invalid email address.');
+      process.exitCode = 1;
+      return;
+    }
+
+    if (parsedArgs.command === 'add') {
+      const inserted = await pool.query(
+        `INSERT INTO allowed_emails (email, created_by, note)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (email) DO NOTHING
+         RETURNING email`,
+        [email, parsedArgs.by ?? null, parsedArgs.note ?? null]
+      );
+      if (inserted.rowCount === 1) {
+        console.log(`Invitation added for ${email}.`);
+      } else {
+        console.log(`Already invited: ${email}.`);
+      }
+      return;
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const removed = await client.query(
+        'DELETE FROM allowed_emails WHERE email = $1 RETURNING email',
+        [email]
+      );
+      const sessions = await client.query(
+        `DELETE FROM "session"
+          USING "user"
+          WHERE "session"."userId" = "user".id
+            AND "user".email = $1`,
+        [email]
+      );
+      const verifications = await client.query(
+        'DELETE FROM verification WHERE identifier = $1',
+        [`sign-in-otp-${email}`]
+      );
+      await client.query('COMMIT');
+
+      console.log(
+        [
+          removed.rowCount === 1
+            ? `Invitation removed for ${email}.`
+            : `No invitation existed for ${email}.`,
+          `Revoked sessions: ${sessions.rowCount ?? 0}.`,
+          `Cleared pending sign-in codes: ${verifications.rowCount ?? 0}.`,
+          'The user row and business data are preserved.',
+        ].join(' ')
+      );
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  } finally {
+    await pool.end();
+  }
+}
+
+main().catch((error: unknown) => {
+  if (error instanceof EnvValidationError) {
+    console.error(error.message);
+  } else {
+    console.error(
+      JSON.stringify({
+        event: 'admin_command_failed',
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      })
+    );
+  }
+  process.exitCode = 1;
+});

@@ -2,6 +2,7 @@ import { getDb } from '../db';
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { TransactionRow, TransactionType } from '../db/types';
 import { uuid } from '../lib/id';
+import { runSerialized, serializedTransaction } from '../sync/db';
 
 /** Транзакция вместе с категорией и сферой (для лент/аналитики). */
 export type TransactionWithCategory = TransactionRow & {
@@ -76,7 +77,7 @@ export async function getTransaction(id: string): Promise<TransactionWithCategor
 export async function addTransaction(data: NewTransaction): Promise<string> {
   const id = uuid();
   const now = Date.now();
-  await getDb().runAsync(
+  await runSerialized(getDb(),
     `INSERT INTO transactions
        (id, user_id, type, amount, currency, amount_home, rate_home, amount_base,
         rate_used, category_id, sphere_id, trip_id, note, one_time, spent_at, created_at)
@@ -128,14 +129,14 @@ export async function updateTransaction(
   if (data.spentAt !== undefined) set('spent_at', data.spentAt);
   if (fields.length === 0) return;
   values.push(id);
-  await getDb().runAsync(
+  await runSerialized(getDb(),
     `UPDATE transactions SET ${fields.join(', ')} WHERE id = ?`,
     values
   );
 }
 
 export async function deleteTransaction(id: string): Promise<void> {
-  await getDb().runAsync('DELETE FROM transactions WHERE id = ?', [id]);
+  await runSerialized(getDb(), 'DELETE FROM transactions WHERE id = ?', [id]);
 }
 
 export async function categoryHasTransactions(categoryId: string): Promise<boolean> {
@@ -158,21 +159,24 @@ export async function repriceTransactions(
   homeCurrency: string
 ): Promise<number> {
   const db = getDb();
-  const res = await db.runAsync(
-    `UPDATE transactions SET rate_used = ?, amount_base = amount * ?
-     WHERE currency = ? AND trip_id IN (SELECT id FROM trips WHERE base_currency = ?)`,
-    [rate, rate, currency, base]
-  );
-  let changed = res.changes;
-  if (base === homeCurrency) {
-    const home = await db.runAsync(
-      `UPDATE transactions SET rate_home = ?, amount_home = amount * ?
-       WHERE currency = ?`,
-      [rate, rate, currency]
+  return serializedTransaction(db, async (tx) => {
+    const db = tx;
+    const res = await db.runAsync(
+      `UPDATE transactions SET rate_used = ?, amount_base = amount * ?
+       WHERE currency = ? AND trip_id IN (SELECT id FROM trips WHERE base_currency = ?)`,
+      [rate, rate, currency, base]
     );
-    changed = Math.max(changed, home.changes);
-  }
-  return changed;
+    let changed = res.changes;
+    if (base === homeCurrency) {
+      const home = await db.runAsync(
+        `UPDATE transactions SET rate_home = ?, amount_home = amount * ?
+         WHERE currency = ?`,
+        [rate, rate, currency]
+      );
+      changed = Math.max(changed, home.changes);
+    }
+    return changed;
+  });
 }
 
 /** Пересчитывает amount_base трат поездки в её (новую) базовую валюту. */

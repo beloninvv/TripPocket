@@ -10,6 +10,10 @@ import { useColorScheme } from 'react-native';
 
 import { Colors, darkColors, lightColors } from './index';
 import { getSetting, setSetting } from '../repositories/settingsRepo';
+import {
+  assertWriteIdentity,
+  captureWriteIdentity,
+} from '../services/accountGuard';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -45,6 +49,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   function setMode(next: ThemeMode) {
     setModeState(next);
+    // A preference write must not land in the next account after a switch.
+    const identity = captureWriteIdentity();
+    try {
+      assertWriteIdentity(identity);
+    } catch {
+      return;
+    }
     setSetting('theme', next).catch(() => {});
   }
 

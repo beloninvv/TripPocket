@@ -1,0 +1,14 @@
+[Unit]
+Description=TripPocket health, certificate, disk and backup-age check
+Documentation=file:///opt/trippocket/docs/self-hosting.md
+Requires=docker.service
+After=docker.service network-online.target trippocket-stack.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/trippocket/deploy
+ExecStart=/opt/trippocket/deploy/scripts/ops-check.sh
+Environment=TZ=UTC
+Nice=10
+TimeoutStartSec=300

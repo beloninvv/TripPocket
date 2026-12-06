@@ -1,16 +1,27 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { AccountSection } from '../../src/components/AccountSection';
 import { CurrencyPicker } from '../../src/components/CurrencyPicker';
+import { confirmAction, notify } from '../../src/components/feedback';
 import { Screen } from '../../src/components/Screen';
 import { LANGUAGES, Language, setLanguage } from '../../src/i18n';
-import { getSetting, setSetting } from '../../src/repositories/settingsRepo';
+import {
+  getSetting,
+  setSetting,
+  type SettingKey,
+} from '../../src/repositories/settingsRepo';
 import { lastRatesUpdate } from '../../src/repositories/ratesRepo';
+import {
+  assertWriteIdentity,
+  captureWriteIdentity,
+} from '../../src/services/accountGuard';
 import { exportCsv, exportJson, importJson } from '../../src/services/export';
 import { fetchAndCacheRates } from '../../src/services/currency';
+import { AccountIdentityMismatchError } from '../../src/sync/identity';
 import { formatDay } from '../../src/lib/date';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../../src/theme';
 import { ThemeMode, useTheme } from '../../src/theme/ThemeProvider';
@@ -28,6 +39,7 @@ export default function SettingsScreen() {
   const [baseCurrency, setBaseCurrency] = useState('RUB');
   const [lastUpdate, setLastUpdate] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
 
   useEffect(() => {
     getSetting('base_currency').then((c) => c && setBaseCurrency(c));
@@ -37,15 +49,25 @@ export default function SettingsScreen() {
     lastRatesUpdate(baseCurrency).then(setLastUpdate);
   }, [baseCurrency]);
 
+  function savePreference(key: SettingKey, value: string) {
+    const identity = captureWriteIdentity();
+    try {
+      assertWriteIdentity(identity);
+    } catch {
+      return;
+    }
+    setSetting(key, value).catch(() => {});
+  }
+
   function changeLang(next: Language) {
     setLanguage(next);
     setLang(next);
-    setSetting('language', next).catch(() => {});
+    savePreference('language', next);
   }
 
   function changeBaseCurrency(next: string) {
     setBaseCurrency(next);
-    setSetting('base_currency', next).catch(() => {});
+    savePreference('base_currency', next);
   }
 
   async function refreshRates() {
@@ -53,7 +75,7 @@ export default function SettingsScreen() {
     try {
       const ok = await fetchAndCacheRates(baseCurrency);
       if (ok) setLastUpdate(await lastRatesUpdate(baseCurrency));
-      Alert.alert('', ok ? t('settings.ratesUpdated') : t('analytics.ratesMissing'));
+      notify(ok ? t('settings.ratesUpdated') : t('analytics.ratesMissing'));
     } finally {
       setBusy(null);
     }
@@ -63,51 +85,62 @@ export default function SettingsScreen() {
     setBusy(kind);
     try {
       await (kind === 'csv' ? exportCsv() : exportJson());
+      notify(t('settings.exportStarted'));
     } catch (e) {
-      Alert.alert('Export', e instanceof Error ? e.message : String(e));
+      notify(t('common.error'), e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
   }
 
-  function runImport() {
-    Alert.alert('', t('settings.importConfirm'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.done'),
-        style: 'destructive',
-        onPress: async () => {
-          setBusy('import');
-          try {
-            const result = await importJson();
-            if (!result) return; // отменено
-            // Применяем язык и базовую валюту из восстановленных настроек
-            const [restoredLang, restoredBase] = await Promise.all([
-              getSetting('language'),
-              getSetting('base_currency'),
-            ]);
-            if (restoredLang && LANGUAGES.includes(restoredLang as Language)) {
-              setLanguage(restoredLang as Language);
-              setLang(restoredLang as Language);
-            }
-            if (restoredBase) setBaseCurrency(restoredBase);
-            Alert.alert(
-              '',
-              t('settings.imported', { trips: result.trips, expenses: result.expenses })
-            );
-          } catch {
-            Alert.alert('', t('settings.importInvalid'));
-          } finally {
-            setBusy(null);
-          }
-        },
-      },
-    ]);
+  async function runImport() {
+    const ok = await confirmAction({
+      message: `${t('settings.importConfirm')}\n\n${t('settings.importSyncWarning')}`,
+      confirmLabel: t('common.done'),
+      cancelLabel: t('common.cancel'),
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusy('import');
+    setImportMessage(t('settings.importChoosing'));
+    try {
+      const result = await importJson({
+        onPhase: (phase) => setImportMessage(t(
+          phase === 'choosing' ? 'settings.importChoosing' :
+            phase === 'reading' ? 'settings.importReading' : 'settings.importRestoring'
+        )),
+      });
+      if (!result) { setImportMessage(null); return; }
+      // Применяем язык и базовую валюту из восстановленных настроек
+      const [restoredLang, restoredBase] = await Promise.all([
+        getSetting('language'),
+        getSetting('base_currency'),
+      ]);
+      if (restoredLang && LANGUAGES.includes(restoredLang as Language)) {
+        setLanguage(restoredLang as Language);
+        setLang(restoredLang as Language);
+      }
+      if (restoredBase) setBaseCurrency(restoredBase);
+      const message = t('settings.imported', { trips: result.trips, expenses: result.expenses });
+      setImportMessage(message);
+      notify(message);
+    } catch (error) {
+      const message = error instanceof AccountIdentityMismatchError ? t('account.changedDuringSave') :
+        error instanceof Error && error.message === 'BACKUP_FILE_READ_FAILED' ? t('settings.importReadFailed') :
+          t('settings.importInvalid');
+      setImportMessage(message);
+      notify(message);
+    } finally {
+      setBusy(null);
+    }
   }
 
   return (
     <Screen title={t('settings.title')}>
       <ScrollView contentContainerStyle={styles.body}>
+        {/* Аккаунт и синхронизация (только web PWA) */}
+        <AccountSection />
+
         {/* Язык */}
         <View style={styles.section}>
           <Text style={styles.label}>{t('settings.language')}</Text>
@@ -198,7 +231,12 @@ export default function SettingsScreen() {
           />
         </View>
 
-        <Text style={styles.footer}>TripPocket · сборка 19</Text>
+        {importMessage ? (
+          <Text testID="backup-import-status" accessibilityLiveRegion="polite" style={styles.actionSub}>
+            {importMessage}
+          </Text>
+        ) : null}
+        <Text style={styles.footer}>TripPocket · сборка 20</Text>
       </ScrollView>
     </Screen>
   );
@@ -233,7 +271,7 @@ function ActionRow({
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   subtitle?: string;
-  onPress: () => void;
+  onPress: () => void | Promise<void>;
   loading?: boolean;
   last?: boolean;
 }) {

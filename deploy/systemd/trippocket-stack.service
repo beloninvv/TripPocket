@@ -1,0 +1,20 @@
+[Unit]
+Description=TripPocket self-hosted stack (Docker Compose)
+Documentation=file:///opt/trippocket/docs/self-hosting.md
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/trippocket/deploy
+# Compose reads deploy/compose.env. Add COMPOSE_PROFILES=tunnel to .env and re-render
+# when the named Cloudflare tunnel is used.
+ExecStart=/usr/bin/docker compose --env-file compose.env up -d
+ExecStop=/usr/bin/docker compose --env-file compose.env down
+TimeoutStartSec=600
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

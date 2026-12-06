@@ -1,0 +1,115 @@
+# Same-origin edge for TripPocket.
+#
+# Public TLS terminates at Cloudflare; cloudflared reaches this listener over
+# the private edge network. The only published host port is 127.0.0.1 for
+# local smoke tests. Caddy never serves the repository root: /srv is a single
+# explicit web export (or the test fixture).
+{
+	admin off
+	auto_https off
+
+	servers {
+		# Conservative proxy trust: only the cloudflared container may set the
+		# client-IP headers. Loopback is deliberately NOT trusted, so a local
+		# smoke-test connection that forges CF-Connecting-IP or X-Forwarded-For
+		# is resolved to its real socket address.
+		trusted_proxies static {$CLOUDFLARED_TRUSTED_CIDR}
+		client_ip_headers CF-Connecting-IP X-Forwarded-For
+	}
+}
+
+(api_proxy) {
+	reverse_proxy api:8787 {
+		# Overwrite every forwarding header. Never pass a client-supplied
+		# forwarding chain through to the API.
+		header_up Host {host}
+		header_up X-Real-IP {client_ip}
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+		header_up -CF-Connecting-IP
+		header_up -True-Client-IP
+		header_up -X-Client-IP
+		header_up -Forwarded
+	}
+}
+
+:8080 {
+	# Empty in production. The local test harness sets this to "log" so it can
+	# prove forged forwarding headers do not become the resolved client IP.
+	# Access logs include request headers and must not be enabled publicly.
+	{$CADDY_ACCESS_LOG}
+
+	encode zstd gzip
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+
+	# Cache policy is expressed with mutually exclusive matchers so the final
+	# value never depends on Caddy's directive ordering. Everything is
+	# no-store unless it is a content-addressed asset or the service worker.
+	@hashed path /assets/* /_expo/static/*
+	header @hashed Cache-Control "public, max-age=31536000, immutable"
+
+	@sw path /service-worker.js
+	header @sw Cache-Control "no-cache"
+
+	@nocache not path /assets/* /_expo/static/* /service-worker.js
+	header @nocache Cache-Control "no-store"
+
+	# Cloudflared sets X-Forwarded-Proto: https on the tunnel leg. Direct
+	# loopback smoke tests use plain HTTP, so they do not receive HSTS.
+	@https header X-Forwarded-Proto https
+	header @https Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	@api path /api/*
+	handle @api {
+		import api_proxy
+	}
+
+	@health path /healthz
+	handle @health {
+		import api_proxy
+	}
+
+	# Readiness exposes database/role/schema details. Keep it internal.
+	@ready path /readyz
+	handle @ready {
+		respond 404
+	}
+
+	# The UI's dedicated login document is a real static page. It must not be
+	# rewritten to the private app index: Turnstile needs a document without
+	# COEP, and the app shell is not a login form.
+	@login path /login /login/*
+	handle @login {
+		header {
+			Cross-Origin-Opener-Policy unsafe-none
+			Cross-Origin-Embedder-Policy unsafe-none
+			Content-Security-Policy "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:"
+		}
+		root * /srv
+		file_server
+	}
+
+	# Content-addressed build output may be cached forever and a service
+	# worker must revalidate; both rules live near the top of this site.
+	# App shell and SPA deep links. COOP/COEP are required for expo-sqlite's
+	# WASM worker. wasm-unsafe-eval permits WebAssembly compilation without
+	# enabling general eval. open.er-api.com is the currency-rate provider.
+	handle {
+		header {
+			Cross-Origin-Opener-Policy same-origin
+			Cross-Origin-Embedder-Policy require-corp
+			Content-Security-Policy "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://open.er-api.com; worker-src 'self' blob:; child-src 'self' blob:; manifest-src 'self'; media-src 'self' blob:"
+		}
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

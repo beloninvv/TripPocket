@@ -1,5 +1,6 @@
 import { getDb } from '../db';
 import type { SettingRow } from '../db/types';
+import { runSerialized } from '../sync/db';
 
 /** Известные ключи настроек. */
 export type SettingKey =
@@ -21,7 +22,7 @@ export async function getSetting(key: SettingKey): Promise<string | null> {
 }
 
 export async function setSetting(key: SettingKey, value: string): Promise<void> {
-  await getDb().runAsync(
+  await runSerialized(getDb(),
     `INSERT INTO settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     [key, value]

@@ -51,7 +51,7 @@ export default function TripsScreen() {
                       <Text style={styles.badgeText}>{t('trips.active')}</Text>
                     </View>
                   ) : null}
-                  <Pressable hitSlop={10} onPress={() => router.push(`/trip/${item.id}`)}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`${t('common.edit')}: ${item.name}`} hitSlop={10} onPress={() => router.push(`/trip/${item.id}`)}>
                     <Ionicons name="create-outline" size={20} color={colors.textMuted} />
                   </Pressable>
                 </View>
@@ -69,7 +69,7 @@ export default function TripsScreen() {
         }}
       />
 
-      <Pressable style={styles.fab} onPress={() => router.push('/trip/new')}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('trips.new')} style={styles.fab} onPress={() => router.push('/trip/new')}>
         <Ionicons name="add" size={28} color={colors.onPrimary} />
       </Pressable>
     </Screen>

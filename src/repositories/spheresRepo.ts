@@ -2,6 +2,8 @@ import { getDb } from '../db';
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { SphereRow } from '../db/types';
 import { uuid } from '../lib/id';
+import { deleteSphereRows } from './entityMutations';
+import { runSerialized, serializedTransaction } from '../sync/db';
 
 export async function listSpheres(): Promise<SphereRow[]> {
   return getDb().getAllAsync<SphereRow>(
@@ -20,15 +22,19 @@ export async function getSphere(id: string): Promise<SphereRow | null> {
 
 export async function addSphere(name: string, icon?: string): Promise<string> {
   const id = uuid();
-  const row = await getDb().getFirstAsync<{ max: number | null }>(
-    'SELECT MAX(sort_order) AS max FROM spheres WHERE user_id = ?',
-    [LOCAL_USER_ID]
-  );
-  await getDb().runAsync(
-    `INSERT INTO spheres (id, user_id, name, icon, is_default, sort_order)
-     VALUES (?, ?, ?, ?, 0, ?)`,
-    [id, LOCAL_USER_ID, name.trim(), icon ?? null, (row?.max ?? -1) + 1]
-  );
+  const db = getDb();
+  await serializedTransaction(db, async (tx) => {
+    const db = tx;
+    const row = await db.getFirstAsync<{ max: number | null }>(
+      'SELECT MAX(sort_order) AS max FROM spheres WHERE user_id = ?',
+      [LOCAL_USER_ID]
+    );
+    await db.runAsync(
+      `INSERT INTO spheres (id, user_id, name, icon, is_default, sort_order)
+       VALUES (?, ?, ?, ?, 0, ?)`,
+      [id, LOCAL_USER_ID, name.trim(), icon ?? null, (row?.max ?? -1) + 1]
+    );
+  });
   return id;
 }
 
@@ -44,13 +50,10 @@ export async function updateSphere(
   if (data.dailyLimit !== undefined) { fields.push('daily_limit = ?'); values.push(data.dailyLimit); }
   if (fields.length === 0) return;
   values.push(id);
-  await getDb().runAsync(`UPDATE spheres SET ${fields.join(', ')} WHERE id = ?`, values);
+  await runSerialized(getDb(), `UPDATE spheres SET ${fields.join(', ')} WHERE id = ?`, values);
 }
 
 /** Удаляет сферу; её транзакции остаются без сферы (журнал не трогаем). */
 export async function deleteSphere(id: string): Promise<void> {
-  const db = getDb();
-  await db.runAsync('UPDATE transactions SET sphere_id = NULL WHERE sphere_id = ?', [id]);
-  await db.runAsync('UPDATE categories SET sphere_id = NULL WHERE sphere_id = ?', [id]);
-  await db.runAsync('DELETE FROM spheres WHERE id = ?', [id]);
+  await deleteSphereRows(getDb(), id);
 }

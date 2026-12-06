@@ -45,3 +45,14 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Web pilot static export
+dist-web-pilot/
+
+# Private self-hosting configuration, disposable tests and browser captures
+deploy/secrets/
+deploy/compose.env
+deploy/tests/.tmp/
+deploy/cloudflared/config.yml
+artifacts/
+.local/

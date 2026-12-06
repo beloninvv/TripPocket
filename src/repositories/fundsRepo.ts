@@ -3,6 +3,8 @@ import { LOCAL_USER_ID } from '../db/migrations';
 import type { FundEntryRow, FundEntryType, FundRow, FundSource } from '../db/types';
 import { uuid } from '../lib/id';
 import { getSetting } from './settingsRepo';
+import { deleteFundRows } from './entityMutations';
+import { runSerialized, serializedTransaction } from '../sync/db';
 
 export type NewFund = {
   name: string;
@@ -34,26 +36,34 @@ export async function getFund(id: string): Promise<FundRow | null> {
 
 export async function createFund(data: NewFund): Promise<string> {
   const id = uuid();
-  const currency = (await getSetting('base_currency')) ?? 'RUB';
-  await getDb().runAsync(
-    `INSERT INTO funds (id, user_id, name, currency, budget, goal, target_date, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      id,
-      LOCAL_USER_ID,
-      data.name.trim(),
-      currency,
-      data.budget,
-      data.goal,
-      data.targetDate,
-      Date.now(),
-    ]
-  );
+  const db = getDb();
+  await serializedTransaction(db, async (tx) => {
+    const db = tx;
+    const row = await db.getFirstAsync<{ value: string }>(
+      "SELECT value FROM settings WHERE key = 'base_currency'",
+      []
+    );
+    const currency = row?.value ?? 'RUB';
+    await db.runAsync(
+      `INSERT INTO funds (id, user_id, name, currency, budget, goal, target_date, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        LOCAL_USER_ID,
+        data.name.trim(),
+        currency,
+        data.budget,
+        data.goal,
+        data.targetDate,
+        Date.now(),
+      ]
+    );
+  });
   return id;
 }
 
 export async function updateFund(id: string, data: NewFund): Promise<void> {
-  await getDb().runAsync(
+  await runSerialized(getDb(),
     'UPDATE funds SET name = ?, budget = ?, goal = ?, target_date = ? WHERE id = ?',
     [data.name.trim(), data.budget, data.goal, data.targetDate, id]
   );
@@ -61,11 +71,7 @@ export async function updateFund(id: string, data: NewFund): Promise<void> {
 
 /** Удаляет копилку вместе со всеми её записями. */
 export async function deleteFund(id: string): Promise<void> {
-  const db = getDb();
-  await db.withTransactionAsync(async () => {
-    await db.runAsync('DELETE FROM fund_entries WHERE fund_id = ?', [id]);
-    await db.runAsync('DELETE FROM funds WHERE id = ?', [id]);
-  });
+  await deleteFundRows(getDb(), id);
 }
 
 /** Записи копилки (или всех копилок), новые сверху. */
@@ -88,7 +94,7 @@ export async function getFundEntry(id: string): Promise<FundEntryRow | null> {
 
 export async function addFundEntry(data: NewFundEntry): Promise<void> {
   const now = Date.now();
-  await getDb().runAsync(
+  await runSerialized(getDb(),
     `INSERT INTO fund_entries
        (id, user_id, fund_id, type, amount, source, note, spent_at, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -107,14 +113,14 @@ export async function addFundEntry(data: NewFundEntry): Promise<void> {
 }
 
 export async function updateFundEntry(id: string, data: NewFundEntry): Promise<void> {
-  await getDb().runAsync(
+  await runSerialized(getDb(),
     'UPDATE fund_entries SET type = ?, amount = ?, source = ?, note = ?, spent_at = ? WHERE id = ?',
     [data.type, data.amount, data.source, data.note, data.spentAt, id]
   );
 }
 
 export async function deleteFundEntry(id: string): Promise<void> {
-  await getDb().runAsync('DELETE FROM fund_entries WHERE id = ?', [id]);
+  await runSerialized(getDb(), 'DELETE FROM fund_entries WHERE id = ?', [id]);
 }
 
 /**

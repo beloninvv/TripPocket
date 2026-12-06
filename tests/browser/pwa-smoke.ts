@@ -1,0 +1,638 @@
+/**
+ * Real-headless-browser smoke test for the web PWA.
+ *
+ * It serves the production `dist-web-pilot/` export and proxies `/api/*` to a
+ * real Fastify app backed by the disposable `trippocket_test` database. The
+ * pages run in the locally installed Chrome through playwright-core; no
+ * browser or production service is downloaded or deployed.
+ *
+ * Run `npm run build:web:pilot` first, then `npm run test:web:e2e`.
+ */
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
+import { mkdir, readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import assert from 'node:assert/strict';
+
+import { buildApp } from '../../server/src/app';
+import type { Mailer, OtpMessage } from '../../server/src/auth/mailer';
+import { parseEnv } from '../../server/src/config/env';
+import { runMigrations as runServerMigrations } from '../../server/src/db/migrate';
+import { createPool } from '../../server/src/db/pool';
+import { withTenant } from '../../server/src/db/tenant';
+import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
+
+process.loadEnvFile(path.join(process.cwd(), 'server/.env'));
+
+const STATIC_PORT = 8787;
+const API_PORT = 8788;
+const STATIC_ORIGIN = `http://127.0.0.1:${STATIC_PORT}`;
+const DIST = path.join(process.cwd(), 'dist-web-pilot');
+const ARTIFACTS = path.join(process.cwd(), 'artifacts', 'pwa-smoke');
+const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+// Exercise the exact production CSP, not a more permissive test-only policy.
+let securityPolicies: { login: string; app: string };
+
+function toTestUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    url.pathname = '/trippocket_test';
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function assertTestUrl(raw: string): string {
+  const url = new URL(raw);
+  if (!url.pathname.startsWith('/trippocket_test')) {
+    throw new Error('Refusing to run browser E2E against a non-test database');
+  }
+  if (!['127.0.0.1', 'localhost'].includes(url.hostname)) {
+    throw new Error('Refusing to run browser E2E against a remote database');
+  }
+  return raw;
+}
+
+const TABLES = [
+  'sync_operations',
+  'sync_journal',
+  'sync_records',
+  'sync_state',
+  'otp_send_events',
+  'otp_verify_events',
+  'allowed_emails',
+  '"session"',
+  'account',
+  'verification',
+  '"rateLimit"',
+  '"user"',
+  'spheres',
+  'categories',
+  'trips',
+  'transactions',
+  'templates',
+  'rates',
+  'funds',
+  'fund_entries',
+  'settings',
+].join(', ');
+
+class FakeMailer implements Mailer {
+  messages: OtpMessage[] = [];
+
+  async sendOtp(message: OtpMessage): Promise<void> {
+    this.messages.push(message);
+  }
+}
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
+  '.ttf': 'font/ttf',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+function isLoginPath(pathname: string): boolean {
+  return pathname === '/login' || pathname === '/login/' || pathname.startsWith('/login/');
+}
+
+function resolveStatic(pathname: string): string {
+  if (pathname === '/') return path.join(DIST, 'index.html');
+  if (pathname === '/login' || pathname === '/login/') {
+    return path.join(DIST, 'login', 'index.html');
+  }
+  const clean = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
+  const candidate = path.join(DIST, clean);
+  if (!candidate.startsWith(DIST)) return path.join(DIST, 'index.html');
+  return candidate;
+}
+
+async function serveStatic(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  const url = new URL(req.url ?? '/', STATIC_ORIGIN);
+  let file = resolveStatic(decodeURIComponent(url.pathname));
+  try {
+    const info = await stat(file);
+    if (!info.isFile()) throw new Error('not a file');
+  } catch {
+    // SPA fallback for application routes; /login already resolved above.
+    file = path.join(DIST, 'index.html');
+  }
+  const body = await readFile(file);
+  const login = isLoginPath(url.pathname);
+  res.writeHead(200, {
+    'Content-Security-Policy': login ? securityPolicies.login : securityPolicies.app,
+    'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream',
+    'Cross-Origin-Opener-Policy': login ? 'unsafe-none' : 'same-origin',
+    'Cross-Origin-Embedder-Policy': login ? 'unsafe-none' : 'require-corp',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+    'Cache-Control': login
+      ? 'no-store'
+      : file.endsWith('index.html') || file.endsWith('service-worker.js')
+        ? 'no-cache'
+        : 'public, max-age=60',
+  });
+  res.end(body);
+}
+
+function proxyApi(req: IncomingMessage, res: ServerResponse): void {
+  const forwarded = httpRequest(
+    {
+      host: '127.0.0.1',
+      port: API_PORT,
+      path: req.url,
+      method: req.method,
+      headers: { ...req.headers, host: `127.0.0.1:${API_PORT}` },
+    },
+    (upstream) => {
+      res.writeHead(upstream.statusCode ?? 502, upstream.headers);
+      upstream.pipe(res);
+    }
+  );
+  forwarded.on('error', (error) => {
+    res.writeHead(502, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'PROXY_FAILED', message: error.message }));
+  });
+  req.pipe(forwarded);
+}
+
+async function waitForOtp(mailer: FakeMailer, email: string, from: number): Promise<string> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const message = mailer.messages.slice(from).find((item) => item.email === email);
+    if (message) return message.otp;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`No OTP message for ${email}`);
+}
+
+async function login(page: Page, mailer: FakeMailer, email: string): Promise<void> {
+  const before = mailer.messages.length;
+  await page.locator('#email').waitFor({ timeout: 60_000 });
+  await page.locator('#email').fill(email);
+  await page.locator('#request-btn').click();
+  const otp = await waitForOtp(mailer, email, before);
+  await page.locator('#code-step:not([hidden])').waitFor({ timeout: 30_000 });
+  await page.locator('#code').fill(otp);
+  await page.locator('#verify-btn').click();
+  await page.waitForFunction(() => window.location.pathname === '/', undefined, {
+    timeout: 60_000,
+  });
+  await page.getByText('Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
+}
+
+function tab(page: Page, name: string) {
+  return page.getByRole('tab', { name: new RegExp(name) });
+}
+
+async function addTransaction(page: Page, amount: string, note: string): Promise<void> {
+  await tab(page, 'Добавить').click();
+  await page.getByText('Новая запись', { exact: true }).waitFor();
+  await page.locator('input[placeholder="0"]:visible').fill(amount);
+  await page.locator('input[placeholder="На что потратил?"]').fill(note);
+  await page.getByText('Еда', { exact: true }).first().click();
+  await page.getByText('Сохранить', { exact: true }).click();
+  await page.getByText('Записано').waitFor({ timeout: 30_000 });
+}
+
+async function waitForController(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => navigator.serviceWorker?.controller !== null,
+    undefined,
+    { timeout: 90_000 }
+  );
+  await page.waitForFunction(
+    async () => {
+      const names = await caches.keys();
+      for (const name of names) {
+        if (!name.startsWith('trippocket-pilot-')) continue;
+        const cache = await caches.open(name);
+        return (await cache.keys()).length > 5;
+      }
+      return false;
+    },
+    undefined,
+    { timeout: 90_000 }
+  );
+}
+
+async function main(): Promise<void> {
+  const caddy = await readFile(path.join(process.cwd(), 'deploy/Caddyfile'), 'utf8');
+  const policies = [...caddy.matchAll(/Content-Security-Policy "([^"\n]+)"/g)];
+  if (policies.length !== 2) throw new Error('Expected the login and app Caddy security policies');
+  securityPolicies = { login: policies[0]![1]!, app: policies[1]![1]! };
+  const runtimeUrl = assertTestUrl(
+    (process.env.TEST_DATABASE_URL ?? '').trim() ||
+      toTestUrl(process.env.DATABASE_URL) ||
+      ''
+  );
+  const migrationUrl = assertTestUrl(
+    (process.env.TEST_MIGRATION_DATABASE_URL ?? '').trim() ||
+      toTestUrl(process.env.MIGRATION_DATABASE_URL ?? process.env.ADMIN_DATABASE_URL) ||
+      ''
+  );
+  const targets = assertDisposableTestDatabase(runtimeUrl, migrationUrl);
+  await mkdir(ARTIFACTS, { recursive: true });
+
+  await runServerMigrations({
+    connectionString: targets.migrationUrl,
+    sslMode: 'disable',
+    sslCaPath: null,
+  });
+  const admin = createPool({
+    connectionString: targets.migrationUrl,
+    sslMode: 'disable',
+    sslCaPath: null,
+    max: 4,
+    connectionTimeoutMs: 5_000,
+    statementTimeoutMs: 10_000,
+    applicationName: 'trippocket-browser-e2e-admin',
+  });
+  const runtime = createPool({
+    connectionString: targets.runtimeUrl,
+    sslMode: 'disable',
+    sslCaPath: null,
+    max: 8,
+    connectionTimeoutMs: 5_000,
+    statementTimeoutMs: 15_000,
+    applicationName: 'trippocket-browser-e2e-runtime',
+  });
+
+  let app: Awaited<ReturnType<typeof buildApp>>['app'] | null = null;
+  let browser: Browser | null = null;
+  let context: BrowserContext | null = null;
+  let staticServer: ReturnType<typeof createServer> | null = null;
+
+  try {
+    await admin.query(`TRUNCATE TABLE ${TABLES} RESTART IDENTITY CASCADE`);
+    const env = parseEnv({
+      NODE_ENV: 'test',
+      AUTH_TEST_MODE: 'true',
+      PUBLIC_ORIGIN: STATIC_ORIGIN,
+      DATABASE_URL: runtimeUrl,
+      BETTER_AUTH_SECRET: 'browser-e2e-secret-with-enough-entropy-1234567890',
+      OTP_MIN_RESPONSE_MS: '0',
+      OTP_COOLDOWN_SECONDS: '0',
+      OTP_EMAIL_HOURLY_LIMIT: '100',
+      OTP_IP_HOURLY_LIMIT: '100',
+      OTP_GLOBAL_DAILY_LIMIT: '1000',
+      OTP_VERIFY_EMAIL_MAX: '100',
+      OTP_VERIFY_IP_MAX: '100',
+      SYNC_HTTP_OWNER_LIMIT: '100000',
+      SYNC_HTTP_GLOBAL_LIMIT: '100000',
+      SYNC_HTTP_MAX_INFLIGHT_PER_OWNER: '32',
+      SYNC_HTTP_MAX_INFLIGHT: '128',
+      SYNC_HTTP_MAX_TRACKED_OWNERS: '1024',
+    });
+    const mailer = new FakeMailer();
+    const built = await buildApp({ env, pool: runtime, mailer, turnstile: null });
+    app = built.app;
+    await app.listen({ host: '127.0.0.1', port: API_PORT });
+
+    staticServer = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', STATIC_ORIGIN);
+      if (
+        url.pathname.startsWith('/api/') ||
+        url.pathname === '/healthz' ||
+        url.pathname === '/readyz'
+      ) {
+        proxyApi(req, res);
+        return;
+      }
+      void serveStatic(req, res).catch((error) => {
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        res.end(String(error));
+      });
+    });
+    await new Promise<void>((resolve) => staticServer!.listen(STATIC_PORT, '127.0.0.1', resolve));
+
+    const emailA = `browser-e2e-a-${Date.now()}@example.com`;
+    const emailB = `browser-e2e-b-${Date.now()}@example.com`;
+    await admin.query(
+      'INSERT INTO allowed_emails (email) VALUES ($1), ($2) ON CONFLICT (email) DO NOTHING',
+      [emailA, emailB]
+    );
+
+    browser = await chromium.launch({
+      executablePath: CHROME,
+      headless: true,
+      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    });
+    context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      locale: 'ru-RU',
+      permissions: [],
+      acceptDownloads: true,
+    });
+    const page = await context.newPage();
+    page.on('dialog', (dialog) => void dialog.accept().catch(() => {}));
+    page.on('console', (message) => {
+      if (message.type() === 'error') {
+        console.log(`[browser console] ${message.text()}`);
+      }
+    });
+
+    console.log('1. opening the app and logging in as the first invited account');
+    await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
+    await page.waitForURL('**/login/**', { timeout: 60_000 });
+    await page.locator('#email').waitFor({ timeout: 60_000 });
+    await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png') });
+    await login(page, mailer, emailA);
+    await page.screenshot({ path: path.join(ARTIFACTS, '01-signed-in.png') });
+
+    console.log('2. adding a transaction through the real UI');
+    await addTransaction(page, '123.45', 'Browser smoke');
+    await tab(page, 'Журнал').click();
+    await page.getByText('Browser smoke').waitFor({ timeout: 30_000 });
+    await page.screenshot({ path: path.join(ARTIFACTS, '02-journal.png') });
+
+    console.log('2b. editing the transaction and checking the other tabs render');
+    await page.getByText('Browser smoke').click();
+    await page.getByText('Изменить', { exact: true }).waitFor({ timeout: 30_000 });
+    await page.getByText('Удалить', { exact: true }).waitFor({ timeout: 30_000 });
+    const editAmount = page.locator('input:visible').first();
+    await editAmount.fill('130');
+    await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
+    await tab(page, 'Журнал').click();
+    await page.getByText(/130/).first().waitFor({ timeout: 30_000 });
+    await tab(page, 'Обзор').click();
+    await page.getByText('Расходы', { exact: true }).waitFor({ timeout: 30_000 });
+    await page.screenshot({ path: path.join(ARTIFACTS, '07-overview.png') });
+    await tab(page, 'Поездки').click();
+    await page.getByText('Поездок нет — создай первую', { exact: true }).waitFor({ timeout: 30_000 });
+    await tab(page, 'Копилки').click();
+    await page.getByText('Копилок нет — создай первую', { exact: true }).waitFor({ timeout: 30_000 });
+
+    console.log('2b-extra. creating, editing and deleting a trip and a funded savings fund');
+    await tab(page, 'Поездки').click();
+    await page.getByRole('button', { name: 'Новая поездка', exact: true }).click();
+    await page.getByPlaceholder('Например, Аргентина 2026').fill('Browser trip');
+    await page.getByText('Создать', { exact: true }).filter({ visible: true }).click();
+    await page.getByText('Browser trip', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Изменить: Browser trip', exact: true }).click();
+    await page.getByPlaceholder('Например, Аргентина 2026').fill('Updated trip');
+    await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
+    await page.getByRole('button', { name: 'Изменить: Updated trip', exact: true }).click();
+    await page.getByText('Удалить', { exact: true }).filter({ visible: true }).click();
+    await tab(page, 'Поездки').click();
+    await page.getByText('Поездок нет — создай первую', { exact: true }).waitFor();
+
+    await tab(page, 'Копилки').click();
+    await page.getByRole('button', { name: 'Новая копилка', exact: true }).click();
+    await page.getByPlaceholder('Например, Свадьба').fill('Browser fund');
+    await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
+    await page.getByText('Browser fund', { exact: true }).click();
+    await page.getByText('Отложить', { exact: true }).click();
+    await page.locator('input[placeholder="0"]:visible').fill('500');
+    await page.getByPlaceholder('Например, с зарплаты').fill('Fund deposit');
+    await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
+    await page.getByText('Fund deposit', { exact: true }).waitFor();
+    await page.getByText('Настроить копилку', { exact: true }).click();
+    await page.getByText('Удалить', { exact: true }).filter({ visible: true }).click();
+    await tab(page, 'Копилки').click();
+    await page.getByText('Копилок нет — создай первую', { exact: true }).waitFor();
+
+    console.log('2c. deleting a transaction through the browser confirmation');
+    await addTransaction(page, '55', 'Delete me');
+    await tab(page, 'Журнал').click();
+    await page.getByText('Delete me').click();
+    await page.getByText('Удалить', { exact: true }).click();
+    await tab(page, 'Журнал').click();
+    await page.getByText('Delete me').waitFor({ state: 'detached', timeout: 30_000 });
+
+    console.log('3. waiting for the service worker and an online sync');
+    await waitForController(page);
+    await tab(page, 'Настройки').click();
+    await page.getByText('Аккаунт', { exact: true }).waitFor({ timeout: 30_000 });
+    await page.screenshot({ path: path.join(ARTIFACTS, '08-settings.png') });
+    await page.getByText('Синхронизировать', { exact: true }).click();
+    await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 60_000 });
+    const me = (await page.evaluate(async () => {
+      const response = await fetch('/api/me', { cache: 'no-store' });
+      return response.json();
+    })) as { user: { id: string } };
+    const rowsA = await withTenant(runtime, me.user.id, (client) =>
+      client.query<{ amount: string }>(
+        'SELECT amount FROM transactions WHERE owner_id = $1 ORDER BY amount',
+        [me.user.id]
+      )
+    );
+    if (rowsA.rows.length !== 1 || Number(rowsA.rows[0].amount) !== 130) {
+      throw new Error(`unexpected synced rows: ${JSON.stringify(rowsA.rows)}`);
+    }
+
+    console.log('3a. downloading and re-importing a real JSON backup in the browser');
+    const backupPath = path.join(ARTIFACTS, 'export.json');
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByText('Экспорт данных (JSON)', { exact: true }).click();
+    const download = await downloadPromise;
+    await download.saveAs(backupPath);
+    const backup = JSON.parse(await readFile(backupPath, 'utf8')) as {
+      version: number;
+      transactions: unknown[];
+      templates?: unknown[];
+    };
+    if (backup.version !== 2 || backup.transactions.length !== 1 || !('templates' in backup)) {
+      throw new Error('browser JSON export is missing expected data');
+    }
+    const cancelledChooserPromise = page.waitForEvent('filechooser');
+    await page.getByText('Импорт из бэкапа', { exact: true }).click();
+    const cancelledChooser = await cancelledChooserPromise;
+    await cancelledChooser.element().dispatchEvent('cancel');
+    await page.waitForFunction(() => document.querySelectorAll('input[type="file"]').length === 0);
+
+    const invalidChooserPromise = page.waitForEvent('filechooser');
+    await page.getByText('Импорт из бэкапа', { exact: true }).click();
+    await (await invalidChooserPromise).setFiles({
+      name: 'invalid-backup.json', mimeType: 'application/json', buffer: Buffer.from('{broken'),
+    });
+    await page.getByTestId('backup-import-status').filter({ hasText: 'Не удалось прочитать файл бэкапа' }).waitFor();
+
+    const chooserPromise = page.waitForEvent('filechooser');
+    await page.getByText('Импорт из бэкапа', { exact: true }).click();
+    const chooser = await chooserPromise;
+    // iOS may focus the PWA before its Files/iCloud provider delivers change.
+    // A focus timeout must not mistake that interval for cancellation.
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    if (!(await chooser.element().evaluate((input) => input.isConnected))) {
+      throw new Error('Import dismissed the picker before the file provider delivered its selection');
+    }
+    await chooser.setFiles(backupPath);
+    await page.getByTestId('backup-import-status').filter({ hasText: /Импортировано/ }).waitFor({ timeout: 30_000 });
+
+    console.log('3b. opening categories, templates, converter and manual rates');
+    for (const [pathname, heading] of [
+      ['/categories', 'Категории'],
+      ['/templates', 'Шаблоны'],
+      ['/converter', 'Калькулятор валют'],
+      ['/rates', 'Мои курсы'],
+    ]) {
+      await page.goto(`${STATIC_ORIGIN}${pathname}`, { waitUntil: 'domcontentloaded' });
+      await page.getByText(heading, { exact: true }).last().waitFor({ timeout: 90_000 });
+    }
+    await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
+
+    console.log('4. writing offline, reloading offline, then pushing online');
+    await context.setOffline(true);
+    await addTransaction(page, '77', 'Offline smoke');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByText('Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
+    await tab(page, 'Журнал').click();
+    await page.getByText('Offline smoke').waitFor({ timeout: 30_000 });
+    await page.screenshot({ path: path.join(ARTIFACTS, '03-offline-reload.png') });
+    await context.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await tab(page, 'Настройки').click();
+    await page.getByText('Синхронизировать', { exact: true }).click();
+    await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 60_000 });
+    const rowsA2 = await withTenant(runtime, me.user.id, (client) =>
+      client.query<{ amount: string }>(
+        'SELECT amount FROM transactions WHERE owner_id = $1 ORDER BY amount',
+        [me.user.id]
+      )
+    );
+    if (
+      rowsA2.rows.length !== 2 ||
+      !rowsA2.rows.some((row) => Number(row.amount) === 77)
+    ) {
+      throw new Error(`offline write did not reach the server: ${JSON.stringify(rowsA2.rows)}`);
+    }
+
+    console.log('5. logging out and checking a second account starts empty');
+    await page.getByText('Выйти', { exact: true }).click();
+    await page.waitForURL('**/login/**', { timeout: 60_000 });
+    await login(page, mailer, emailB);
+    await tab(page, 'Журнал').click();
+    await page.getByText('Записей нет', { exact: true }).waitFor({ timeout: 30_000 });
+    const meB = (await page.evaluate(async () => {
+      const response = await fetch('/api/me', { cache: 'no-store' });
+      return response.json();
+    })) as { user: { id: string } };
+    const rowsB = await withTenant(runtime, meB.user.id, (client) =>
+      client.query<{ amount: string }>('SELECT amount FROM transactions WHERE owner_id = $1', [
+        meB.user.id,
+      ])
+    );
+    if (rowsB.rows.length !== 0) {
+      throw new Error('a new account could see another account data');
+    }
+    await page.screenshot({ path: path.join(ARTIFACTS, '04-new-account-empty.png') });
+
+    console.log('6. logging back in and verifying the first wallet was preserved');
+    await tab(page, 'Настройки').click();
+    await page.getByText('Выйти', { exact: true }).click();
+    await page.waitForURL('**/login/**', { timeout: 60_000 });
+    await page.locator('#email').waitFor({ timeout: 60_000 });
+    await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png') });
+    await login(page, mailer, emailA);
+    await tab(page, 'Журнал').click();
+    await page.getByText('Offline smoke').waitFor({ timeout: 30_000 });
+    await page.getByText('Browser smoke').waitFor({ timeout: 30_000 });
+    await page.screenshot({ path: path.join(ARTIFACTS, '05-first-wallet-restored.png') });
+    const clippedLabels = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('[role="tab"]'))
+        .map((t) => {
+          const leaf = Array.from(t.querySelectorAll('div')).filter(
+            (d) => d.children.length === 0 && (d.textContent || '').length > 1
+          )[0] as HTMLElement | undefined;
+          return leaf ? { text: leaf.textContent, sw: leaf.scrollWidth, cw: leaf.clientWidth } : null;
+        })
+        .filter((entry) => entry !== null && entry.sw > entry.cw)
+    );
+    if (clippedLabels.length > 0) {
+      throw new Error(`clipped tab labels: ${JSON.stringify(clippedLabels)}`);
+    }
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    await tab(page, 'Журнал').click();
+    await page.getByText('Browser smoke').waitFor({ timeout: 30_000 });
+    const ariaLabels = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('[role="tab"]')).map((t) => t.getAttribute('aria-label'))
+    );
+    if (!ariaLabels.includes('Добавить') || !ariaLabels.includes('Настройки')) {
+      throw new Error(`icon-only tabs lost their accessible names: ${JSON.stringify(ariaLabels)}`);
+    }
+    await page.screenshot({ path: path.join(ARTIFACTS, '06-narrow-320.png') });
+
+    // Optional private fixture, passed by path and never copied into public/
+    // or committed. It touches only this disposable test account/database.
+    if (process.env.PWA_IMPORT_FILE) {
+      console.log('7. importing an operator-provided backup and verifying a full sync');
+      const source = JSON.parse(await readFile(process.env.PWA_IMPORT_FILE, 'utf8')) as Record<string, unknown>;
+      await tab(page, 'Настройки').click();
+      const importChooserPromise = page.waitForEvent('filechooser');
+      await page.getByText('Импорт из бэкапа', { exact: true }).click();
+      const importChooser = await importChooserPromise;
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await importChooser.setFiles(process.env.PWA_IMPORT_FILE);
+      await page.getByTestId('backup-import-status').filter({ hasText: /Импортировано|Imported/ }).waitFor({ timeout: 120_000 });
+      const restoredDownloadPromise = page.waitForEvent('download');
+      await page.getByText('Экспорт данных (JSON)', { exact: true }).click();
+      const restoredDownload = await restoredDownloadPromise;
+      const restoredStream = await restoredDownload.createReadStream();
+      const restoredChunks: Buffer[] = [];
+      for await (const chunk of restoredStream) restoredChunks.push(Buffer.from(chunk));
+      const restored = JSON.parse(Buffer.concat(restoredChunks).toString()) as Record<string, unknown>;
+      const sortRows = (rows: unknown[]) => [...rows].sort((a, b) =>
+        String((a as { id: string }).id).localeCompare(String((b as { id: string }).id)));
+      for (const entity of ['transactions', 'trips', 'categories', 'spheres', 'funds', 'fundEntries', 'templates']) {
+        if (Array.isArray(source[entity])) {
+          assert.deepEqual(sortRows(restored[entity] as unknown[]), sortRows(source[entity] as unknown[]), `${entity} changed during browser import`);
+        }
+      }
+      await page.getByText('Синхронизировать', { exact: true }).click();
+      const expectedTransactions = (source.transactions as unknown[]).length;
+      const deadline = Date.now() + 120_000;
+      let actualTransactions = -1;
+      while (Date.now() < deadline) {
+        actualTransactions = await withTenant(runtime, me.user.id, async (client) =>
+          Number((await client.query('SELECT count(*) AS n FROM transactions WHERE owner_id=$1', [me.user.id])).rows[0].n));
+        if (actualTransactions === expectedTransactions) break;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      assert.equal(actualTransactions, expectedTransactions, 'Imported history did not finish syncing');
+      const synced = await withTenant(runtime, me.user.id, async (client) => {
+        const counts: Record<string, number> = {};
+        for (const [table, key] of [['trips', 'trips'], ['funds', 'funds'], ['fund_entries', 'fundEntries']]) {
+          counts[key!] = Number((await client.query(`SELECT count(*) AS n FROM ${table} WHERE owner_id=$1`, [me.user.id])).rows[0].n);
+        }
+        return counts;
+      });
+      for (const key of ['trips', 'funds', 'fundEntries']) {
+        if (Array.isArray(source[key])) assert.equal(synced[key], (source[key] as unknown[]).length, `${key} did not finish syncing`);
+      }
+      console.log('ok: imported backup round-trips without changing business rows and reaches PostgreSQL');
+    }
+
+    console.log(`browser PWA smoke passed; screenshots: ${ARTIFACTS}`);
+  } finally {
+    if (browser) await browser.close();
+    if (staticServer) await new Promise<void>((resolve) => staticServer!.close(() => resolve()));
+    if (app) await app.close();
+    await runtime.end();
+    await admin.end();
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

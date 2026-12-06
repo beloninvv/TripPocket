@@ -20,6 +20,12 @@ import { getSetting } from '../../src/repositories/settingsRepo';
 import { getTrip } from '../../src/repositories/tripsRepo';
 import { evalExpression } from '../../src/lib/calc';
 import { convertToBase } from '../../src/services/currency';
+import { confirmAction, notify } from '../../src/components/feedback';
+import {
+  assertWriteIdentity,
+  captureWriteIdentity,
+} from '../../src/services/accountGuard';
+import { AccountIdentityMismatchError } from '../../src/sync/identity';
 import { Colors, fontSize, spacing } from '../../src/theme';
 import { useTheme } from '../../src/theme/ThemeProvider';
 
@@ -84,6 +90,7 @@ export default function EditTransactionScreen() {
 
   async function onSave() {
     if (!id || amountValue == null || !categoryId) return;
+    const identity = captureWriteIdentity();
     setSaving(true);
     try {
       const home = (await getSetting('base_currency')) || 'RUB';
@@ -98,6 +105,7 @@ export default function EditTransactionScreen() {
           rateUsed = conv.rate;
         }
       }
+      assertWriteIdentity(identity);
       await updateTransaction(id, {
         amount: amountValue,
         currency,
@@ -111,6 +119,12 @@ export default function EditTransactionScreen() {
         spentAt,
       });
       router.back();
+    } catch (error) {
+      if (error instanceof AccountIdentityMismatchError) {
+        notify(t('account.changedDuringSave'));
+      } else {
+        notify(t('common.error'), error instanceof Error ? error.message : String(error));
+      }
     } finally {
       setSaving(false);
     }
@@ -118,8 +132,21 @@ export default function EditTransactionScreen() {
 
   async function onDelete() {
     if (!id) return;
-    await deleteTransaction(id);
-    router.back();
+    const ok = await confirmAction({
+      message: t('expenses.deleteConfirm'),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      destructive: true,
+    });
+    if (!ok) return;
+    const identity = captureWriteIdentity();
+    try {
+      assertWriteIdentity(identity);
+      await deleteTransaction(id);
+      router.back();
+    } catch (error) {
+      notify(t('common.error'), error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run every automatable deploy check:
+#   1. static Compose/Caddy/Dockerfile/secrets policy checks
+#   2. a real Docker build and disposable production-like stack with TLS,
+#      migrations, RLS, backup and restore
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+"$SCRIPT_DIR/test-static.sh"
+"$SCRIPT_DIR/test-backup-failures.sh"
+python3 "$SCRIPT_DIR/test-env-literals.py"
+"$SCRIPT_DIR/test-stack.sh"
+echo "all deploy checks passed"

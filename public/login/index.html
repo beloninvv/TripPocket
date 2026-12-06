@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#E6F4FE" />
+    <meta name="robots" content="noindex" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>TripPocket — вход</title>
+    <link rel="icon" href="/pwa-icon.png" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #ffffff;
+        --surface: #f7f8fa;
+        --border: #e3e6ec;
+        --text: #11151c;
+        --muted: #6b7280;
+        --faint: #9ca3af;
+        --primary: #2563eb;
+        --primary-pressed: #1d4ed8;
+        --on-primary: #ffffff;
+        --danger: #dc2626;
+        --danger-bg: #fef2f2;
+        --warning: #b45309;
+        --radius: 14px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b0e14;
+          --surface: #151a22;
+          --border: #2a313c;
+          --text: #f3f5f8;
+          --muted: #9aa4b2;
+          --faint: #69727f;
+          --primary: #3b82f6;
+          --primary-pressed: #2563eb;
+          --danger: #ef4444;
+          --danger-bg: #2a1416;
+          --warning: #f59e0b;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        display: flex;
+        justify-content: center;
+        padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+        overflow-y: auto;
+      }
+      main {
+        width: 100%;
+        max-width: 420px;
+        margin: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        justify-content: center;
+        padding-top: 8px;
+      }
+      .brand-mark {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        background: var(--primary);
+        color: var(--on-primary);
+        display: grid;
+        place-items: center;
+        font-weight: 700;
+        font-size: 18px;
+      }
+      .brand-name { font-weight: 650; font-size: 18px; letter-spacing: -0.2px; }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: calc(var(--radius) + 6px);
+        padding: 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      h1 { margin: 0; font-size: 23px; line-height: 1.2; letter-spacing: -0.3px; }
+      p { margin: 0; color: var(--muted); line-height: 1.5; font-size: 15px; }
+      .notice {
+        font-size: 14px;
+        color: var(--warning);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 12px 14px;
+        line-height: 1.45;
+      }
+      form { display: flex; flex-direction: column; gap: 12px; }
+      label { font-size: 14px; color: var(--muted); font-weight: 550; }
+      input {
+        width: 100%;
+        min-height: 48px;
+        padding: 12px 14px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg);
+        color: var(--text);
+        font-size: 16px;
+        font-family: inherit;
+        outline: none;
+      }
+      input:focus-visible { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 24%, transparent); }
+      input[aria-invalid='true'] { border-color: var(--danger); }
+      #code { font-size: 24px; letter-spacing: 0.35em; text-align: center; font-variant-numeric: tabular-nums; }
+      button {
+        min-height: 48px;
+        border: 0;
+        border-radius: var(--radius);
+        background: var(--primary);
+        color: var(--on-primary);
+        font-size: 16px;
+        font-weight: 600;
+        font-family: inherit;
+        cursor: pointer;
+        padding: 0 16px;
+      }
+      button:hover { background: var(--primary-pressed); }
+      button:focus-visible { outline: 3px solid color-mix(in srgb, var(--primary) 32%, transparent); outline-offset: 2px; }
+      button:disabled { opacity: 0.55; cursor: default; }
+      button.secondary { background: transparent; color: var(--primary); border: 1px solid var(--border); }
+      button.secondary:hover { background: var(--bg); }
+      .row { display: flex; flex-direction: column; gap: 8px; }
+      .row-inline { display: flex; flex-wrap: wrap; gap: 8px; }
+      .row-inline button { flex: 1; }
+      .error {
+        display: none;
+        font-size: 14px;
+        color: var(--danger);
+        background: var(--danger-bg);
+        border-radius: var(--radius);
+        padding: 12px 14px;
+        line-height: 1.45;
+      }
+      .error.show { display: block; }
+      .hint { font-size: 12px; color: var(--faint); line-height: 1.5; }
+      .email-line { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+      .turnstile { min-height: 0; }
+      .status { font-size: 13px; color: var(--muted); min-height: 18px; }
+      .sr-only {
+        position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+        overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+      }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">T</div>
+        <div class="brand-name">TripPocket</div>
+      </div>
+
+      <div id="notice" class="notice" role="status" hidden></div>
+
+      <section class="card" aria-labelledby="email-title">
+        <h1 id="email-title" data-i18n="signInTitle">Вход</h1>
+        <p data-i18n="inviteOnly">
+          TripPocket работает по приглашениям. Пароля нет — мы отправим код на вашу почту.
+        </p>
+        <form id="email-form" novalidate>
+          <div class="row">
+            <label for="email" data-i18n="emailLabel">Email</label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              inputmode="email"
+              autocomplete="email"
+              autocapitalize="none"
+              spellcheck="false"
+              maxlength="254"
+              required
+            />
+          </div>
+          <div id="turnstile" class="turnstile"></div>
+          <button id="request-btn" type="submit" data-i18n="requestCode">Получить код</button>
+          <div id="email-status" class="status" role="status" aria-live="polite"></div>
+        </form>
+        <div id="email-error" class="error" role="alert"></div>
+        <p class="hint" data-i18n="privacyHint">
+          Мы не показываем, есть ли адрес в списке приглашённых. Если приглашение есть, письмо
+          придёт на этот адрес.
+        </p>
+      </section>
+
+      <section id="code-step" class="card" aria-labelledby="code-title" hidden>
+        <h1 id="code-title" data-i18n="codeTitle">Введите код</h1>
+        <p>
+          <span data-i18n="codeSentTo">Если адрес приглашён, мы отправили 8-значный код на</span>
+          <span id="sent-email" class="email-line"></span>
+        </p>
+        <p data-i18n="codeDeliveryHint">
+          Проверьте почту и папку «Спам». Письмо может прийти не сразу — повторная отправка
+          доступна не мгновенно.
+        </p>
+        <form id="code-form" novalidate>
+          <div class="row">
+            <label for="code" data-i18n="codeLabel">Код из письма</label>
+            <input
+              id="code"
+              name="code"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              pattern="[0-9]*"
+              maxlength="8"
+              placeholder="00000000"
+              aria-describedby="code-help"
+              required
+            />
+            <span id="code-help" class="hint" data-i18n="codeHelp">8 цифр, можно вставить из письма.</span>
+          </div>
+          <button id="verify-btn" type="submit" data-i18n="verify">Войти</button>
+          <div id="code-status" class="status" role="status" aria-live="polite"></div>
+        </form>
+        <div id="code-error" class="error" role="alert"></div>
+        <div class="row-inline">
+          <button id="resend-btn" class="secondary" type="button" data-i18n="resend">Отправить ещё раз</button>
+          <button id="change-email-btn" class="secondary" type="button" data-i18n="changeEmail">
+            Изменить email
+          </button>
+        </div>
+      </section>
+
+      <p class="hint" data-i18n="installHint">
+        Приложение можно установить на главный экран. Вход и синхронизация требуют интернета.
+      </p>
+    </main>
+
+    <script>
+      (() => {
+        'use strict';
+
+        const I18N = {
+          ru: {
+            signInTitle: 'Вход',
+            inviteOnly: 'TripPocket работает по приглашениям. Пароля нет — мы отправим код на вашу почту.',
+            emailLabel: 'Email',
+            requestCode: 'Получить код',
+            privacyHint: 'Мы не показываем, есть ли адрес в списке приглашённых. Если приглашение есть, письмо придёт на этот адрес.',
+            codeTitle: 'Введите код',
+            codeSentTo: 'Если адрес приглашён, мы отправили 8-значный код на',
+            codeDeliveryHint: 'Проверьте почту и папку «Спам». Письмо может прийти не сразу — повторная отправка доступна не мгновенно.',
+            codeLabel: 'Код из письма',
+            codeHelp: '8 цифр, можно вставить из письма.',
+            verify: 'Войти',
+            resend: 'Отправить ещё раз',
+            changeEmail: 'Изменить email',
+            installHint: 'Приложение можно установить на главный экран. Вход и синхронизация требуют интернета.',
+            emailInvalid: 'Введите корректный адрес почты.',
+            emailRequired: 'Введите адрес почты.',
+            challengeRequired: 'Подтвердите, что вы не робот.',
+            challengeFailed: 'Проверка не пройдена. Обновите страницу и попробуйте снова.',
+            challengeConfig: 'Проверка браузера временно недоступна. Попробуйте позже.',
+            requestFailed: 'Не удалось отправить код. Проверьте соединение и попробуйте снова.',
+            rateLimited: 'Слишком много попыток. Повторите через {{seconds}} с.',
+            resendIn: 'Повторить через {{seconds}} с',
+            codeInvalid: 'Код неверный или истёк. Проверьте цифры и попробуйте снова.',
+            codeLength: 'Введите все 8 цифр.',
+            verifyFailed: 'Не удалось войти. Проверьте соединение и попробуйте снова.',
+            unavailable: 'Сервер временно недоступен. Попробуйте через минуту.',
+            checking: 'Проверяем…',
+            sending: 'Отправляем…',
+            verifying: 'Входим…',
+            sessionExpired: 'Сессия истекла. Войдите снова. Неотправленные изменения остались на устройстве.',
+            accountChanged: 'Аккаунт изменился. Войдите снова.',
+            signedOut: 'Вы вышли из аккаунта.',
+            turnstileLoading: 'Загружаем проверку браузера…',
+            turnstileFailed: 'Не удалось загрузить проверку браузера. Проверьте соединение и обновите страницу.'
+          },
+          en: {
+            signInTitle: 'Sign in',
+            inviteOnly: 'TripPocket is invitation-only. There is no password — we will email you a code.',
+            emailLabel: 'Email',
+            requestCode: 'Send code',
+            privacyHint: 'We do not reveal whether an address is invited. If it is, the email will arrive at that address.',
+            codeTitle: 'Enter the code',
+            codeSentTo: 'If the address is invited, we sent an 8-digit code to',
+            codeDeliveryHint: 'Check your inbox and spam folder. Delivery can take a moment — resending is not immediate.',
+            codeLabel: 'Code from the email',
+            codeHelp: '8 digits; you can paste it from the email.',
+            verify: 'Sign in',
+            resend: 'Send again',
+            changeEmail: 'Change email',
+            installHint: 'You can install this app on your home screen. Sign-in and sync need a network.',
+            emailInvalid: 'Enter a valid email address.',
+            emailRequired: 'Enter your email address.',
+            challengeRequired: 'Confirm that you are not a robot.',
+            challengeFailed: 'Verification failed. Reload the page and try again.',
+            challengeConfig: 'Browser verification is temporarily unavailable. Try again later.',
+            requestFailed: 'Could not send the code. Check your connection and try again.',
+            rateLimited: 'Too many attempts. Try again in {{seconds}} s.',
+            resendIn: 'Retry in {{seconds}} s',
+            codeInvalid: 'The code is wrong or expired. Check the digits and try again.',
+            codeLength: 'Enter all 8 digits.',
+            verifyFailed: 'Sign-in failed. Check your connection and try again.',
+            unavailable: 'The server is temporarily unavailable. Try again in a minute.',
+            checking: 'Checking…',
+            sending: 'Sending…',
+            verifying: 'Signing in…',
+            sessionExpired: 'Your session expired. Sign in again. Unsynced changes remain on this device.',
+            accountChanged: 'The account changed. Sign in again.',
+            signedOut: 'You are signed out.',
+            turnstileLoading: 'Loading browser verification…',
+            turnstileFailed: 'Could not load browser verification. Check your connection and reload the page.'
+          }
+        };
+
+        const lang = (navigator.language || 'en').toLowerCase().startsWith('ru') ? 'ru' : 'en';
+        const text = I18N[lang];
+        document.documentElement.lang = lang;
+        document.title = lang === 'ru' ? 'TripPocket — вход' : 'TripPocket — sign in';
+
+        function t(key) {
+          return text[key] || key;
+        }
+        function tf(key, vars) {
+          return t(key).replace(/\{\{(\w+)\}\}/g, (_, name) => String(vars[name] ?? ''));
+        }
+        for (const node of document.querySelectorAll('[data-i18n]')) {
+          node.textContent = t(node.getAttribute('data-i18n'));
+        }
+
+        const $ = (id) => document.getElementById(id);
+        const emailSection = document.querySelector('section[aria-labelledby="email-title"]');
+        const codeStep = $('code-step');
+        const emailForm = $('email-form');
+        const emailInput = $('email');
+        const requestBtn = $('request-btn');
+        const emailError = $('email-error');
+        const emailStatus = $('email-status');
+        const codeForm = $('code-form');
+        const codeInput = $('code');
+        const verifyBtn = $('verify-btn');
+        const codeError = $('code-error');
+        const codeStatus = $('code-status');
+        const resendBtn = $('resend-btn');
+        const changeEmailBtn = $('change-email-btn');
+        const notice = $('notice');
+        const sentEmail = $('sent-email');
+        const turnstileContainer = $('turnstile');
+
+        let config = { challengeRequired: false, siteKey: null, action: 'trippocket-otp' };
+        let turnstileWidget = null;
+        let turnstileToken = null;
+        let busy = false;
+        let resendUntil = 0;
+        let cooldownTimer = null;
+
+        const reason = new URLSearchParams(location.search).get('reason');
+        if (reason === 'expired' || reason === 'account_changed' || reason === 'signed_out') {
+          const key = reason === 'expired' ? 'sessionExpired' : reason === 'account_changed' ? 'accountChanged' : 'signedOut';
+          notice.textContent = t(key);
+          notice.hidden = false;
+        }
+
+        function showError(node, message) {
+          node.textContent = message;
+          node.classList.add('show');
+        }
+        function clearError(node) {
+          node.textContent = '';
+          node.classList.remove('show');
+        }
+        function setBusy(kind) {
+          busy = Boolean(kind);
+          requestBtn.disabled = busy;
+          verifyBtn.disabled = busy;
+          resendBtn.disabled = busy || Date.now() < resendUntil;
+          emailInput.disabled = busy;
+          codeInput.disabled = busy;
+          if (kind === 'request') {
+            requestBtn.textContent = t('sending');
+            emailStatus.textContent = t('sending');
+          } else if (kind === 'verify') {
+            verifyBtn.textContent = t('verifying');
+            codeStatus.textContent = t('verifying');
+          }
+        }
+        function setIdle() {
+          busy = false;
+          requestBtn.disabled = false;
+          verifyBtn.disabled = false;
+          emailInput.disabled = false;
+          codeInput.disabled = false;
+          requestBtn.textContent = t('requestCode');
+          verifyBtn.textContent = t('verify');
+          emailStatus.textContent = '';
+          codeStatus.textContent = '';
+          updateResendLabel();
+        }
+        function retryAfterMs(response) {
+          const raw = response.headers.get('retry-after');
+          if (!raw) return null;
+          const seconds = Number(raw);
+          if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
+          const date = Date.parse(raw);
+          return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+        }
+        function startCooldown(ms) {
+          resendUntil = Date.now() + Math.max(ms, 0);
+          updateResendLabel();
+          if (cooldownTimer) clearInterval(cooldownTimer);
+          cooldownTimer = setInterval(updateResendLabel, 500);
+        }
+        function updateResendLabel() {
+          const remaining = Math.max(0, Math.ceil((resendUntil - Date.now()) / 1000));
+          if (remaining > 0) {
+            resendBtn.disabled = true;
+            resendBtn.textContent = tf('resendIn', { seconds: remaining });
+          } else {
+            resendBtn.disabled = busy;
+            resendBtn.textContent = t('resend');
+            if (cooldownTimer) {
+              clearInterval(cooldownTimer);
+              cooldownTimer = null;
+            }
+          }
+        }
+        function resetTurnstile() {
+          turnstileToken = null;
+          if (window.turnstile && turnstileWidget !== null) {
+            try { window.turnstile.reset(turnstileWidget); } catch (_) {}
+          }
+        }
+        function requireChallenge() {
+          if (!config.challengeRequired) return true;
+          if (!turnstileToken) {
+            showError(emailError, t('challengeRequired'));
+            return false;
+          }
+          return true;
+        }
+        async function postJson(path, body) {
+          let response;
+          try {
+            response = await fetch(path, {
+              method: 'POST',
+              credentials: 'same-origin',
+              cache: 'no-store',
+              headers: { 'content-type': 'application/json', accept: 'application/json' },
+              body: JSON.stringify(body)
+            });
+          } catch (_) {
+            return { kind: 'network' };
+          }
+          if (response.ok) return { kind: 'ok', response };
+          if (response.status === 403) return { kind: 'challenge' };
+          if (response.status === 429) return { kind: 'rate', ms: retryAfterMs(response) };
+          if (response.status === 503) return { kind: 'unavailable', ms: retryAfterMs(response) };
+          if (response.status === 401 || response.status === 400) return { kind: 'invalid' };
+          return { kind: 'failed', status: response.status };
+        }
+
+        async function requestCode(email) {
+          clearError(emailError);
+          if (!email) {
+            showError(emailError, t('emailRequired'));
+            emailInput.setAttribute('aria-invalid', 'true');
+            emailInput.focus();
+            return false;
+          }
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+            showError(emailError, t('emailInvalid'));
+            emailInput.setAttribute('aria-invalid', 'true');
+            emailInput.focus();
+            return false;
+          }
+          emailInput.removeAttribute('aria-invalid');
+          if (!requireChallenge()) return false;
+          setBusy('request');
+          const result = await postJson('/api/otp/request', {
+            email,
+            ...(turnstileToken ? { turnstileToken } : {})
+          });
+          resetTurnstile();
+          if (result.kind === 'ok') {
+            sentEmail.textContent = email;
+            emailSection.hidden = true;
+            codeStep.hidden = false;
+            codeInput.value = '';
+            clearError(codeError);
+            codeStatus.textContent = '';
+            startCooldown(60_000);
+            setIdle();
+            codeInput.focus();
+            return true;
+          }
+          setIdle();
+          if (result.kind === 'challenge') {
+            showError(emailError, t('challengeFailed'));
+          } else if (result.kind === 'rate') {
+            showError(emailError, tf('rateLimited', { seconds: Math.ceil((result.ms || 60_000) / 1000) }));
+            startCooldown(result.ms || 60_000);
+          } else if (result.kind === 'unavailable') {
+            showError(emailError, t('unavailable'));
+          } else {
+            showError(emailError, t('requestFailed'));
+          }
+          return false;
+        }
+
+        emailForm.addEventListener('submit', (event) => {
+          event.preventDefault();
+          if (busy) return;
+          void requestCode(emailInput.value.trim());
+        });
+
+        codeForm.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          if (busy) return;
+          clearError(codeError);
+          const code = codeInput.value.replace(/\D/g, '').slice(0, 8);
+          codeInput.value = code;
+          if (code.length !== 8) {
+            showError(codeError, t('codeLength'));
+            codeInput.setAttribute('aria-invalid', 'true');
+            codeInput.focus();
+            return;
+          }
+          codeInput.removeAttribute('aria-invalid');
+          setBusy('verify');
+          const result = await postJson('/api/otp/verify', {
+            email: emailInput.value.trim(),
+            otp: code
+          });
+          if (result.kind === 'ok') {
+            // Full document navigation into the isolated app. No code or token
+            // is ever placed in the URL.
+            codeInput.value = '';
+            resetTurnstile();
+            location.replace('/');
+            return;
+          }
+          setIdle();
+          codeInput.value = '';
+          codeInput.focus();
+          if (result.kind === 'invalid') {
+            showError(codeError, t('codeInvalid'));
+          } else if (result.kind === 'rate') {
+            showError(codeError, tf('rateLimited', { seconds: Math.ceil((result.ms || 60_000) / 1000) }));
+            startCooldown(result.ms || 60_000);
+          } else if (result.kind === 'unavailable') {
+            showError(codeError, t('unavailable'));
+          } else {
+            showError(codeError, t('verifyFailed'));
+          }
+        });
+
+        codeInput.addEventListener('input', () => {
+          const digits = codeInput.value.replace(/\D/g, '').slice(0, 8);
+          if (codeInput.value !== digits) codeInput.value = digits;
+        });
+
+        resendBtn.addEventListener('click', () => {
+          if (busy || Date.now() < resendUntil) return;
+          void requestCode(emailInput.value.trim());
+        });
+
+        changeEmailBtn.addEventListener('click', () => {
+          codeStep.hidden = true;
+          emailSection.hidden = false;
+          codeInput.value = '';
+          clearError(codeError);
+          clearError(emailError);
+          codeStatus.textContent = '';
+          resetTurnstile();
+          emailInput.focus();
+        });
+
+        async function loadTurnstile() {
+          if (!config.challengeRequired) return;
+          if (!config.siteKey) {
+            showError(emailError, t('challengeConfig'));
+            requestBtn.disabled = true;
+            return;
+          }
+          emailStatus.textContent = t('turnstileLoading');
+          try {
+            await new Promise((resolve, reject) => {
+              if (window.turnstile) return resolve();
+              const script = document.createElement('script');
+              script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+              script.async = true;
+              script.defer = true;
+              script.onload = resolve;
+              script.onerror = reject;
+              document.head.appendChild(script);
+            });
+            turnstileWidget = window.turnstile.render(turnstileContainer, {
+              sitekey: config.siteKey,
+              action: config.action,
+              callback: (token) => { turnstileToken = token; clearError(emailError); },
+              'expired-callback': () => { turnstileToken = null; },
+              'error-callback': () => { turnstileToken = null; }
+            });
+            emailStatus.textContent = '';
+          } catch (_) {
+            emailStatus.textContent = '';
+            showError(emailError, t('turnstileFailed'));
+          }
+        }
+
+        (async () => {
+          try {
+            const response = await fetch('/api/auth-config', {
+              credentials: 'same-origin',
+              cache: 'no-store',
+              headers: { accept: 'application/json' }
+            });
+            if (!response.ok) throw new Error('config');
+            const data = await response.json();
+            config = {
+              challengeRequired: data.challengeRequired === true,
+              siteKey: typeof data.siteKey === 'string' ? data.siteKey : null,
+              action: typeof data.action === 'string' ? data.action : 'trippocket-otp'
+            };
+          } catch (_) {
+            config = { challengeRequired: true, siteKey: null, action: 'trippocket-otp' };
+          }
+          await loadTurnstile();
+        })();
+
+        emailInput.focus();
+      })();
+    </script>
+  </body>
+</html>

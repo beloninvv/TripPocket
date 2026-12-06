@@ -36,6 +36,12 @@ import { addTransaction } from '../../src/repositories/transactionsRepo';
 import { getSetting, setSetting } from '../../src/repositories/settingsRepo';
 import { convertToBase } from '../../src/services/currency';
 import { homeAmount } from '../../src/services/analytics';
+import {
+  assertWriteIdentity,
+  captureWriteIdentity,
+} from '../../src/services/accountGuard';
+import { AccountIdentityMismatchError } from '../../src/sync/identity';
+import { notify } from '../../src/components/feedback';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../../src/theme';
 import { useTheme } from '../../src/theme/ThemeProvider';
 
@@ -222,6 +228,9 @@ export default function AddTransactionScreen() {
 
   async function onSave() {
     if (amountValue == null || !categoryId) return;
+    // Capture before the first network/currency await. A logout or account
+    // switch during conversion must not retarget this save to another wallet.
+    const identity = captureWriteIdentity();
     setSaving(true);
     try {
       const homeConv = await convertToBase(amountValue, currency, home);
@@ -234,6 +243,7 @@ export default function AddTransactionScreen() {
         amountBase = conv.amountBase;
         rateUsed = conv.rate;
       }
+      assertWriteIdentity(identity);
       await addTransaction({
         type,
         amount: amountValue,
@@ -248,6 +258,7 @@ export default function AddTransactionScreen() {
         note: note.trim() || null,
         spentAt: spentAt ?? undefined,
       });
+      assertWriteIdentity(identity);
       setSetting('last_currency', currency).catch(() => {});
       if (isExpense) {
         setSetting('last_category', categoryId).catch(() => {});
@@ -261,6 +272,12 @@ export default function AddTransactionScreen() {
       setSavedFlash(true);
       if (flashTimer.current) clearTimeout(flashTimer.current);
       flashTimer.current = setTimeout(() => setSavedFlash(false), 1800);
+    } catch (error) {
+      if (error instanceof AccountIdentityMismatchError) {
+        notify(t('account.changedDuringSave'));
+      } else {
+        notify(t('common.error'), error instanceof Error ? error.message : String(error));
+      }
     } finally {
       setSaving(false);
     }

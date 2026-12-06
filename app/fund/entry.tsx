@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -16,6 +16,12 @@ import {
   getFundEntry,
   updateFundEntry,
 } from '../../src/repositories/fundsRepo';
+import { confirmAction, notify } from '../../src/components/feedback';
+import {
+  assertWriteIdentity,
+  captureWriteIdentity,
+} from '../../src/services/accountGuard';
+import { AccountIdentityMismatchError } from '../../src/sync/identity';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../../src/theme';
 import { useTheme } from '../../src/theme/ThemeProvider';
 
@@ -67,6 +73,7 @@ export default function FundEntryScreen() {
 
   async function onSave() {
     if (amountValue == null) return;
+    const identity = captureWriteIdentity();
     setSaving(true);
     try {
       const data = {
@@ -77,27 +84,36 @@ export default function FundEntryScreen() {
         note: note.trim() || null,
         spentAt: spentAt ?? Date.now(),
       };
+      assertWriteIdentity(identity);
       if (entryId) await updateFundEntry(entryId, data);
       else await addFundEntry(data);
       router.back();
+    } catch (error) {
+      if (error instanceof AccountIdentityMismatchError) {
+        notify(t('account.changedDuringSave'));
+      } else {
+        notify(t('common.error'), error instanceof Error ? error.message : String(error));
+      }
     } finally {
       setSaving(false);
     }
   }
 
-  function onDelete() {
+  async function onDelete() {
     if (!entryId) return;
-    Alert.alert('', t('expenses.deleteConfirm'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.delete'),
-        style: 'destructive',
-        onPress: async () => {
-          await deleteFundEntry(entryId);
-          router.back();
-        },
-      },
-    ]);
+    const ok = await confirmAction({
+      message: t('expenses.deleteConfirm'),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteFundEntry(entryId);
+      router.back();
+    } catch (error) {
+      notify(t('common.error'), error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (

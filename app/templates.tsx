@@ -9,11 +9,17 @@ import { CategoryPicker } from '../src/components/CategoryPicker';
 import { CurrencyPicker } from '../src/components/CurrencyPicker';
 import { ModalHeader } from '../src/components/ModalHeader';
 import { TextField } from '../src/components/TextField';
+import { confirmAction, notify } from '../src/components/feedback';
 import { useCategories, useTemplates } from '../src/hooks/data';
 import { evalExpression } from '../src/lib/calc';
 import { categoryLabel } from '../src/lib/category';
 import { formatAmount } from '../src/lib/currencies';
 import { addTemplate, deleteTemplate } from '../src/repositories/templatesRepo';
+import {
+  assertWriteIdentity,
+  captureWriteIdentity,
+} from '../src/services/accountGuard';
+import { AccountIdentityMismatchError } from '../src/sync/identity';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../src/theme';
 import { useTheme } from '../src/theme/ThemeProvider';
 
@@ -36,17 +42,45 @@ export default function TemplatesScreen() {
   async function onAdd() {
     if (!canAdd || !categoryId) return;
     const amt = evalExpression(amount);
-    await addTemplate({
-      name,
-      amount: amt != null && amt > 0 ? amt : null,
-      currency: currency || null,
-      categoryId,
-      note: note.trim() || null,
+    const identity = captureWriteIdentity();
+    try {
+      assertWriteIdentity(identity);
+      await addTemplate({
+        name,
+        amount: amt != null && amt > 0 ? amt : null,
+        currency: currency || null,
+        categoryId,
+        note: note.trim() || null,
+      });
+      setName('');
+      setAmount('');
+      setNote('');
+      await reload();
+    } catch (error) {
+      if (error instanceof AccountIdentityMismatchError) {
+        notify(t('account.changedDuringSave'));
+      } else {
+        notify(t('common.error'), error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
+
+  async function onDelete(id: string) {
+    const ok = await confirmAction({
+      message: t('templates.deleteConfirm'),
+      confirmLabel: t('common.delete'),
+      cancelLabel: t('common.cancel'),
+      destructive: true,
     });
-    setName('');
-    setAmount('');
-    setNote('');
-    await reload();
+    if (!ok) return;
+    const identity = captureWriteIdentity();
+    try {
+      assertWriteIdentity(identity);
+      await deleteTemplate(id);
+      await reload();
+    } catch (error) {
+      notify(t('common.error'), error instanceof Error ? error.message : String(error));
+    }
   }
 
   function catName(id: string): string {
@@ -109,10 +143,9 @@ export default function TemplatesScreen() {
             </View>
             <Pressable
               hitSlop={10}
-              onPress={async () => {
-                await deleteTemplate(item.id);
-                await reload();
-              }}
+              onPress={() => void onDelete(item.id)}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.delete')}
             >
               <Ionicons name="trash-outline" size={20} color={colors.danger} />
             </Pressable>

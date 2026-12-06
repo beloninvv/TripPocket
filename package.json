@@ -20,6 +20,7 @@
     "expo-updates": "~58.0.18",
     "i18next": "^26.3.1",
     "react": "19.3.0",
+    "react-dom": "19.3.0",
     "react-i18next": "^17.0.8",
     "react-native": "0.88.0",
     "react-native-gesture-handler": "~3.3.0",
@@ -27,17 +28,30 @@
     "react-native-safe-area-context": "~5.10.1",
     "react-native-screens": "~4.30.0",
     "react-native-svg": "15.16.0",
+    "react-native-web": "^0.21.4",
     "uuid": "^14.0.0"
   },
   "devDependencies": {
+    "@types/node": "^24.19.4",
     "@types/react": "~19.3.0",
+    "playwright-core": "^1.65.2",
+    "tsx": "^4.23.15",
     "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "build:web:pilot": "node scripts/build-web-pilot.mjs",
+    "typecheck": "tsc --noEmit && tsc -p tests/client-sync/tsconfig.json",
+    "test:sync": "node --import tsx --test tests/client-sync/*.test.ts",
+    "test:sync:e2e": "node --import tsx --test tests/client-sync/e2e/*.test.ts",
+    "test:web:e2e": "tsx tests/browser/pwa-smoke.ts",
+    "phone:test": "tsx tests/manual/phone-server.ts",
+    "test:phone": "tsx --test tests/manual/phone-security.test.ts",
+    "test:phone:smoke": "tsx tests/manual/phone-smoke.ts",
+    "typecheck:phone": "tsc -p tests/manual/tsconfig.json"
   },
   "private": true
 }

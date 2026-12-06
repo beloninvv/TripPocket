@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "noEmit": true
+  },
+  "include": ["**/*.ts", "../../src/sync/**/*.ts", "../../src/db/**/*.ts", "../../src/repositories/entityMutations.ts"],
+  "exclude": []
+}

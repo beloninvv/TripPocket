@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TripPocket deploy test sign-in</title>
+    <style>
+      body { font-family: sans-serif; }
+    </style>
+    <script>
+      // Mirrors the real login document: an inline bootstrap script plus the
+      // cross-origin Turnstile widget. The login CSP must allow both.
+      window.tripPocketDeployTest = true;
+      async function authConfig() {
+        const response = await fetch('/api/auth-config');
+        return response.json();
+      }
+      function loadTurnstile() {
+        const script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        document.head.appendChild(script);
+      }
+      authConfig().catch(() => undefined);
+      loadTurnstile();
+    </script>
+  </head>
+  <body>
+    <main>
+      <h1>TripPocket deploy test sign-in</h1>
+      <p>This fixture proves /login/ is a separate document without COEP.</p>
+    </main>
+  </body>
+</html>

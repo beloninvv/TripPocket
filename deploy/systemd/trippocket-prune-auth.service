@@ -1,0 +1,15 @@
+[Unit]
+Description=TripPocket auth-state retention (sessions, expired codes, OTP events)
+Documentation=file:///opt/trippocket/docs/self-hosting.md
+Requires=docker.service
+After=docker.service network-online.target trippocket-stack.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/trippocket/deploy
+ExecStart=/opt/trippocket/deploy/scripts/prune-auth.sh
+Environment=TZ=UTC
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1800

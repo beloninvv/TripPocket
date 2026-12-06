@@ -51,7 +51,7 @@ export default function FundsScreen() {
         }}
       />
 
-      <Pressable style={styles.fab} onPress={() => router.push('/fund/edit')}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('funds.new')} style={styles.fab} onPress={() => router.push('/fund/edit')}>
         <Ionicons name="add" size={28} color={colors.onPrimary} />
       </Pressable>
     </Screen>
