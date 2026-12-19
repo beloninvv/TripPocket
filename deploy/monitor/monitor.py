@@ -1,0 +1,216 @@
+"""One local HomeServer check. Only predefined labels leave this host."""
+import argparse
+import datetime
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+DEPLOY = Path('/opt/trippocket-stage/deploy')
+STATE = Path('/var/lib/home-server-monitor/status.json')
+CONFIG = Path('/etc/home-server/telegram.json')
+TRACKER = Path('/etc/home-server/heartbeat')
+WARNINGS = {'tls', 'dbtls'}
+ORIGIN = '192.168.1.245:8443'
+COMPOSE = ['docker', 'compose', '--env-file', 'compose.env', '-f', 'compose.yaml',
+           '-f', 'stage/compose.yaml']
+LABELS = {
+    'disk': 'На диске Ubuntu осталось менее 5 ГиБ',
+    'ram': 'Доступно менее 256 МиБ памяти',
+    'time': 'Часы Ubuntu не синхронизированы',
+    'filter': 'Проверь сетевой фильтр и шлюз VM',
+    'docker': 'Docker недоступен',
+    'postgres': 'PostgreSQL не готов',
+    'api': 'API не готов',
+    'caddy': 'Caddy не готов',
+    'https': 'TripPocket не отвечает по HTTPS внутри VM',
+    'tls': 'Проверь HTTPS-сертификаты, до окончания может оставаться менее 14 дней',
+    'dbtls': 'Проверь TLS PostgreSQL, до окончания может оставаться менее 30 дней',
+    'timer': 'Таймер копирования выключен или запуск завершился ошибкой',
+    'backup': 'Проверь снимок restic, БД и диск копий. Допустимый возраст снимка 36 ч',
+}
+
+
+def run(*cmd, timeout=6):
+    result = subprocess.run(cmd, cwd=DEPLOY, stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=timeout, check=True, text=True)
+    return result.stdout.strip()
+
+
+def healthy(name):
+    value = run('docker', 'inspect', '--format', '{{.State.Health.Status}}',
+                'trippocket-stage-' + name + '-1')
+    if value != 'healthy':
+        return False
+    if name == 'api':
+        run(*COMPOSE, 'exec', '-T', 'api', 'node', '-e',
+            "fetch('http://127.0.0.1:8787/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))")
+    return True
+
+
+def cert(path, days):
+    run('openssl', 'x509', '-in', path, '-noout', '-checkend', str(days * 86400))
+    return True
+
+
+def https():
+    body = run('curl', '--noproxy', '*', '--fail', '--silent', '--max-time', '5',
+               '--cacert', 'stage-ca.pem', '--connect-to', ORIGIN + ':127.0.0.1:8443',
+               'https://' + ORIGIN + '/healthz')
+    return json.loads(body).get('status') == 'ok'
+
+
+def firewall():
+    route = run('ip', '-4', 'route', 'show', 'default', 'dev', 'eth0').split()
+    if route[:2] != ['default', 'via']:
+        return False
+    rules = json.loads(run('nft', '-j', 'list', 'table', 'inet', 'homeserver'))['nftables']
+    chains = {e['chain']['hook']: e['chain'] for e in rules if 'chain' in e}
+    return (chains['input']['policy'] == 'drop' and 'forward' in chains and
+            any(e.get('set', {}).get('name') == 'gateway' and
+                e['set'].get('elem') == [route[2]] for e in rules))
+
+
+def checks(state, now, force=False):
+    results = {}
+
+    def check(key, fn):
+        try:
+            results[key] = bool(fn())
+        except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError):
+            results[key] = False
+
+    check('disk', lambda: shutil.disk_usage('/').free >= 5 * 1024**3)
+    check('ram', lambda: any(s.startswith('MemAvailable:') and int(s.split()[1]) >= 262144
+                             for s in Path('/proc/meminfo').read_text().splitlines()))
+    check('time', lambda: run('timedatectl', 'show', '-p', 'NTPSynchronized', '--value') == 'yes')
+    check('filter', firewall)
+    check('docker', lambda: run('systemctl', 'is-active', 'docker.service') == 'active')
+    for name in ('postgres', 'api', 'caddy'):
+        check(name, lambda: healthy(name))
+    check('https', https)
+    check('tls', lambda: cert('stage-tls/server.pem', 14) and cert('stage-ca.pem', 14))
+    check('dbtls', lambda: cert('stage-state/secrets/tls/server.crt', 30)
+          and cert('stage-state/secrets/tls/ca.crt', 30))
+    check('timer', lambda: run('systemctl', 'is-active', 'trippocket-stage-backup.timer') == 'active'
+          and run('systemctl', 'show', '-p', 'Result', '--value', 'trippocket-stage-backup.service') == 'success')
+    # The heavier check reads the latest real snapshot, hourly and on retries.
+    if force or not 0 <= now - state.get('backup_checked', -3600) < 3600 or not state.get('checks', {}).get('backup'):
+        check('backup', lambda: 'ops-check ok' in run(*COMPOSE, '--profile', 'maintenance',
+              'run', '--rm', '--no-deps', '--pull', 'never', 'ops-check', timeout=60))
+        state['backup_checked'] = now
+    else:
+        results['backup'] = True
+    return results
+
+
+def telegram(text):
+    cfg = json.loads(CONFIG.read_text())
+    token, chat = cfg['token'], cfg['chat_id']
+    if not re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]+', token) or not re.fullmatch('[1-9][0-9]*', str(chat)):
+        raise ValueError('Invalid notification settings')
+    conn = http.client.HTTPSConnection('api.telegram.org', timeout=10)
+    try:
+        conn.request('POST', '/bot' + token + '/sendMessage',
+                     json.dumps({'chat_id': chat, 'text': text}).encode(),
+                     {'Content-Type': 'application/json'})
+        response = conn.getresponse()
+        return response.status == 200 and json.load(response).get('ok') is True
+    finally:
+        conn.close()
+
+
+def heartbeat():
+    token = TRACKER.read_text().strip().removeprefix('https://hb.tracker.ru/ping/')
+    if not re.fullmatch('[a-f0-9]{32}', token):
+        return False
+    conn = http.client.HTTPSConnection('hb.tracker.ru', timeout=10)
+    try:
+        conn.request('GET', '/ping/' + token)
+        response = conn.getresponse()
+        return response.status == 200 and json.load(response).get('ok') is True
+    finally:
+        conn.close()
+
+
+def signal(state):
+    if not TRACKER.exists():
+        return 'off'
+    if set(state['alerts']) - WARNINGS:
+        return 'paused'
+    try:
+        if heartbeat():
+            return 'ok'
+    except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
+        pass
+    return 'failed'
+
+
+def advance(state, results, now, send):
+    old = set(state.get('notified', []))
+    counts = state.get('failures', {})
+    for key, ok in results.items():
+        counts[key] = 0 if ok else min(2, counts.get(key, 0) + 1)
+    active = {k for k, n in counts.items() if k in results and n >= 2}
+    state.update(checked=now, checks=results, failures=counts, alerts=sorted(active))
+    state['delivery'] = 'local' if send is None else 'ok'
+    if send is None or old == active:
+        return
+    lines = ['HomeServer']
+    if active - old:
+        lines += ['⚠️ ' + LABELS[k] for k in sorted(active - old)]
+    if old - active:
+        lines.append('✅ Восстановлено: ' + ', '.join(sorted(old - active)))
+    try:
+        if send('\n'.join(lines)):
+            state['notified'] = sorted(active)
+            return
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        pass
+    state['delivery'] = 'failed'
+
+
+def report(state):
+    print('UTC', datetime.datetime.fromtimestamp(state['checked'], datetime.timezone.utc).isoformat())
+    print('Telegram', state['delivery'])
+    print('Heartbeat', state.get('heartbeat', 'off'))
+    for key, ok in state['checks'].items():
+        print(key, 'OK' if ok else ('WARN' if key in WARNINGS else 'FAIL'), '' if ok else LABELS[key])
+
+
+def failed(state):
+    return bool(set(state['alerts']) - WARNINGS or state['delivery'] == 'failed'
+                or state.get('heartbeat') == 'failed')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--status', action='store_true')
+    parser.add_argument('--full', action='store_true')
+    args = parser.parse_args()
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    if args.status:
+        if not state:
+            return 1
+        report(state)
+        return int(not 0 <= time.time() - state['checked'] < 900 or
+                   failed(state))
+    os.umask(0o077)
+    now = int(time.time())
+    results = checks(state, now, args.full)
+    advance(state, results, now, telegram if CONFIG.exists() else None)
+    state['heartbeat'] = signal(state)
+    tmp = STATE.with_suffix('.tmp')
+    tmp.write_text(json.dumps(state) + '\n')
+    tmp.replace(STATE)
+    report(state)
+    return int(failed(state))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

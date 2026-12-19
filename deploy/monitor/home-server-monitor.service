@@ -1,0 +1,20 @@
+[Unit]
+Description=HomeServer and TripPocket local health checks
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/home-server/monitor.py
+StateDirectory=home-server-monitor
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/home-server-monitor
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+TimeoutStartSec=150
+Nice=10
