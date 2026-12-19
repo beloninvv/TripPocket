@@ -56,3 +56,8 @@ deploy/tests/.tmp/
 deploy/cloudflared/config.yml
 artifacts/
 .local/
+
+deploy/stage-state/
+deploy/stage-tls/
+deploy/stage.Caddyfile
+deploy/stage-ca.pem
