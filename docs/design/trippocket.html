@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TripPocket · Покупка в поездке</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,#153b38);font:14px var(--font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif)}
+main{max-width:780px;margin:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+section{--paper:#f8f8f3;--ink:#143e39;--faint:#526d68;--line:#dce4da;--soft:#e6eee6;--surface:#fff;--active:#164e43;--action:#dafa88;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:26px;padding:20px 17px 16px;box-shadow:0 6px 16px #0e38260a;min-width:0;display:flex;flex-direction:column;gap:15px;overflow:hidden;font-variant-numeric:tabular-nums}
+section.night{--paper:#102e2a;--ink:#f3f6eb;--faint:#b4ccc1;--line:#35564d;--soft:#22463e;--surface:#193c34;--active:#ccedaa}
+h2,h3,p{margin:0}h2{font-size:21px;letter-spacing:-.7px}h3{font-size:15px;letter-spacing:-.25px}small,.hint{color:var(--faint);font-size:12px}button,input{font:inherit;color:inherit;background:none;border:0;padding:0;min-width:0}button{cursor:pointer;touch-action:manipulation;transition:background .15s,transform .15s}button:active{transform:scale(.97)}button:focus-visible,input:focus-visible{outline:2px solid #ed8153;outline-offset:3px}button:disabled{opacity:.55;cursor:default}
+.flex,header,.line{display:flex;align-items:center;justify-content:space-between;gap:8px}.group{display:flex;align-items:center;gap:7px}.brand{font-weight:750;letter-spacing:-.6px;font-size:18px}.logo{width:28px;height:28px;border-radius:10px;background:var(--action);color:#144d3e;display:grid;place-items:center;transform:rotate(-6deg)}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+header button{background:var(--soft);border-radius:50%;width:36px;height:36px;display:grid;place-items:center}
+.seg{display:flex;padding:4px;background:var(--soft);border-radius:15px}.seg button{flex:1;font-weight:600;height:36px;border-radius:11px;color:var(--faint);font-size:13px}.seg [aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:0 2px 6px #103d3014}
+.entry{display:flex;align-items:center;justify-content:center;gap:10px;padding:6px 0}.entry input{width:4ch;font-size:clamp(35px,10vw,46px);font-weight:620;letter-spacing:-2px;text-align:right;max-width:84%}.entry span{font-size:31px;color:var(--faint)}
+.center{text-align:center}.cats{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-top:10px}.cats button{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:11px;font-weight:550;padding:12px 0;border-radius:16px;background:var(--surface);border:1px solid var(--line)}.cats button[aria-pressed=true]{background:var(--action);color:#143e39;border-color:#94ba5b}.cats svg{width:23px;height:23px}
+.fields{background:var(--surface);border:1px solid var(--line);padding:0 13px;border-radius:17px}
+.line{width:100%;min-height:48px;text-align:left;font-size:13px}.line+.line{border-top:1px solid var(--line)}.line input{width:100%}.line input::placeholder{color:var(--faint)}.line svg{width:17px}.line b{font-weight:600}
+.quick{display:flex;gap:6px;flex-wrap:wrap}.quick button{padding:9px 11px;background:var(--soft);border-radius:20px;font-size:12px}
+.save,.another{height:50px;border-radius:17px;background:#144d3e;color:white;font-size:15px;font-weight:650;margin-top:auto}.night .save,.another{background:var(--action);color:#153b31}
+.ticket{background:#154c42;border-radius:21px;color:#f6fff1;isolation:isolate;position:relative;overflow:hidden;padding:18px 16px 0;height:192px}.ticket .scenery{position:absolute;width:100%;height:auto;bottom:0;left:0;stroke:none;z-index:-1}.ticket .sum{font-size:33px;font-weight:650;letter-spacing:-1.3px;margin:6px 0}.ticket p{font-size:12px;color:#cfebd7}.ticket .group{font-size:13px;color:#def5af}.ticket .group svg{width:16px;height:16px}
+.split{height:9px;display:flex;gap:3px;margin:13px 0 6px}.split i{border-radius:6px}.row{display:flex;gap:10px;align-items:center;height:45px;font-size:13px}.row span{flex:1}.row b{font-size:13px;font-weight:600}.swatch{width:31px;height:31px;border-radius:11px;display:grid;place-items:center;color:#193e37}.swatch svg{height:17px;width:17px}.row small{min-width:30px;text-align:right}.subtle{font-size:12px;line-height:1.5;color:var(--faint)}.toast{font-size:12px;text-align:center;min-height:16px;color:var(--faint)}.stamp{font-size:11px;padding:5px 9px;border-radius:20px;background:var(--soft);color:var(--faint);font-weight:550}
+@media(max-width:625px){main{grid-template-columns:minmax(0,385px);justify-content:center}section{padding:17px 14px;gap:14px}}@media(prefers-reduced-motion:reduce){*{transition:none}}
+</style>
+<svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs>
+<symbol id="plane" viewBox="0 0 24 24"><path d="M3 9 21 3l-6 18-4-8-8-4Zm8 4 10-10"/></symbol>
+<symbol id="cup" viewBox="0 0 24 24"><path d="M4 9h13v6q0 5-6 5H9q-5 0-5-5Zm13 1h2a3 3 0 0 1 0 6h-2M7 3v2m4-2v2m4-2v2"/></symbol>
+<symbol id="bus" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="16" rx="4"/><path d="M4 12h16M8 16h.4m7.2 0h.4M7 19v2m10-2v2M4 7h16"/></symbol>
+<symbol id="bed" viewBox="0 0 24 24"><path d="M2 5v15m20 0v-7q0-3-3-3h-7v6M2 16h20"/><circle cx="7" cy="11" r="2.3"/></symbol>
+<symbol id="bag" viewBox="0 0 24 24"><path d="M4 8h16l1 13H3Zm5 2V6a3 3 0 0 1 6 0v4"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+<symbol id="pen" viewBox="0 0 24 24"><path d="m3 21 5-1L21 7l-4-4L4 16ZM14 6l4 4"/></symbol>
+<symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18"/></symbol>
+</defs></svg>
+<main>
+<section id="editor">
+<header><div class="group brand"><i class="logo"><svg><use href="#plane"/></svg></i>TripPocket</div><button aria-label="Сменить тему" class="theme"></button></header>
+<div class="flex"><h2>Новая запись</h2><span class="stamp">Пример</span></div>
+<div class="seg" id="types"><button aria-pressed="true">Расход</button><button aria-pressed="false">Доход</button></div>
+<div class="center"><label class="entry"><input id="amount" aria-label="Сумма в евро" value="12,50" inputmode="decimal" maxlength="8"><span>€</span></label><div class="hint" id="conversion"></div></div>
+<div><div class="flex"><h3 id="categoryLabel">Категория</h3><small id="selection"></small></div><div class="cats" id="categories"></div></div>
+<div class="quick" id="quick" aria-label="Шаблоны"><button>Кофе · 3 €</button><button>Метро · 2 €</button><button>Обед · 15 €</button></div>
+<div class="fields">
+<div class="line"><span class="group"><svg><use href="#plane"/></svg>Поездка</span><b>Лиссабон</b></div>
+<div class="line"><span class="group"><svg><use href="#calendar"/></svg>Дата</span><b>Сегодня</b></div>
+<label class="line"><svg><use href="#pen"/></svg><input id="note" placeholder="Комментарий" aria-label="Комментарий" maxlength="36" value="Кофе и паштейш"></label>
+</div>
+<button class="save" id="save"></button><div class="toast" id="feedback" aria-live="polite">Демо · данные останутся в этом окне</div>
+</section>
+<section id="overview">
+<header><h2>Обзор поездки</h2><button aria-label="Сменить тему" class="theme"></button></header>
+<div class="ticket">
+<div class="group"><svg><use href="#plane"/></svg>Лиссабон · 5 дней</div>
+<div class="sum" id="total"></div><p id="balance"></p>
+<svg class="scenery" viewBox="0 0 340 120" aria-hidden="true">
+<circle cx="275" cy="39" r="31" fill="#ffce88"/>
+<path d="M0 54Q40 41 98 62T223 61T340 36V120H0" fill="#438675"/>
+<path d="M0 70Q70 55 145 80T340 66V120H0" fill="#266958"/>
+<g fill="none" stroke="#fddeab" stroke-width="1.25"><path d="M0 87L340 80M182 104V46h5v58m-5-50h5m-5 8h5m-5 8h5m-5 8h5M302 102V35h5v68m-5-59h5m-5 8h5m-5 8h5m-5 8h5M84 83Q150 81 184 45Q246 115 305 34Q315 58 340 65M201 62v20m15-11v11m16-5v5m31-7v6m15-15v15m13-29v29"/></g>
+<path d="M0 94H340V120H0" fill="#72beb1"/><path stroke="#e8e8bd" stroke-width="1.5" d="M171 102h35m73 7h38m-94 4h26m-48-4h14m55-10h12"/>
+<path d="M0 72h22V60h19v13h14V50h19v20h26v9h25v7h20v34H0" fill="#f3c8a4"/>
+<path d="M0 75h25v45H0m39-46h17v46H39m39-47h24v47H78m42-32h25v32h-25" fill="#e58662"/>
+<path d="M16 61l16-10 14 10m4-10 15-10 13 10m-5 23 14-10 19 10m10 15 13-9 20 9" fill="#be5739"/>
+<g fill="#205047"><path d="M6 81h5v9H6zm10 0h5v9h-5zm13-14h5v10h-5zm16 13h5v10h-5zm15-21h4v8h-4zm8 0h4v8h-4zm0 15h4v8h-4zm16 7h5v8h-5zm9 0h5v8h-5zm13 7h6v9h-6zm20 8h5v8h-5zm9 0h5v8h-5z"/><path d="M0 95q28-16 65 0t97 25H0"/></g>
+<path fill="#fff5d5" d="M242 88v13h-10zm3 3v10h7zM230 103h24l-4 4h-15z"/>
+<path fill="none" stroke="#fdf2d1" stroke-width="1.4" d="M222 32q5-2 8 3 2-5 7-5m-36 11q4-1 6 3 2-4 6-4"/>
+</svg></div>
+<div><div class="flex"><h3>По категориям</h3><small>Расходы</small></div><div class="split" id="bar"></div><div id="rows"></div></div>
+<div class="fields"><div class="line"><small id="latestLabel">Последняя запись</small><b id="last"></b></div><p class="subtle" style="padding-bottom:12px;overflow-wrap:anywhere" id="detail"></p></div>
+<button class="another" id="reset">Сбросить пример</button><div class="toast">Все суммы в примере условные</div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id),icon=id=>'<svg aria-hidden="true"><use href="#'+id+'"/></svg>';
+const names=['Кафе','Транспорт','Жильё','Покупки'],sources=['Работа','Премия','Подарок','Другое'],symbols=['cup','bus','bed','bag'],palette=['#ffaf84','#83cec5','#c6dfa0','#d3c3ed'];
+const money=(n,c='€')=>(n/100).toLocaleString('ru-RU',{minimumFractionDigits:n%100?2:0,maximumFractionDigits:2})+' '+c;
+let values,income,index,kind,dirty;
+function sum(){return values.reduce((a,b)=>a+b,0)}
+function render(){
+ const n=sum();
+ $('total').textContent=money(n);
+ $('balance').textContent='Потрачено из 800 € · '+(n>80000?'сверх бюджета ':'осталось ')+money(Math.abs(80000-n));
+ $('bar').innerHTML=values.map((v,i)=>'<i style="flex:'+v+';background:'+palette[i]+'"></i>').join('');
+ $('rows').innerHTML=values.map((v,i)=>'<div class="row"><i class="swatch" style="background:'+palette[i]+'">'+icon(symbols[i])+'</i><span>'+names[i]+'</span><b>'+money(v)+'</b><small>'+Math.round(100*v/n)+'%</small></div>').join('');
+}
+function cents(){const v=$('amount').value.trim().replace(',','.');return /^\d{1,5}(\.\d{0,2})?$/.test(v)?Math.round(Number(v)*100):0}
+function preview(){
+ const n=cents();
+ $('amount').style.fontSize=$('amount').value.length>6?'30px':'';
+ $('amount').style.width=Math.min(8.7,Math.max(1.6,$('amount').value.length+.3))+'ch';
+ $('conversion').textContent=n?'≈ '+money(n*100,'₽')+'  ·  1 € = 100 ₽':'Введи сумму в евро';
+ $('save').disabled=!n||!dirty;
+ $('save').textContent=!dirty?'Записано ✓':(kind?'Добавить доход':'Добавить расход')+(n?' · '+money(n):'');
+}
+function edit(){dirty=true;$('feedback').textContent='Демо · данные останутся в этом окне';preview()}
+function choose(i){
+ index=i;const options=kind?sources:names;
+ $('selection').textContent=options[i];$('categoryLabel').textContent=kind?'Источник':'Категория';
+ $('categories').innerHTML=options.map((name,j)=>'<button aria-pressed="'+(i===j)+'">'+icon(kind?'bag':symbols[j])+name+'</button>').join('');
+ [...$('categories').children].forEach((el,j)=>el.onclick=()=>{choose(j);edit()});
+}
+function type(i){
+ kind=i;$('quick').style.display=i?'none':'flex';[...$('types').children].forEach((el,j)=>el.setAttribute('aria-pressed',j===i));
+ document.querySelector('.fields .line b').textContent=i?'Вне поездки':'Лиссабон';
+ document.querySelector('.fields .line').style.display=i?'none':'flex';
+ choose(0);edit()
+}
+[...$('quick').children].forEach((el,i)=>el.onclick=()=>{
+ choose(i===1?1:0);$('amount').value=['3','2','15'][i];$('note').value=el.textContent.split(' · ')[0];edit()
+});
+function themes(){document.querySelectorAll('.theme').forEach(b=>b.innerHTML=icon(b.closest('section').classList.contains('night')?'sun':'moon'))}
+document.querySelectorAll('.theme').forEach(b=>b.onclick=()=>{b.closest('section').classList.toggle('night');themes()});
+[...$('types').children].forEach((el,i)=>el.onclick=()=>{type(i);$('note').value=''});
+$('amount').oninput=$('note').oninput=edit;
+$('save').onclick=()=>{
+ const n=cents();if(!n||!dirty)return;
+ if(kind)income+=n;else values[index]+=n;
+ $('latestLabel').textContent=kind?'Доход вне поездки':'Последний расход';
+ $('last').textContent=(kind?'+':'−')+money(n);
+ $('detail').textContent=[$('note').value,(kind?sources:names)[index]].filter(Boolean).join(' · ');
+ $('feedback').textContent=kind?'Доход учтён отдельно от поездки':'Расход учтён в поездке';
+ dirty=false;render();preview();
+ if(innerWidth<=625)$('overview').scrollIntoView({block:'start'})
+};
+function reset(){values=[7850,4200,24600,5800];income=0;$('amount').value='12,50';$('note').value='Кофе и паштейш';$('last').textContent='−8 €';$('latestLabel').textContent='Последний расход';$('detail').textContent='Метро · Транспорт';type(0);render()}
+$('reset').onclick=()=>{reset();if(innerWidth<=625)$('editor').scrollIntoView({block:'start'})};
+themes();reset();
+</script></html>
