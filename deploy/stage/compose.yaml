@@ -1,0 +1,23 @@
+services:
+  api:
+    command: ["stage.mjs"]
+    volumes:
+      - /run/trippocket-stage-otp:/otp
+      - ./stage/api.mjs:/app/stage.mjs:ro
+    networks: !override [app, db]
+  caddy:
+    environment:
+      XDG_DATA_HOME: /tmp
+      XDG_CONFIG_HOME: /tmp
+    ports: !override
+      - "0.0.0.0:8443:8443"
+    volumes:
+      - ./stage-tls:/stage-tls:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+  cloudflared:
+    profiles: !override ["disabled"]
+    entrypoint: ["/disabled-on-lan"]
+networks:
+  egress:
+    internal: true

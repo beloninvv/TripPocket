@@ -1,0 +1,15 @@
+[Unit]
+Description=Allow HomeServer management from the Hyper-V gateway
+Requires=home-server-filter.service
+Wants=network-online.target
+After=home-server-filter.service network-online.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /etc/home-server/gateway.sh
+ExecReload=/bin/bash /etc/home-server/gateway.sh
+
+[Install]
+WantedBy=multi-user.target

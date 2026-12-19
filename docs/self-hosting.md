@@ -483,6 +483,11 @@ disposable stack before you need it.
 
 ## 10. Migrating from macOS to Windows (or another VM host)
 
+For the first Hyper-V VM on the user's Windows laptop, see the batched
+[Windows setup guide](windows-host-setup.md) and `deploy/windows/create-home-server.ps1`.
+This is preparation for a local Linux VM, not a public deployment. Confirm
+Windows security updates before exposing the service publicly.
+
 Docker Desktop on Apple silicon can run this stack for evaluation. For an
 always-on deployment, move to a Linux VM.
 
