@@ -1,0 +1,8 @@
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+  scrape_timeout: 5s
+scrape_configs:
+  - job_name: home
+    static_configs:
+      - targets: ["samples:9100"]

@@ -6,6 +6,88 @@
 внутренний /readyz через API и HTTPS /healthz через Caddy с проверкой CA.
 Запрос выполняется внутри VM. Путь от телефона через Wi-Fi и Windows он не проверяет.
 
+## Панели в домашней сети
+
+На Mac в домашней сети открыть [Grafana](http://127.0.0.1:13000/d/home-server/)
+и [Uptime Kuma](http://127.0.0.1:13001/dashboard). Логин admin. Пароли разные,
+лежат вне проекта в файле `~/Library/Application Support/HomeServer/Доступ.txt`
+с правами 0600. Перенести в менеджер паролей, не передавать в чат или Git.
+[open.command](../deploy/observability/open.command) подключает туннель и открывает
+обе панели. Для подключения без браузера использовать ключ `--connect`.
+
+На Ubuntu стек живёт в /opt/home-observability. Для проверки выполнить там
+`sudo docker compose ps`, `systemctl list-timers home-observability.timer`
+и `sudo systemctl status home-observability.service`. Compose отдельно от
+приложения. Порты контейнеров не опубликованы. Сеть 172.31.58.0/28 внутренняя.
+Grafana (.2) читает Prometheus (.5), Kuma (.3) и Prometheus читают агрегированные
+показатели (.4). У контейнеров нет Docker socket, приватных ключей приложения,
+каталога БД или SQL-доступа. Именованные тома сохранять при обновлении.
+
+Служба collect.py каждые 30 секунд готовит /var/lib/home-observability/sample.json.
+Она читает /proc, свободное место корневого раздела, метку времени копии на VM,
+фиксированный список результатов home-server-monitor и делает запрос /healthz
+с проверкой CA. Для нового адреса или CA проверить collect.py и Mac watch.py,
+обновить stage-ca.pem на Mac. Повторно проверить HTTPS при ротации сертификата.
+Prometheus опрашивает /metrics каждые 30 секунд. Хранение ограничено 15 днями
+и 512 МиБ блоков, рабочие файлы могут занимать больше. [Панель](../deploy/observability/dashboards/home.json)
+обновляется через provisioning. Показатель HTTPS измеряет ответ внутри VM.
+Статистика 2xx/5xx по всем запросам из раннего макета не собирается.
+
+Kuma проверяет /api, /postgres, /https, /ubuntu и /backup каждую минуту.
+Это результаты локальных проверок. Время в Kuma отражает запрос к сборщику.
+Снимок старше 105 секунд даёт 503, данные старого таймера старше 15 минут
+также считаются недоступными. TLS с оставшимся сроком менее 14 дней виден в Grafana.
+Состояние резервного копирования на Mac проверяется самим Mac.
+
+## Доступ и сопровождение
+
+- Для отдельной системной учётной записи homepanels без оболочки к концу
+  /etc/ssh/sshd_config добавлен Include /etc/ssh/home-observability.conf.
+  [Условия доступа](../deploy/observability/sshd-panels.conf) разрешают только
+  два конечных адреса. Ограничения продублированы у открытого ключа
+  /etc/home-observability-panels.pub через restrict,port-forwarding и permitopen.
+  MaxSessions 0 запрещает shell, exec и SFTP. Проверять изменения через sshd -t
+  и sshd -T -C перед reload. Политика serveradmin осталась прежней.
+- В /etc/home-observability на VM лежат исходные пароли и копия конфигурации
+  SSH до установки. Файл grafana доступен uid 472, файл kuma только root.
+  После смены пароля в интерфейсе обновить соответствующие сохранённые значения.
+  Установку Kuma на пустой БД выполняет команда из каталога стека
+  `docker compose exec -T kuma node -e "$(cat kuma.cjs)" -- --setup < /etc/home-observability/kuma`
+  в оболочке root. При повторном запуске убрать `--setup`. Новые мониторы добавятся
+  по отсутствующим адресам. После обновления Kuma перепроверить совместимость Socket.IO.
+- В macOS LaunchAgent local.homeserver.watch раз в пять минут запускает
+  ~/Applications/HomeServer Watch.app. [AppleScript](../deploy/observability/watch.applescript)
+  вызывает [watch.py](../deploy/observability/watch.py) из каталога HomeServer
+  в Application Support. Там же лежат open.command, ssh_config, ключ panels,
+  known_hosts, stage-ca.pem и результат watch.json. В домашней сети проверяется
+  конкретный адрес en0 192.168.1.158. При изменении адреса обновить также разрешения
+  на Windows. Для переподключения используется контрольный сокет control.
+- После двух последовательных неудач предусмотрен баннер macOS и один при
+  восстановлении. Проверяются HTTPS приложения через Windows, доступность двух
+  панелей и возраст копии Mac до 72 часов. Это не рассылка всех событий Kuma.
+  При выключенном Mac или вне домашней сети локальных предупреждений нет.
+  При необходимости разрешить локальную сеть и уведомления HomeServer Watch.
+  Для проверки выполнить `launchctl kickstart gui/$(id -u)/local.homeserver.watch`
+  и проверить поле checked в watch.json. Для остановки отключить LaunchAgent,
+  затем выполнить из корня проекта
+  `ssh -F deploy/observability/ssh_config -S "$HOME/Library/Application Support/HomeServer/control" -O exit home-panels`.
+- Тесты без сети запускаются через `python3 -B deploy/observability/test_panels.py`.
+
+### Проверка уведомлений без остановки стенда
+
+После установки актуальной версии watch.py на Mac можно проверить доставку через
+тот же HomeServer Watch. Для этого в Терминале выполнить две команды.
+
+```sh
+touch "$HOME/Library/Application Support/HomeServer/test-notification.once"
+open -gjW "$HOME/Applications/HomeServer Watch.app"
+```
+
+Одноразовый маркер удаляется перед проверкой. Две неудачи HTTPS моделируются
+отдельно, результат не попадает в watch.json. В первый раз macOS может
+запросить разрешение показывать уведомления. После разрешения повторить проверку.
+Проверить также обычный запуск через LaunchAgent.
+
 ## Как посмотреть результат
 
 Из корня проекта на Mac, без пароля и прав root:

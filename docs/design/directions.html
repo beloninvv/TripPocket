@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TripPocket · Лиссабон</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:var(--foreground,#202122);font:15px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+button,input,select{font:inherit;color:inherit}button{background:none;border:0;padding:0;cursor:pointer}button:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+main{max-width:1180px;margin:auto}nav,footer{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 19px;font-size:14px}
+nav{margin:8px 0 16px}nav button{padding:7px 0;opacity:.65;border-bottom:2px solid transparent}nav [aria-pressed=true]{border-color:currentColor;opacity:1;font-weight:600}
+footer{padding:14px 0;opacity:.8;font-size:13px}footer button{text-decoration:underline;text-underline-offset:3px}
+section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(8px,1.3vw,20px)}
+article{container-type:inline-size;min-width:0}section.single{grid-template-columns:min(100%,390px);justify-content:center}
+.screen{font-size:4.15cqw;letter-spacing:-.02em;overflow:hidden;padding:1.38em;position:relative;display:flex;flex-direction:column;height:43.7em;border-radius:var(--radius,14px);background:var(--paper);color:var(--ink);font-variant-numeric:tabular-nums;box-shadow:inset 0 0 0 1px #8883}
+.ledger{--paper:#f8f7f1;--ink:#1c211f;--sub:#656864;--line:#c8c8c2;--action:#e53e21;--btn:white}
+.night{--paper:#16171e;--ink:#f4f3fa;--sub:#abaeba;--line:#363740;--action:#c5b5ff;--btn:#171621}
+.coast{--paper:#fffbef;--ink:#193f62;--sub:#536981;--line:#d5d4c7;--action:#164b82;--btn:white}
+.row,.title,.cap,.total,.action,.item{display:flex;align-items:center;justify-content:space-between}
+svg{display:block;width:100%}.ico{height:1.35em;width:1.35em;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.title{font-size:1.03em;font-weight:600;letter-spacing:-.035em}.label,.dim{font-size:.82em;letter-spacing:0;color:var(--sub)}
+.cap{font-size:.7em;font-weight:600;text-transform:uppercase;letter-spacing:.1em}.ledger .cap{font-family:Menlo,monospace;font-weight:500}
+h1,h2,p{margin:0}.large{font-size:3.34em;font-weight:500;letter-spacing:-.063em;line-height:1.15;white-space:nowrap}.large small{font-size:.64em;font-weight:400}
+.ledger .large{font-weight:550;margin:.04em 0 .11em}.ledger .title span:nth-child(2){margin-right:auto;margin-left:.55em}.ledger .title{border-bottom:1.7px solid;padding-bottom:1em}.ledger h1{font-size:2.52em;letter-spacing:-.066em;margin-top:.52em;font-weight:600}
+.ledger .numbers{margin:2em 0 1.7em}.ledger .numbers .dim{font-size:.95em}.ledger .bar{margin:.8em 0;height:.55em;background:#d7d9d4}.bar i{display:block;background:var(--action);height:100%}
+.ledger .items{border-top:1.6px solid}.ledger .cap{margin:0 0 1em}.ledger .row em{color:#bb321c;font-style:normal}
+.item{gap:.82em;height:3.72em;flex:none;border-bottom:1px solid var(--line);font-size:.97em}.item div{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.item b{font-weight:540;white-space:nowrap}.item small{font-size:.79em;display:block;margin-top:.18em;color:var(--sub)}.items{overflow:auto;scrollbar-width:none;min-height:0}
+.action{margin-top:auto;flex:none;background:var(--action);color:var(--btn);height:3.25em;border-radius:.32em;padding:0 1.12em;font-size:1.04em;font-weight:550;letter-spacing:-.015em}
+.action .ico{width:1.45em;height:1.45em}.bottom{padding-top:.95em;margin-top:auto}
+.night .title{margin-bottom:1.78em}.night .large{font-size:3.08em;margin:.1em 0}.night .cap{color:var(--sub);margin:2.3em 0 .54em}.night .action{border-radius:4em;justify-content:center;gap:.45em}
+.night .chart{margin:1.7em 0 .95em}.night .dot{width:.68em;height:.68em;border-radius:50%}.night .item{height:3.31em}.night .item small{display:none}.night .item div{font-weight:400}.night .title .dim{font-weight:400;font-size:.81em}
+.night .row span{font-size:.8em;color:var(--sub)}.night .row b{font-size:1.08em;color:var(--action);font-weight:500}
+.coast .art{margin:-1.38em -1.38em 0;position:relative}.coast .art h1{position:absolute;top:.65em;left:.42em;font:normal 3.17em Georgia,serif;letter-spacing:-.065em}
+.coast .art .cap{position:absolute;top:1.82em;left:2em}.coast .numbers{padding:1.2em 0 1.12em;border-bottom:1px solid;margin-bottom:1.3em}
+.coast .large{font:normal 2.45em Georgia,serif;letter-spacing:-.05em}.coast .label{margin-bottom:.24em;display:block}.coast .cap{letter-spacing:.085em}
+.coast .item{height:3.52em}.coast .action{border-radius:.22em}.coast .item .ico{color:#b24b2c}.coast .item b{font-weight:500}.coast .total{align-items:flex-end}.coast .total>div:last-child{text-align:right;font-size:.9em}
+form{position:absolute;inset:0;background:var(--paper);padding:1.45em;display:flex;flex-direction:column;z-index:3}
+form input,form select{width:100%;border:0;border-bottom:1px solid var(--line);padding:.7em 0;background:transparent;border-radius:0;color:var(--ink)}
+form label{display:block;margin-top:1.9em}form input{font-size:2.6em;letter-spacing:-.04em;padding:.35em 0;min-width:0}form .title{margin-bottom:1em!important}form button[type=button]{padding:.35em}
+[hidden]{display:none!important}.warning{color:var(--ink);font-size:.92em;margin-top:.65em}
+@media(max-width:640px){.all{display:none}nav{gap:15px;font-size:13px}}
+</style></head>
+<body><main><nav aria-label="Варианты оформления"></nav><section></section>
+<footer><span>Покупка появится во всех трёх вариантах</span><button id="reset">Сбросить</button></footer></main>
+<script>
+const names=['Все','Журнал','Ночь','Открытка'];
+const paths={add:'M12 4v16M4 12h16',cup:'M4 8h13v6a6 6 0 01-6 6h-1a6 6 0 01-6-6z M17 9h1a3 3 0 010 6h-1 M7 3v2 M11 3v2 M15 3v2',train:'M5 6q0-3 3-3h8q3 0 3 3v9q0 3-3 3H8q-3 0-3-3z M5 11h14 M8 18l-3 3m11-3 3 3 M8 14.5h1m6 0h1',food:'M4 3v6a3 3 0 006 0V3M7 3v18M19 3q-5 2-5 11h5m0-11v18',museum:'M2 9l10-6 10 6zM5 12v6m5-6v6m4-6v6m5-6v6M3 21h18',close:'M5 5l14 14m0-14L5 19',book:'M5 3h14v18H5z M9 3v18 M3 7h3m-3 5h3m-3 5h3'};
+function icon(k){return '<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>'}
+const types=['Кафе','Транспорт','Еда','Музеи'],icons=['cup','train','food','museum'],colors=['#c5b5ff','#99d4ff','#f2be8b','#91d9ba'];
+const seed=[['Кофе и паштейш',550,0],['Трамвай № 28',310,1],['Обед на рынке',1840,2],['Музей азулежу',800,3]];
+let rows=seed.slice(),mode=0;
+const money=n=>(n/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+function lisbon(){
+let homes='';
+for(let i=0;i<15;i++){
+  const x=i*27-14,y=132+Math.round(17*Math.sin(i*.65)+i*.9);
+  homes+='<g transform="translate('+x+' '+y+')"><path fill="'+['#ffefce','#e6aa80','#f3d16f','#fff6e6'][i%4]+'" d="M0 0h29v65H0z"/><path fill="#ba4e2f" d="M-1 0l6-8h20l6 8z"/>';
+  for(let j=0;j<3;j++)homes+='<path fill="#435f76" d="M5 '+(6+j*15)+'h4v8H5z M16 '+(6+j*15)+'h4v8h-4z"/>';
+  homes+='</g>'
+}
+return '<svg viewBox="0 0 390 260" role="img" aria-label="Жёлтый трамвай на склоне Лиссабона">'+
+'<path fill="#cfe2e6" d="M0 0h390v260H0z"/><circle fill="#ffefbd" cx="313" cy="68" r="37"/>'+
+'<path fill="#87b5c1" d="M0 116q33-27 92-8t106 13q90-35 192-6v74H0z"/><path fill="#548d9f" d="M0 139h390v59H0z"/><path fill="none" stroke="#f8efda" d="M108 143h44m35 7h68m-94 6h25m-74-7h20"/>'+
+'<path fill="#fff4dd" d="M63 139V89l6-10 5 10v12h24V89l6-10 5 10v53z"/><path stroke="#4a6672" stroke-width="4" d="M68 92v6m36-6v6"/>'+homes+
+'<path fill="#eed5ad" d="M0 214l390-45v91H0z"/><path d="M0 222l390-46M85 260l290-75M205 260l185-70" stroke="#62646a" stroke-width="2" fill="none"/>'+
+'<path fill="none" stroke="#30455b" stroke-width="1.25" d="M390 12Q302 84 207 112T0 140M390 94Q274 91 215 107M352 46v136M352 57h-36M25 121v95"/>'+
+'<g transform="translate(201 109) rotate(-5)"><path fill="#203c51" d="M-54 119l94 9 115-44-78-7z" opacity=".29"/><path fill="#142e41" d="M-2 20h82v102H-2z"/>'+
+'<path fill="#d88526" d="M78 20l64 13v59l-64 23z"/><path fill="#354758" d="M80 27l60 10v29L80 71z"/><path d="M90 27v45m12-42v42m11-40v36m10-35v36m9-34v31" stroke="#ffdb8d" stroke-width="3"/>'+
+'<rect x="-6" y="12" width="89" height="101" rx="10" fill="#ffbe25"/><path fill="#fff1d2" d="M-6 28h89v44H-6z"/><path fill="#29435a" d="M0 33h23v32H0zM28 33h23v32H28zM56 33h21v32H56z"/>'+
+'<path fill="#213646" d="M-9 22l6-9h80l68 19-1 4-62-12zM-5 98q43 8 88 0v12q-45 8-88 0z"/><rect x="22" y="7" width="32" height="17" rx="2" fill="#233949"/><text x="38" y="20" text-anchor="middle" fill="#fff" font-size="12" font-weight="bold">28</text><circle cx="38" cy="85" r="8" fill="#fff2cb" stroke="#354655" stroke-width="3"/><path d="M4 78h12m44 0h12M16 12L3-6" stroke="#233949" stroke-width="3"/></g>'+
+'<path d="M0 183v77h47L23 231l-6-52zm390-33v110h-27l9-55z" fill="#274b49"/><g fill="#386455"><circle cx="6" cy="168" r="27"/><circle cx="17" cy="192" r="21"/><circle cx="388" cy="130" r="23"/><circle cx="389" cy="162" r="26"/></g></svg>'
+}
+function graph(total){
+const values=[12400,23100,35200,total],y=v=>112-v/Math.max(50000,total)*97;
+const points=values.map((v,i)=>[i*78+5,y(v)]);
+const line='M'+points.map(p=>p.join(' ')).join(' L');
+return '<svg class="chart" viewBox="0 0 340 145" role="img" aria-label="Накопленные расходы за четыре дня">'+
+'<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M1 0v5" stroke="#a590ee" stroke-opacity=".45" stroke-width="1.3"/></pattern></defs>'+
+'<path d="M5 10v102m78-102v102m78-102v102m78-102v102m94-102v102" stroke="#393a45" stroke-dasharray="2 4"/><path d="'+line+'V112H5Z" fill="url(#hatch)"/><path d="'+line+'" fill="none" stroke="#c5b5ff" stroke-width="3.5" stroke-linejoin="round"/>'+
+points.map(([x,v],i)=>'<circle cx="'+x+'" cy="'+v+'" r="'+(i===3?6:3)+'" fill="#e1d7ff"/>').join('')+
+[5,83,161,239,333].map((x,i)=>'<text x="'+x+'" text-anchor="'+(i===0?'start':i===4?'end':'middle')+'" y="136" fill="'+(i===3?'#ffffff':'#9f9eae')+'" font-size="13">'+(i===3?'Сегодня':(12+i)+' мая')+'</text>').join('')+'</svg>'
+}
+const entry='<form hidden><div class="title">Новая покупка<button type="button" aria-label="Закрыть">'+icon('close')+'</button></div><div class="dim">Лиссабон · 15 мая</div><label>Сумма, €<input name="amount" inputmode="decimal" maxlength="6" placeholder="0,00" required></label><label>Категория<select name="category">'+types.map((s,i)=>'<option value="'+i+'">'+s+'</option>').join('')+'</select></label><p class="warning" role="alert"></p><button class="action">Сохранить '+icon('add')+'</button></form>';
+const query=matchMedia('(max-width:640px)');
+const section=document.querySelector('section'),nav=document.querySelector('nav');
+function draw(){
+ const chosen=mode||(query.matches?1:0);
+ nav.innerHTML=names.map((n,i)=>'<button class="'+(i?'':'all')+'" aria-pressed="'+(i===chosen)+'">'+n+'</button>').join('');
+ [...nav.children].forEach((el,i)=>el.onclick=()=>{mode=i;draw()});
+ section.classList.toggle('single',!!chosen);
+ const today=rows.reduce((s,r)=>s+r[1],0),spent=35200+today,balance=80000-spent;
+ const left=balance<0?'Сверх бюджета':'Осталось',remaining=money(Math.abs(balance)),sum=money(spent).replace(' €','<small> €</small>');
+ const heads=[
+ '<div class="title">'+icon('book')+'<span>TripPocket</span><span class="dim">День 4 из 5</span></div><h1>Лиссабон</h1><p class="dim">12 — 16 мая</p><div class="numbers"><p class="dim">Потрачено</p><p class="large">'+sum+'</p><div class="bar"><i style="width:'+Math.min(100,spent/800)+'%"></i></div><div class="row dim"><em>'+left+' '+remaining+'</em><span>из 800 €</span></div></div>',
+ '<div class="title"><span>Лиссабон</span><span class="dim">12 — 16 мая</span></div><p class="dim">Расходы за поездку</p><p class="large">'+sum+'</p>'+graph(spent)+'<div class="row"><span>'+left+' из 800 €</span><b>'+remaining+'</b></div>',
+ '<div class="art">'+lisbon()+'<div class="cap">Португалия &nbsp; / &nbsp; 12 — 16 мая</div><h1>Лиссабон</h1></div><div class="total numbers"><div><span class="label">Потрачено</span><div class="large">'+sum+'</div></div><div><span class="label">'+left+'</span><div>'+remaining+'</div></div></div>'
+ ];
+ section.innerHTML=heads.map((h,i)=>'<article '+(chosen&&i!==chosen-1?'hidden':'')+'><div class="screen '+['ledger','night','coast'][i]+'">'+h+'<div class="cap"><span>Сегодня</span><span>'+money(today)+'</span></div><div class="items">'+rows.map(([title,value,k])=>'<div class="item">'+(i===1?'<span class="dot" style="background:'+colors[k]+'"></span>':icon(icons[k]))+'<div>'+title+(i===0&&title!==types[k]?'<small>'+types[k]+'</small>':'')+'</div><b>−'+money(value)+'</b></div>').join('')+'</div><div class="bottom"><button style="width:100%" class="action buy">Добавить расход '+icon('add')+'</button></div>'+entry+'</div></article>').join('');
+ for(const el of section.children){
+   const f=el.querySelector('form'),buy=el.querySelector('.buy');
+   buy.onclick=()=>{f.hidden=false;buy.hidden=true;f.amount.focus()};
+   f.querySelector('[type=button]').onclick=()=>{f.hidden=true;buy.hidden=false;buy.focus()};
+   f.onkeydown=e=>{if(e.key==='Escape')f.querySelector('[type=button]').click()};
+   f.onsubmit=e=>{
+     e.preventDefault();
+     const str=f.amount.value.trim().replace(',','.'),v=Math.round(Number(str)*100),k=Number(f.category.value);
+     if(!/^\d{1,3}(\.\d{1,2})?$/.test(str)||v<1||spent+v>=1000000){f.querySelector('.warning').textContent='Укажите сумму от 0,01 до 999,99 € в пределах демо.';return}
+     rows.unshift([types[k],v,k]);draw()
+   }
+ }
+}
+query.addEventListener('change',draw);
+document.querySelector('#reset').onclick=()=>{rows=seed.slice();draw()};draw();
+</script></body></html>

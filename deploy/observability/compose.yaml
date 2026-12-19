@@ -1,0 +1,87 @@
+name: home-observability
+x-default: &default
+  restart: unless-stopped
+  networks: [local]
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m"]
+  pids_limit: 128
+  logging:
+    driver: local
+    options: {max-size: 4m, max-file: "2"}
+services:
+  samples:
+    networks: {local: {ipv4_address: 172.31.58.4}}
+    <<: *default
+    image: python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+    user: "65534:65534"
+    command: [python3, -I, -B, /serve.py]
+    mem_limit: 48m
+    cpus: 0.15
+    volumes:
+      - ./serve.py:/serve.py:ro
+      - /var/lib/home-observability:/sample:ro
+  prometheus:
+    networks: {local: {ipv4_address: 172.31.58.5}}
+    <<: *default
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    user: "65534:65534"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=512MB
+    mem_limit: 320m
+    cpus: 0.5
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - series:/prometheus
+  grafana:
+    <<: *default
+    image: grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
+    networks:
+      local:
+        ipv4_address: 172.31.58.2
+    mem_limit: 512m
+    cpus: 0.75
+    environment:
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/admin-pass
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      GF_SERVER_ROOT_URL: http://127.0.0.1:13000/
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /boards/home.json
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: Europe/Moscow
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/boards:ro
+      - /etc/home-observability/grafana:/run/admin-pass:ro
+  kuma:
+    <<: *default
+    image: louislam/uptime-kuma:2.5.13-slim-rootless@sha256:fcd08ebd043fbd3ab05a5d58d908d64fe72d05afab67aa0616aa7e623c4bd227
+    networks:
+      local:
+        ipv4_address: 172.31.58.3
+    mem_limit: 384m
+    cpus: 0.5
+    environment:
+      UPTIME_KUMA_DB_TYPE: sqlite
+      TZ: Europe/Moscow
+    volumes:
+      - kuma:/app/data
+networks:
+  local:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.58.0/28
+volumes:
+  series:
+  grafana:
+  kuma:
