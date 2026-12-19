@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeServer · Мониторинг</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:var(--foreground,#202127);font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+main{max-width:980px;margin:auto;font-variant-numeric:tabular-nums}button{background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0}
+button:focus-visible{outline:2px solid #85baff;outline-offset:2px}button:hover{opacity:.83}
+nav,.flex,header,.names,.axis,.legend,.lights,.tabs,.status,.statrow,.row{display:flex;align-items:center}
+nav,.row,.axis,.statrow{justify-content:space-between}
+nav{padding:5px 0 12px;gap:8px;flex-wrap:wrap;font-size:13px}.tabs{gap:16px}.tabs button{padding:6px 0;opacity:.67;border-bottom:2px solid transparent}
+.tabs button.on{opacity:1;border-color:currentColor;font-weight:600}
+#simulate{border:1px solid var(--border,#8887);border-radius:7px;padding:7px 11px;font-weight:500;display:flex;align-items:center;gap:7px}
+#simulate::before,.signal{content:"";width:8px;height:8px;border-radius:50%;background:#ff676d;display:inline-block}#simulate.active::before{background:#45c495}
+footer{padding:10px 0;text-align:center;opacity:.78;font-size:12px}
+section{margin-bottom:13px;border-radius:var(--radius,14px);overflow:hidden;font-size:13px;--red:#ff6677;--green:#51dfaa;--yellow:#f9c45d;--grey:#a3afbf;--box:#171e29;--line:#35404e;--blue:#77b7fc;line-height:1.35}
+.kuma{background:#0d121b;color:#eff4fc}
+header{height:46px;padding:0 16px;gap:10px;border-bottom:1px solid var(--line);font-size:14px}
+header b{font-size:15px;font-weight:600;letter-spacing:-.3px}.right{margin-left:auto}.grey,.axis{color:var(--grey)}.small,.axis{font-size:11px}
+svg{display:block;width:100%}header svg{width:24px;height:24px}
+.kuma header b{color:var(--green)}.grid{display:grid;grid-template-columns:31% 1fr;gap:16px;padding:16px}
+aside{background:var(--box);border-radius:13px;padding:11px 6px;align-self:start}.names{padding:0 10px 9px;color:var(--grey);font-size:12px;justify-content:space-between}
+aside button{width:100%;text-align:left;display:block;padding:9px 10px;border-radius:9px}aside button.on{background:#2b3848}aside .row{gap:6px;white-space:nowrap;font-size:12px}
+.pct{font-size:10px;color:var(--green)}
+.lights{gap:3px;margin:17px 0 8px;align-items:stretch;height:29px}
+.lights i{background:var(--green);border-radius:9px;flex:1}
+.lights .down{background:var(--red)}aside .lights{margin:6px 0 0;height:12px;gap:2px}
+h1,h2,p{margin:0}h1{font-size:20px;letter-spacing:-.5px;font-weight:580}h2{font-size:13px;font-weight:550;letter-spacing:-.12px}
+.status{color:var(--green);font-size:12px;gap:6px}.signal{background:currentColor}
+.red{color:var(--red)!important}.green{color:var(--green)}.yellow{color:var(--yellow)}.blue{color:var(--blue)}
+.statrow{margin:13px 0;padding:13px 0;background:var(--box);border-radius:13px;text-align:center;font-size:11px;color:var(--grey)}
+.statrow div{flex:1}.statrow div+div{border-left:1px solid var(--line)}.statrow b{font-size:19px;display:block;font-weight:550;letter-spacing:-.55px;margin-bottom:3px}
+.plot{position:relative;margin:10px 4px 4px 36px;background:repeating-linear-gradient(0deg,var(--line) 0 1px,transparent 1px 33.333%);height:85px}
+.y{position:absolute;left:-36px;top:-5px;bottom:-4px;width:32px;display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-size:10px;color:var(--grey)}
+.plot svg{height:100%;overflow:visible}.axis{gap:2px}.times{margin:6px 0 0 36px;font-size:10px}
+.graf{background:#111217;color:#e4e6ed;--box:#181b1f;--line:#34363f;--green:#73bf69;--grey:#a1a5b3;--yellow:#f2cc60;--red:#f2495c;--blue:#5794f2;margin-bottom:0}
+.graf header{font-size:12px;border-color:#272a31}.graf header b{font-size:14px}.graf .bar{margin:11px 12px;gap:8px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;background:#23252d;border:1px solid var(--line);font-size:11px;border-radius:4px}
+.chip button{padding:1px 4px;color:#b1b8c5}.chip .on{color:white;box-shadow:0 1.5px #5794f2}
+.plots,.cards{display:grid;padding:0 12px 12px;gap:8px;grid-template-columns:1fr 1fr}
+.cards{grid-template-columns:repeat(4,1fr);padding-bottom:8px}.panel{padding:10px 12px;border:1px solid var(--line);border-radius:4px;background:var(--box);min-width:0}
+.cards strong{display:block;font-size:clamp(22px,3.8vw,34px);letter-spacing:-.04em;font-weight:550;margin-top:3px}
+.cards .scale{margin-top:5px;height:5px;display:flex;gap:3px;background:#343840}.scale i{height:100%}
+.legend{gap:10px;margin-top:9px;font-size:11px}.legend i{display:inline-block;width:12px;border-top:3px solid;margin-right:5px;border-radius:3px;vertical-align:middle}
+.graf .plot{height:92px;margin-top:16px}.legend span{white-space:nowrap}
+.error{font-size:11px;color:var(--red);margin-top:5px}
+@media(max-width:610px){
+ .grid{grid-template-columns:1fr;padding:12px;gap:12px}aside{display:flex;overflow:auto;gap:4px;scrollbar-width:none;padding:5px}
+ aside button{min-width:110px;padding:7px}aside .names,.pct,.long{display:none}
+ .statrow b{font-size:16px}.cards{grid-template-columns:1fr 1fr}.plots{grid-template-columns:1fr}header{padding:0 12px;gap:7px}
+ .tabs{gap:12px}.graf .bar{font-size:12px}.lights{gap:2px}.panel{padding:9px}.graf .chip{padding:4px}
+}
+@media(max-width:400px){nav{font-size:12px}#simulate{padding:6px 7px}.tabs{gap:9px}header b{font-size:13px}header{gap:5px}.kuma header .small{font-size:10px}.grey.small{font-size:10px}.statrow{font-size:10px}}
+</style></head>
+<body><main><nav><div class="tabs"></div><button id="simulate"></button></nav>
+<section class="kuma"><header><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#51dfaa"/><path d="M3 12h5l2-5 4 10 2-5h5" stroke="#132326" stroke-width="2" fill="none"/></svg><b>Uptime Kuma</b><span class="grey small right">Демо · HomeServer</span><span class="small" id="status"></span></header>
+<div class="grid"><aside></aside><div id="service"></div></div></section>
+<section class="graf"><header><svg viewBox="0 0 24 24"><path d="M21 7a10 10 0 1 0-5 15 7 7 0 1 0-8-7 4 4 0 1 0 6-4" fill="none" stroke="#ff972e" stroke-width="3"/></svg><b>Grafana</b><span class="grey long">/ &nbsp; Dashboards</span><span>/ &nbsp; HomeServer</span><span class="right grey small">Prometheus</span></header>
+<div class="row bar"><span class="chip"><span class="grey">Узел</span> ubuntu-vm</span><span class="chip long">TripPocket</span><div class="chip right" id="range"></div></div>
+<div class="cards"></div><div class="plots"></div></section>
+<footer>Демонстрационные данные · Нет подключения к серверу</footer></main>
+<script>const $=s=>document.querySelector(s);
+const hosts=[
+ ['TripPocket API','Проверка готовности · /readyz',12],
+ ['PWA · HTTPS','Главная страница · HTTPS',24],
+ ['PostgreSQL','Доступность базы внутри VM · TCP',4],
+ ['Ubuntu','Ответ виртуальной машины · Ping',2],
+ ['Бэкап','Сигнал после ночного копирования',0],
+];
+let fail=false,host=0,mode=0,hours=1;
+function choose(key,i,t,active){return '<button data-key="'+key+'" data-id="'+i+'" class="'+(active?'on':'')+'" aria-pressed="'+active+'">'+t+'</button>'}
+const offline=(i,j)=>fail&&i===0&&j>=54;
+function lights(i,small=false){
+ return '<div class="lights" aria-hidden="true">'+Array.from({length:small?30:60},(_,j)=>'<i class="'+(offline(i,j+(small?30:0))?'down':'')+'"></i>').join('')+'</div>'
+}
+function graph(lines,axis,period=1,error=false){
+ const labels=period===1?['21:00','21:15','21:30','21:45','22:00']:period===6?['16:00','17:30','19:00','20:30','22:00']:['Вчера','04:00','10:00','16:00','22:00'];
+ return '<div class="plot"><div class="y">'+axis.map(y=>'<span>'+y+'</span>').join('')+'</div><svg viewBox="0 0 360 96" preserveAspectRatio="none" aria-hidden="true">'+(error?'<rect x="'+(360-36/period)+'" width="'+36/period+'" height="96" fill="#ff6073" fill-opacity=".21"/>':'')+
+ lines.map(([c,values])=>{
+ let points=values.map((y,i)=>[i*360/60,95-93*Math.min(1,Math.max(0,y))]);
+ let d='M'+points.map(p=>p.join(',')).join(' L');
+ return '<path d="'+d+' V96 H0 Z" fill="var(--'+c+')" opacity=".10"/><path d="'+d+'" stroke="var(--'+c+')" stroke-linejoin="round" stroke-width="1.7" fill="none" vector-effect="non-scaling-stroke"/>'
+ }).join('')+'</svg></div><div class="axis times">'+labels.map(t=>'<span>'+t+'</span>').join('')+'</div>'
+}
+const series=f=>Array.from({length:61},(_,i)=>f(i));
+const noise=(i,j)=>Math.abs(Math.sin(i*3.661+j*1.67)*3274)%1;
+function kuma(){
+ const bad=fail&&host===0;
+ $('#status').innerHTML=fail?'<span class="red">1 сбой</span>':'<span class="green">5 из 5</span>';
+ $('aside').innerHTML='<div class="names"><span>Мониторы</span><span>24 ч</span></div>'+hosts.map(([s],i)=>choose('host',i,'<div class="row"><span class="'+(fail&&i===0?'red':'')+'">'+s+'</span><span class="pct '+(fail&&i===0?'red':'')+'">'+(fail&&i===0?'99,58':'100')+'%</span></div>'+lights(i,true),host===i)).join('');
+ const [name,desc,ms]=hosts[host];
+ const daily=host===4;
+ const samples=series(i=>ms+Math.round((noise(i,host)-.5)*ms*.5)+((i===14||i===32||i===46)?ms:0));
+ const max=Math.ceil(ms*.8)*3;
+ const avg=Math.round(samples.slice(0,bad?55:61).reduce((a,b)=>a+b,0)/(bad?55:61));
+ $('#service').innerHTML='<div class="row"><h1>'+name+'</h1><span class="status '+(bad?'red':'')+'"><i class="signal"></i>'+(bad?'Недоступен':'Работает')+'</span></div>'+
+ '<p class="grey small">'+desc+'</p>'+lights(host)+'<div class="axis"><span>'+(daily?'60 дней':'60 мин')+' назад</span><span>'+(daily?'Раз в сутки':'Раз в минуту')+'</span><span>Сейчас</span></div>'+
+ '<div class="statrow"><div><b class="'+(bad?'red':'green')+'">'+(bad?'—':daily?'06:17':samples[60]+' мс')+'</b>'+(daily?'Последний сигнал':'Ответ')+'</div><div><b class="green">'+(daily?'7 из 7':avg+' мс')+'</b>'+(daily?'За неделю':'В среднем')+'</div><div><b class="'+(bad?'yellow':'green')+'">'+(bad?'99,58':'100')+'%</b>За 24 часа</div></div>'+
+ (daily?'<h2>Последние проверки</h2>'+['Сегодня · 06:17','Вчера · 06:18','17 декабря · 06:16'].map(t=>'<div class="row" style="padding:8px 0;border-bottom:1px solid var(--line)"><span>'+t+'</span><span class="green">Успешно</span></div>').join(''):
+ '<div class="row"><h2>Время ответа</h2><span class="'+(bad?'red':'grey')+' small">'+(bad?'Таймаут с 21:54':'мс · за час')+'</span></div>'+graph([['green',samples.slice(0,bad?55:61).map(v=>v/max)]],[max,max*2/3,max/3,0],1,bad));
+}
+function panel(title,lines,y,error=false){
+ return '<div class="panel"><h2>'+title+'</h2>'+graph(lines,y,hours,error)+'<div class="legend">'+lines.map(([c,v,label])=>'<span><i style="border-color:var(--'+c+')"></i>'+label+'</span>').join('')+'</div></div>'
+}
+function graf(){
+ $('#range').innerHTML=[1,6,24].map(h=>choose('hours',h,h+' ч',hours===h)).join('');
+ const last=fail?21:8;
+ const stats=[['CPU',last+' %','green',last],['ОЗУ из 4 ГБ','1,6 ГБ','blue',40],['Диск из 30 ГБ','12 ГБ','green',40],['Сертификат','14 дней','yellow',47]];
+ $('.cards').innerHTML=stats.map(([s,v,c,n])=>'<div class="panel"><h2>'+s+'</h2><strong class="'+c+'">'+v+'</strong><div class="scale"><i style="background:var(--'+c+');width:'+n+'%"></i></div></div>').join('');
+ const down=i=>fail&&i>=60-6/hours;
+ const cpu=series(i=>i===60?last/100:.04+.08*noise(i,hours)+.16*noise(i,4)**8+((i+hours)%21===0?.34:0)+(down(i)?.14:0));
+ const ram=series(i=>i===60?.4:.36+.04*Math.sin(i/8)+noise(i,2)*.025);
+ const ok=series(i=>down(i)?0:.28+.25*Math.sin(i/12)**2+noise(i,5)*.24);
+ const err=series(i=>down(i)?.45+.33*noise(i,3):0);
+ $('.plots').innerHTML=panel('Ресурсы Ubuntu',[['green',cpu,'Процессор'],['blue',ram,'Память']],['100%','67%','33%','0'])+
+ panel('Запросы к API за минуту',[['green',ok,'2xx'],['red',err,'5xx']],['30','20','10','0'],fail)
+}
+function draw(){
+ $('.tabs').innerHTML=['Обе','Uptime Kuma','Grafana'].map((s,i)=>choose('mode',i,s,i===mode)).join('');
+ $('#simulate').textContent=fail?'Восстановить API':'Сбой API';
+ $('#simulate').className=fail?'active':'';
+ $('.kuma').hidden=mode===2;$('.graf').hidden=mode===1;
+ kuma();graf()
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ const i=+b.dataset.id;
+ if(b.id==='simulate'){fail=!fail;host=0}
+ if(b.dataset.key==='mode')mode=i;
+ if(b.dataset.key==='host')host=i;
+ if(b.dataset.key==='hours')hours=i;
+ const x=$('aside').scrollLeft;draw();$('aside').scrollLeft=b.id==='simulate'?0:x
+});draw();
+</script></body></html>

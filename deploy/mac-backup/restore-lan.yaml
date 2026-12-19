@@ -1,0 +1,15 @@
+# Merge under the stage services for a local restore rehearsal only.
+services:
+  restore-api:
+    volumes:
+      - ./stage/api.mjs:/app/stage.mjs:ro
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        case "$${TARGET_DATABASE}" in
+          trippocket_restore_*) ;;
+          *) exit 2 ;;
+        esac
+        export DATABASE_URL="postgres://trippocket_app:$$(cat /run/secrets/trippocket_app_password)@postgres:5432/$${TARGET_DATABASE}?sslmode=verify-full"
+        exec node stage.mjs

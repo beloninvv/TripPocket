@@ -1,0 +1,47 @@
+"""Static metrics and status endpoints on a Docker-internal network."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+import time
+
+
+def render(sample, path, now):
+    data = sample['metrics']
+    if not 0 <= now - data['sample_timestamp_seconds'] < 105:
+        return 503, 'stale'
+    checks = sample['checks']
+    if path == '/metrics':
+        lines = [f'home_{k} {v}' for k, v in data.items()]
+        lines += [f'home_check{{name="{k}"}} {v}' for k, v in checks.items()]
+        return 200, '\n'.join(lines) + '\n'
+    targets = {
+        '/ubuntu': data['monitor_fresh'] and all(checks.get(k) for k in ('disk', 'time', 'filter', 'ram', 'docker')),
+        '/api': checks.get('api'),
+        '/postgres': checks.get('postgres'),
+        '/https': data['https_up'],
+        '/backup': checks.get('backup') and checks.get('timer') and
+                   0 <= now - data.get('backup_timestamp_seconds', 0) <= 36 * 3600,
+    }
+    if path not in targets:
+        return 404, 'unknown'
+    return (200, 'ok') if targets[path] else (503, 'failed')
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        try:
+            code, body = render(json.loads(Path('/sample/sample.json').read_text()), self.path, time.time())
+        except (OSError, ValueError, KeyError, TypeError):
+            code, body = 503, 'missing'
+        self.send_response(code)
+        self.send_header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
+        self.send_header('Content-Length', str(len(body.encode())))
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == '__main__':
+    HTTPServer(('0.0.0.0', 9100), Handler).serve_forever()

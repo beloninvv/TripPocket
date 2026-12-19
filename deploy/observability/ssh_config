@@ -1,0 +1,18 @@
+Host home-panels
+    HostName 192.168.1.245
+    Port 2222
+    User homepanels
+    IdentityFile "~/Library/Application Support/HomeServer/panels"
+    UserKnownHostsFile "~/Library/Application Support/HomeServer/known_hosts"
+    GlobalKnownHostsFile /dev/null
+    IdentityAgent none
+    IdentitiesOnly yes
+    StrictHostKeyChecking yes
+    HostKeyAlgorithms ssh-ed25519
+    BatchMode yes
+    ServerAliveInterval 20
+    ServerAliveCountMax 3
+    ConnectTimeout 7
+    ExitOnForwardFailure yes
+    LocalForward 127.0.0.1:13000 172.31.58.2:3000
+    LocalForward 127.0.0.1:13001 172.31.58.3:3001

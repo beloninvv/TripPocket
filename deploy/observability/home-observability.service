@@ -1,0 +1,22 @@
+[Unit]
+Description=Local resource and TripPocket health sample
+
+[Service]
+Type=oneshot
+StateDirectory=home-observability
+StateDirectoryMode=0755
+ExecStart=/usr/bin/python3 -I -B /opt/home-observability/collect.py
+TimeoutStartSec=15s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+UMask=0077
