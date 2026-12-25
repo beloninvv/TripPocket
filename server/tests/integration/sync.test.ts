@@ -148,6 +148,11 @@ const TABLES = [
   'settings',
 ].join(', ');
 
+const fundData = {
+  name: 'Japan', currency: 'RUB', budget: '500000', goal: '300000',
+  target_date: null, created_at: 1_700_000_000_000,
+};
+
 describe('sync protocol integration', { skip }, () => {
   let admin: Pool;
   let runtime: Pool;
@@ -197,6 +202,8 @@ describe('sync protocol integration', { skip }, () => {
       BETTER_AUTH_SECRET: 'sync-integration-secret-with-enough-entropy-1234567890',
       OTP_MIN_RESPONSE_MS: '0',
       OTP_COOLDOWN_SECONDS: '0',
+      // All fixture owners request and verify codes through the same loopback IP.
+      OTP_HTTP_IP_LIMIT: '100',
       SYNC_HTTP_OWNER_LIMIT: '100000',
       SYNC_HTTP_GLOBAL_LIMIT: '100000',
       SYNC_HTTP_MAX_INFLIGHT_PER_OWNER: '32',
@@ -351,14 +358,7 @@ describe('sync protocol integration', { skip }, () => {
         updated_at: 1_700_000_000_000,
         manual: true,
       }),
-      put('rt-fund', 'funds', 'fund_1', '0', {
-        name: 'Japan',
-        currency: 'RUB',
-        budget: '500000',
-        goal: '300000',
-        target_date: null,
-        created_at: 1_700_000_000_000,
-      }),
+      put('rt-fund', 'funds', 'fund_1', '0', fundData),
       put('rt-entry', 'fund_entries', 'fe_1', '0', {
         fund_id: 'fund_1',
         type: 'deposit',
@@ -1209,6 +1209,135 @@ describe('sync protocol integration', { skip }, () => {
     );
     assert.equal(sphereRows.rows[0]?.count, '0');
   });
+  it('binds optional daily activity to the session, consent generation and Moscow retention window', async () => {
+    const a = await newOwner('metrics-a');
+    const b = await newOwner('metrics-b');
+    const url = '/api/metrics/consent';
+    const headers = { origin: env.publicOrigin, cookie: a.cookie, 'x-trippocket-owner': a.ownerId };
+    const get = () => app.inject({ method: 'GET', url, headers });
+    const set = (enabled: boolean) => app.inject({ method: 'POST', url, headers, payload: { enabled } });
+    const activity = (consentId: string, days: string[]) => app.inject({
+      method: 'POST', url: '/api/metrics/activity', headers, payload: { consentId, days },
+    });
+    const report = async () => (await admin.query('SELECT * FROM trippocket_metrics_report()')).rows;
+    const none = { consentId: null, since: null };
+    const initial = await get();
+    assert.equal(initial.headers['cache-control'], 'no-store');
+    assert.deepEqual(initial.json(), none);
+    assert.deepEqual(await report(), []);
+    assert.equal((await app.inject({ method: 'GET', url })).statusCode, 401);
+    assert.equal((await app.inject({ method: 'GET', url, headers: { cookie: a.cookie } })).statusCode, 400);
+    assert.equal((await app.inject({ method: 'GET', url: url + '?name=example', headers })).statusCode, 400);
+    assert.equal((await app.inject({ method: 'GET', url: '/api/metrics/report', headers })).statusCode, 404);
+    for (const endpoint of [url, '/api/metrics/activity']) {
+      const req = { method: 'POST' as const, url: endpoint, payload: { enabled: true } };
+      assert.equal((await app.inject({ ...req, headers: { ...headers, origin: 'https://other.invalid' } })).statusCode, 403);
+      assert.equal((await app.inject({ ...req, headers: { ...headers, 'sec-fetch-site': 'cross-site' } })).statusCode, 403);
+      const mismatch = await app.inject({ ...req, headers: { ...headers, cookie: b.cookie } });
+      assert.equal(mismatch.statusCode, 409);
+      assert.deepEqual(mismatch.json(), { error: 'ACCOUNT_CHANGED' });
+      assert.equal((await app.inject({ ...req, headers, payload: { enabled: true, note: 'extra' } })).statusCode, 400);
+    }
+
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date());
+    const day = (offset: number) => new Date(Date.parse(today) + offset * 86400000).toISOString().slice(0, 10);
+    const uuid = 'feeedb8d-6445-40b6-aad3-79a28dfd3567';
+    assert.equal((await activity(uuid, [today])).statusCode, 409);
+    const enabled = await Promise.all([set(true), set(true)]);
+    const consent = enabled[0].json();
+    assert.deepEqual(enabled[1].json(), consent);
+    assert.deepEqual((await get()).json(), { consentId: consent.consentId, since: today });
+    assert.deepEqual(await report(), [{ days: [], previously_active: false }]);
+    assert.equal((await activity(uuid, [today])).statusCode, 409);
+    assert.equal((await activity(consent.consentId, [today, day(-1)])).statusCode, 400);
+    assert.equal((await activity(consent.consentId, [day(1)])).statusCode, 400);
+    assert.equal((await activity(consent.consentId, ['2026-02-29'])).statusCode, 400);
+    assert.deepEqual(await report(), [{ days: [], previously_active: false }]);
+    const write = await activity(consent.consentId, [today, today]);
+    assert.equal(write.statusCode, 204);
+    assert.equal(write.body, '');
+    assert.equal(write.headers['cache-control'], 'no-store');
+    assert.equal((await activity(consent.consentId, [today])).statusCode, 204);
+    assert.deepEqual(await report(), [{ days: [today], previously_active: false }]);
+    assert.equal((await pull(a.cookie)).json().changes.length, 0);
+
+    const foreign = { ...headers, cookie: b.cookie, 'x-trippocket-owner': b.ownerId };
+    assert.deepEqual((await app.inject({ method: 'GET', url, headers: foreign })).json(), none);
+    assert.equal((await app.inject({ method: 'POST', url: '/api/metrics/activity', headers: foreign,
+      payload: { consentId: consent.consentId, days: [today] } })).statusCode, 409);
+    const setB = (enabled: boolean) => app.inject({ method: 'POST', url, headers: foreign, payload: { enabled } });
+    assert.equal((await setB(true)).statusCode, 200);
+    assert.deepEqual((await report()).sort((x, y) => x.days.length - y.days.length), [
+      { days: [], previously_active: false }, { days: [today], previously_active: false },
+    ]);
+    assert.equal((await setB(false)).statusCode, 200);
+    assert.equal((await runtime.query('SELECT owner_id FROM product_metrics_consent')).rowCount, 0);
+    assert.equal((await tenantQuery(b.ownerId, 'DELETE FROM product_metrics_consent')).rowCount, 0);
+    await assert.rejects(tenantQuery(b.ownerId,
+      'INSERT INTO product_metrics_days VALUES ($1, $2)', [a.ownerId, today]), /row-level security/);
+    await assert.rejects(tenantQuery(a.ownerId,
+      'INSERT INTO product_metrics_days VALUES ($1, $2)', [a.ownerId, day(-1)]), /row-level security/);
+    for (const sql of ['SELECT * FROM trippocket_metrics_report()', 'SELECT trippocket_prune_metrics(1)',
+      'UPDATE product_metrics_consent SET previously_active = false', 'SELECT * FROM product_metrics_days',
+      'DELETE FROM product_metrics_days']) {
+      await assert.rejects(tenantQuery(a.ownerId, sql), /permission denied/);
+    }
+
+    // Simulate an older participant and maintenance that missed two expired days.
+    await admin.query('UPDATE product_metrics_consent SET since = $1 WHERE owner_id = $2', [day(-120), a.ownerId]);
+    assert.equal((await activity(consent.consentId, [day(-90)])).statusCode, 400);
+    const window = Array.from({ length: 90 }, (_, i) => day(i - 89));
+    assert.equal((await activity(consent.consentId, [...window].reverse())).statusCode, 204);
+    assert.deepEqual(await report(), [{ days: window, previously_active: false }]);
+    await admin.query('INSERT INTO product_metrics_days VALUES ($1, $2), ($1, $3)', [a.ownerId, day(-90), day(-91)]);
+    for (const removed of [1, 1, 0]) {
+      assert.deepEqual(await report(), [{ days: window, previously_active: true }]);
+      assert.equal((await admin.query('SELECT trippocket_prune_metrics(1)::int AS n')).rows[0]?.n, removed);
+    }
+    assert.deepEqual((await set(false)).json(), none);
+    assert.deepEqual((await set(false)).json(), none);
+    assert.equal((await admin.query('SELECT * FROM product_metrics_days')).rowCount, 0);
+    assert.deepEqual(await report(), []);
+    const fresh = (await set(true)).json();
+    assert.notEqual(fresh.consentId, consent.consentId);
+    const stale = await activity(consent.consentId, [today]);
+    assert.equal(stale.statusCode, 409);
+    assert.deepEqual(stale.json(), { error: 'METRICS_CONSENT_CHANGED' });
+    assert.deepEqual(await report(), [{ days: [], previously_active: false }]);
+    const [race, revoked] = await Promise.all([activity(fresh.consentId, [today]), set(false)]);
+    assert.ok([204, 409].includes(race.statusCode));
+    assert.deepEqual(revoked.json(), none);
+    assert.deepEqual(await report(), []);
+
+    const limited = await buildApp({ env: { ...env, sync: { ...env.sync,
+      http: { ...env.sync.http, ownerLimit: 1, windowSeconds: 3600 } } }, pool: runtime, mailer, turnstile: null });
+    try {
+      assert.equal((await limited.app.inject({ method: 'GET', url, headers })).statusCode, 200);
+      const denied = await limited.app.inject({ method: 'POST', url, headers, payload: { enabled: true } });
+      assert.equal(denied.statusCode, 429);
+      assert.ok(denied.headers['retry-after']);
+    } finally { await limited.app.close(); }
+  });
+
+  it('archives and restores a fund without rewriting its entries', async () => {
+    const { ownerId, cookie } = await newOwner('fund-archive');
+    assert.equal((await push(cookie, fixture())).statusCode, 200);
+    const readFlag = async () => (await tenantQuery(ownerId,
+      "SELECT is_archived FROM funds WHERE id = 'fund_1'")).rows[0]?.is_archived;
+    assert.equal(await readFlag(), false);
+    const archive = put('archive', 'funds', 'fund_1', '1', { ...fundData, is_archived: true });
+    assert.equal((await push(cookie, [archive])).statusCode, 200);
+    assert.equal(pushBody(await push(cookie, [archive])).results[0]?.replayed, true);
+    assert.equal(await readFlag(), true);
+    assert.deepEqual(pullBody(await pull(cookie)).changes.at(-1)?.data, archive.data);
+    assert.equal((await tenantQuery(ownerId, 'SELECT * FROM fund_entries')).rowCount, 1);
+    const restore = put('restore', 'funds', 'fund_1', '2', fundData);
+    assert.equal((await push(cookie, [restore])).statusCode, 200);
+    assert.equal(await readFlag(), false);
+    const changes = pullBody(await pull(cookie)).changes;
+    assert.deepEqual(changes.at(-1)?.data, fundData);
+    assert.equal(changes.filter(change => change.entity === 'fund_entries').length, 1);
+  });
   it('roundtrips fund personal fields in the business mirror and clears them for legacy replacements', async () => {
     const { ownerId, cookie } = await newOwner('fund-personal');
     assert.equal((await push(cookie, fixture())).statusCode, 200);
@@ -1225,6 +1354,33 @@ describe('sync protocol integration', { skip }, () => {
     assert.equal((await push(cookie, [put('share-clear', 'fund_entries', 'fe_1', '2', legacy)])).statusCode, 200);
     const cleared = await tenantQuery(ownerId, 'SELECT personal_amount, rate_home, home_currency, is_return FROM fund_entries');
     assert.deepEqual(cleared.rows[0], { personal_amount: null, rate_home: null, home_currency: null, is_return: false });
+  });
+  it('roundtrips payment methods in the mirror and keeps legacy replacements unknown', async () => {
+    const { ownerId, cookie } = await newOwner('transaction-payment');
+    assert.equal((await push(cookie, fixture())).statusCode, 200);
+    const readMethod = async () => (await tenantQuery(ownerId,
+      "SELECT payment_method FROM transactions WHERE id = 'tx_1'")).rows[0]?.payment_method;
+    assert.equal(await readMethod(), null);
+    for (const [index, method] of ['card', 'cash'].entries()) {
+      const data = transaction('default_food', { payment_method: method });
+      const edit = put(`method-${method}`, 'transactions', 'tx_1', String(index + 1), data);
+      assert.equal((await push(cookie, [edit])).statusCode, 200);
+      assert.equal(pushBody(await push(cookie, [edit])).results[0]?.replayed, true);
+      assert.deepEqual(pullBody(await pull(cookie)).changes.at(-1)?.data, data);
+      assert.equal(await readMethod(), method);
+    }
+    for (const patch of [{ payment_method: 'wire' }, { payment_method: 1 },
+      { type: 'income', payment_method: 'card' }]) {
+      assert.equal((await push(cookie, [put('invalid-payment', 'transactions', 'tx_1', '3',
+        transaction('default_food', patch))])).statusCode, 400);
+    }
+    assert.equal((await push(cookie, [put('legacy-method', 'transactions', 'tx_1', '3',
+      transaction('default_food'))])).statusCode, 200);
+    assert.equal(await readMethod(), null);
+    await assert.rejects(tenantQuery(ownerId,
+      "UPDATE transactions SET payment_method = 'wire' WHERE id = 'tx_1'"));
+    await assert.rejects(tenantQuery(ownerId,
+      "UPDATE transactions SET type = 'income', payment_method = 'cash' WHERE id = 'tx_1'"));
   });
   it('converts legacy history, protects two accounts and rotates without changing sync', async () => {
     await admin.query(`TRUNCATE TABLE ${TABLES} RESTART IDENTITY CASCADE`);
@@ -1252,6 +1408,9 @@ describe('sync protocol integration', { skip }, () => {
       await assert.rejects(convertStorage(admin, enable), /mismatch/);
       await assertStorageMode(runtime, null);
       await tenantQuery(b.ownerId, "UPDATE transactions SET amount = 12345678901234567890.123456789");
+      await tenantQuery(b.ownerId, 'UPDATE funds SET is_archived = true');
+      await assert.rejects(convertStorage(admin, enable), /mismatch/);
+      await tenantQuery(b.ownerId, 'UPDATE funds SET is_archived = false');
       await tenantQuery(a.ownerId, "UPDATE sync_state SET next_cursor = 11");
       await assert.rejects(convertStorage(admin, enable), /mismatch/);
       await tenantQuery(a.ownerId, "UPDATE sync_state SET next_cursor = 10");
@@ -1303,7 +1462,7 @@ describe('sync protocol integration', { skip }, () => {
       const removeTrip = del('del-trip', 'trips', 'trip_1', '1');
       assert.equal((await push(a.cookie, [removeTrip])).json().error, 'DEPENDENCY_CONFLICT');
       const edit = put('edit', 'transactions', 'tx_1', '1', transaction('default_food',
-        { note: 'new confidential note', amount: '44.0030' }));
+        { note: 'new confidential note', amount: '44.0030', payment_method: 'cash' }));
       assert.equal((await push(a.cookie, [edit, removeTrip])).statusCode, 200);
       assert.equal((await push(a.cookie, [put('orphan', 'transactions', 'tx_2', '0',
         transaction('default_food', { trip_id: 'trip_1' }))])).json().error, 'DEPENDENCY_CONFLICT');
@@ -1339,14 +1498,23 @@ describe('sync protocol integration', { skip }, () => {
       });
       assert.equal((await push(fresh.cookie, [returned])).statusCode, 200);
       assert.deepEqual(pullBody(await pull(fresh.cookie)).changes.at(-1)?.data, returned.data);
+      const archived = put('protected-archive', 'funds', 'fund_1', '1', { ...fundData, is_archived: true });
+      assert.equal((await push(fresh.cookie, [archived])).statusCode, 200);
+      assert.deepEqual(pullBody(await pull(fresh.cookie)).changes.at(-1)?.data, archived.data);
+      assert.equal((await tenantQuery(fresh.ownerId, 'SELECT * FROM funds')).rowCount, 0);
+      assert.equal((await tenantQuery(fresh.ownerId,
+        "SELECT * FROM sync_records WHERE entity='funds' AND jsonb_typeof(data)='string'")).rowCount, 1);
+      const restored = put('protected-restore', 'funds', 'fund_1', '2', fundData);
+      assert.equal((await push(fresh.cookie, [restored])).statusCode, 200);
+      assert.deepEqual(pullBody(await pull(fresh.cookie)).changes.at(-1)?.data, fundData);
       const verify = () => verifyStorage(runtime, next, db);
-      assert.deepEqual(await verify(), { accounts: 3, changes: 32n });
+      assert.deepEqual(await verify(), { accounts: 3, changes: 34n });
       await tenantQuery(b.ownerId, "DELETE FROM sync_edges WHERE child_entity = 'categories'");
       await assert.rejects(verify(), /mismatch/);
       await tenantQuery(b.ownerId,
         "INSERT INTO sync_edges VALUES ($1,'categories','default_food','spheres','sphere_travel',false)",
         [b.ownerId]);
-      assert.deepEqual(await verify(), { accounts: 3, changes: 32n });
+      assert.deepEqual(await verify(), { accounts: 3, changes: 34n });
       await withTenant(admin, a.ownerId, (client) => client.query(
         'UPDATE sync_journal SET data = to_jsonb($1::text) WHERE seq = 1', [encrypted[1]?.data]));
       assert.equal((await pull(a.cookie)).statusCode, 500);

@@ -2,6 +2,7 @@ import { getDb } from '../db';
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { CategoryRow, TransactionType } from '../db/types';
 import { uuid } from '../lib/id';
+import { deleteUnusedGroup } from './entityMutations';
 import { runSerialized, serializedTransaction, type SyncDatabase } from '../sync/db';
 
 export async function listCategories(kind?: TransactionType): Promise<CategoryRow[]> {
@@ -56,9 +57,8 @@ export async function setCategorySphere(id: string, sphereId: string | null): Pr
   await runSerialized(getDb(), 'UPDATE categories SET sphere_id = ? WHERE id = ?', [sphereId, id]);
 }
 
-/** Удаляет категорию. UI перед этим проверяет, что по ней нет записей. */
-export async function deleteCategory(id: string): Promise<void> {
-  await runSerialized(getDb(), 'DELETE FROM categories WHERE id = ?', [id]);
+export async function deleteCategory(id: string): Promise<boolean> {
+  return deleteUnusedGroup(getDb(), 'category', id);
 }
 
 async function nextSortOrder(db: SyncDatabase = getDb() as unknown as SyncDatabase): Promise<number> {

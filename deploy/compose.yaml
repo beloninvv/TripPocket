@@ -504,6 +504,7 @@ services:
       PGUSER: postgres
       RESTORE_TARGET_DATABASE: ${RESTORE_TARGET_DATABASE:-}
       RESTORE_CONFIRM: ${RESTORE_CONFIRM:-}
+      RESTORE_ALLOW_PRODUCTION: ${RESTORE_ALLOW_PRODUCTION:-}
       RESTORE_SNAPSHOT: ${RESTORE_SNAPSHOT:-latest}
     volumes:
       - restore_secrets:/run/secrets:ro

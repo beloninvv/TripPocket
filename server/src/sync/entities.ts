@@ -127,6 +127,7 @@ const tripsSchema = z
 const transactionsSchema = z
   .object({
     type: z.enum(['expense', 'income']),
+    payment_method: z.enum(['card', 'cash']).nullable().optional(),
     amount: decimalString,
     currency: currencyString,
     amount_home: decimalString.nullable(),
@@ -141,7 +142,11 @@ const transactionsSchema = z
     spent_at: timestamp,
     created_at: timestamp,
   })
-  .strict();
+  .strict()
+  .refine((data) => data.payment_method == null || data.type === 'expense', {
+    message: 'Only expenses can have a payment method',
+    path: ['payment_method'],
+  });
 
 const templatesSchema = z
   .object({
@@ -169,6 +174,7 @@ const fundsSchema = z
     budget: decimalString.nullable(),
     goal: decimalString.nullable(),
     target_date: nullableTimestamp,
+    is_archived: z.boolean().optional(),
     created_at: timestamp,
   })
   .strict();

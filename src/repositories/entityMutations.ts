@@ -32,6 +32,22 @@ export async function deleteTripRows(db: SyncDatabase, id: string): Promise<void
   });
 }
 
+/** The settings screen must never silently reclassify history or templates. */
+export function deleteUnusedGroup(db: SyncDatabase, kind: 'sphere' | 'category', id: string): Promise<boolean> {
+  return serializedTransaction(db, async tx => {
+    const sql = kind === 'sphere'
+      ? `DELETE FROM spheres WHERE id = ? AND is_default = 0
+         AND NOT EXISTS (SELECT 1 FROM categories WHERE sphere_id = spheres.id)
+         AND NOT EXISTS (SELECT 1 FROM transactions WHERE sphere_id = spheres.id)`
+      : `DELETE FROM categories WHERE id = ?
+         AND NOT EXISTS (SELECT 1 FROM templates WHERE category_id = categories.id)
+         AND NOT EXISTS (SELECT 1 FROM transactions WHERE category_id = categories.id)`;
+    if (!(await tx.runAsync(sql, [id])).changes) return false;
+    await tx.runAsync("UPDATE settings SET value = '' WHERE key = ? AND value = ?", ['last_' + kind, id]);
+    return true;
+  });
+}
+
 /** Deletes a sphere and clears it from categories and journal entries. */
 export async function deleteSphereRows(db: SyncDatabase, id: string): Promise<void> {
   await serializedTransaction(db, async (tx) => {

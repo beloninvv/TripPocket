@@ -1,13 +1,12 @@
 import { getDb } from '../db';
 import {
-  importBackupV1,
-  importBackupV2,
   parseBackup,
   type BackupV1,
   type BackupV2,
   type ImportResult,
   type ImportOptions,
 } from './backupImport';
+import { reviewAndImport } from './backupReview';
 import { buildCsv, buildJson } from './backupData';
 import { assertWriteIdentity, captureWriteIdentity } from './accountGuard';
 import { pickJsonFile } from './browserFilePicker';
@@ -41,8 +40,8 @@ export async function exportJson(): Promise<void> {
 }
 
 /**
- * Explicit user import into the currently opened account. The caller confirms
- * the replacement and the sync consequences first. Returns null on cancel.
+ * Explicit user import into the currently opened account. The caller must review
+ * the selected file and approve the replacement. Returns null on cancel.
  */
 export async function importJson(options: ImportOptions = {}): Promise<ImportResult | null> {
   const identity = captureWriteIdentity();
@@ -57,10 +56,11 @@ export async function importJson(options: ImportOptions = {}): Promise<ImportRes
     throw new Error('INVALID_BACKUP_JSON');
   }
 
+  if (!identity || !options.review) throw new Error('IMPORT_REVIEW_REQUIRED');
   assertWriteIdentity(identity);
-  options.onPhase?.('restoring');
-  if ('transactions' in data && Array.isArray(data.transactions)) {
-    return importBackupV2(getDb(), data as BackupV2);
-  }
-  return importBackupV1(getDb(), data as BackupV1);
+  const db = getDb();
+  return reviewAndImport(db, data, options.review, () => {
+    assertWriteIdentity(identity);
+    if (getDb() !== db) throw new Error('IMPORT_WALLET_CHANGED');
+  }, () => options.onPhase?.('restoring'));
 }

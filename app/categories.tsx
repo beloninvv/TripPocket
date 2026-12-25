@@ -14,9 +14,8 @@ import {
   deleteCategory,
   listCategories,
 } from '../src/repositories/categoriesRepo';
-import { listSpheres } from '../src/repositories/spheresRepo';
-import { categoryHasTransactions } from '../src/repositories/transactionsRepo';
-import { notify } from '../src/components/feedback';
+import { addSphere, deleteSphere, listSpheres, updateSphere } from '../src/repositories/spheresRepo';
+import { confirmAction, notify } from '../src/components/feedback';
 import {
   assertWriteIdentity,
   captureWriteIdentity,
@@ -36,6 +35,11 @@ export default function CategoriesScreen() {
   const [spheres, setSpheres] = useState<SphereRow[]>([]);
   const [group, setGroup] = useState<Group>({ key: 'common', sphereId: null, kind: 'expense' });
   const [name, setName] = useState('');
+  const [editor, setEditor] = useState<{ id?: string; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const selected = spheres.find(s => s.id === group.sphereId);
+  const custom = selected?.is_default === 0;
+  const normalized = (text: string) => text.trim().normalize('NFC').toLowerCase();
 
   const reload = useCallback(async () => {
     setCategories(await listCategories());
@@ -72,7 +76,12 @@ export default function CategoriesScreen() {
 
   async function onAdd() {
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (busy || !trimmed) return;
+    if (visible.some(c => normalized(categoryLabel(c, t)) === normalized(trimmed))) {
+      notify(t('categories.duplicate'));
+      return;
+    }
+    setBusy(true);
     const identity = captureWriteIdentity();
     try {
       assertWriteIdentity(identity);
@@ -85,41 +94,104 @@ export default function CategoriesScreen() {
       await reload();
     } catch (error) {
       notify(t('common.error'), error instanceof Error ? error.message : String(error));
-    }
+    } finally { setBusy(false); }
   }
 
-  async function onDelete(cat: CategoryRow) {
+  async function saveSphere() {
+    if (busy || !editor?.text.trim()) return;
+    const trimmed = editor.text.trim();
+    if (groups.some(g => g.group.key !== editor.id && normalized(g.label) === normalized(trimmed))) {
+      notify(t('categories.duplicate'));
+      return;
+    }
+    setBusy(true);
+    const identity = captureWriteIdentity();
     try {
-      if (await categoryHasTransactions(cat.id)) {
-        notify(t('categories.inUse'));
-        return;
-      }
-      const identity = captureWriteIdentity();
       assertWriteIdentity(identity);
-      await deleteCategory(cat.id);
+      const id = editor.id ?? await addSphere(trimmed, 'layers-outline');
+      if (editor.id) await updateSphere(id, { name: trimmed });
+      setEditor(null);
+      setName('');
+      await reload();
+      setGroup({ key: id, sphereId: id, kind: 'expense' });
+    } catch (error) {
+      notify(t('common.error'), error instanceof Error ? error.message : String(error));
+    } finally { setBusy(false); }
+  }
+
+  async function onDelete(cat?: CategoryRow) {
+    if (busy || (!cat && !custom)) return;
+    const identity = captureWriteIdentity();
+    setBusy(true);
+    try {
+      const label = cat ? categoryLabel(cat, t) : selected!.name;
+      if (!await confirmAction({ message: t('categories.confirmDelete', { name: label }),
+        confirmLabel: t('common.delete'), cancelLabel: t('common.cancel'), destructive: true })) return;
+      assertWriteIdentity(identity);
+      if (cat) {
+        if (!await deleteCategory(cat.id)) return notify(t('categories.inUse'));
+      } else {
+        if (!await deleteSphere(selected!.id)) return notify(t('categories.sphereInUse'));
+        setEditor(null);
+        setName('');
+        setGroup({ key: 'common', sphereId: null, kind: 'expense' });
+      }
       await reload();
     } catch (error) {
       notify(t('common.error'), error instanceof Error ? error.message : String(error));
-    }
+    } finally { setBusy(false); }
   }
 
   if (Platform.OS === 'web') return (
     <WebToolPage title={t('settings.categories')} onClose={() => router.back()}>
+      <style>{`
+        .tp-tools .tools-chips button { font-size:15px; max-width:100%; overflow-wrap:anywhere }
+        .tp-tools .tools-chips .new-sphere { background:transparent; color:var(--accent); border:1px dashed var(--accent) }
+        .tp-tools .sphere-editor { padding:14px; margin-bottom:18px; border-radius:20px; background:var(--wash) }
+        .tp-tools .sphere-editor .tools-add { margin:8px 0 0 }
+        .tp-tools .sphere-actions { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap }
+        .tp-tools .sphere-actions button,.tp-tools .sphere-edit { color:var(--accent); min-height:44px; font-size:15px }
+        .tp-tools .sphere-actions .remove-sphere { color:var(--negative) }
+        .tp-tools .sphere-edit { margin-left:auto; flex:none }
+        .tp-tools .tools-section-head { flex-wrap:wrap; row-gap:0 }
+        .tp-tools .tools-section-head h2 { overflow-wrap:anywhere; min-width:0; max-width:calc(100% - 44px) }
+      `}</style>
       <p className="tools-intro">{t('categories.intro')}</p>
       <div className="tools-chips" role="group" aria-label={t('add.sphere')}>
-        {groups.map(({ label, group: option }) => <button key={option.key}
-          aria-pressed={group.key === option.key} onClick={() => setGroup(option)}>{label}</button>)}
+        {groups.map(({ label, group: option }) => <button key={option.key} disabled={busy}
+          aria-pressed={group.key === option.key} onClick={() => {
+            setEditor(null); setName(''); setGroup(option);
+          }}>{label}</button>)}
+        <button className="new-sphere" disabled={busy} onClick={() => setEditor({ text: '' })}>
+          <Ionicons name="add" size={18} color="currentColor" />{t('categories.newSphere')}
+        </button>
       </div>
-      <form className="tools-add" onSubmit={(event) => { event.preventDefault(); void onAdd(); }}>
-        <input aria-label={t('common.category')} placeholder={t('common.category')} value={name}
-          onChange={(event) => setName(event.target.value)} autoComplete="off" />
-        <button type="submit" disabled={!name.trim()} aria-label={t('common.add')}>
+      {editor ? <section className="sphere-editor">
+        <label htmlFor="sphere-name">{t('categories.sphereName')}</label>
+        <form className="tools-add" onSubmit={event => { event.preventDefault(); void saveSphere(); }}>
+          <input id="sphere-name" autoFocus autoComplete="off" disabled={busy} maxLength={200} value={editor.text}
+            onChange={event => setEditor({ ...editor, text: event.target.value })} />
+          <button type="submit" disabled={busy || !editor.text.trim()} aria-label={t('common.save')}>
+            <Ionicons name="checkmark" size={24} color={colors.onPrimary} />
+          </button>
+        </form>
+        <div className="sphere-actions">
+          <button disabled={busy} onClick={() => setEditor(null)}>{t('common.cancel')}</button>
+          {editor.id && <button className="remove-sphere" disabled={busy}
+            onClick={() => void onDelete()}>{t('categories.removeSphere')}</button>}
+        </div>
+      </section> : <form className="tools-add" onSubmit={(event) => { event.preventDefault(); void onAdd(); }}>
+        <input aria-label={t('common.category')} placeholder={t('categories.newCategory')} value={name}
+          disabled={busy} maxLength={200} onChange={(event) => setName(event.target.value)} autoComplete="off" />
+        <button type="submit" disabled={busy || !name.trim()} aria-label={t('common.add')}>
           <Ionicons name="add" size={24} color={colors.onPrimary} />
         </button>
-      </form>
+      </form>}
       <div className="tools-section-head">
         <h2>{groups.find((option) => option.group.key === group.key)?.label}</h2>
         <span className="tools-count">{visible.length}</span>
+        {custom && !editor && <button className="sphere-edit" disabled={busy}
+          onClick={() => setEditor({ id: selected.id, text: selected.name })}>{t('categories.editSphere')}</button>}
       </div>
       {visible.length === 0 ? <ToolEmpty icon="pricetags-outline">{t('common.empty')}</ToolEmpty> :
         <div className="tools-list" role="list">
@@ -127,7 +199,7 @@ export default function CategoriesScreen() {
             <ToolIcon name={(category.icon ?? 'pricetag-outline') as keyof typeof Ionicons.glyphMap}
               tone={group.kind === 'income' ? 'positive' : 'accent'} />
             <div className="tools-item-body"><span className="tools-item-name">{categoryLabel(category, t)}</span></div>
-            <button className="tools-delete" aria-label={`${t('common.delete')} · ${categoryLabel(category, t)}`}
+            <button className="tools-delete" disabled={busy} aria-label={`${t('common.delete')} · ${categoryLabel(category, t)}`}
               onClick={() => void onDelete(category)}>
               <Ionicons name="trash-outline" size={18} color="currentColor" />
             </button>

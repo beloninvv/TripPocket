@@ -39,7 +39,7 @@ export default function FundsScreen() {
           return (
             <Pressable style={styles.card} onPress={() => router.push(`/fund/${item.id}`)}>
               <View style={styles.cardTop}>
-                <Text style={styles.name}>{item.name}</Text>
+                <Text style={styles.name}>{item.name}{item.is_archived ? ' · ' + t('funds.archived') : ''}</Text>
                 <Text style={styles.balance}>{formatAmount(stats.balance, item.currency)}</Text>
               </View>
               {item.goal != null ? (

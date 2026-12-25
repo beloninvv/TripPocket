@@ -4,6 +4,7 @@ import {
   deleteFundRows,
   deleteSphereRows,
   deleteTripRows,
+  deleteUnusedGroup,
 } from '../../src/repositories/entityMutations';
 import { listDirty } from '../../src/sync/store';
 import {
@@ -20,6 +21,31 @@ import {
 } from './helpers/fixtures';
 
 describe('cascading mutations', () => {
+  it('only removes unused custom areas and unused categories and clears stale selections', async () => {
+    const db = await createLocalDb(dbPath(await tempDir()));
+    try {
+      await insertSphere(db, 'fitness');
+      await insertCategory(db, 'tennis', { sphere_id: 'fitness' });
+      await setSetting(db, 'last_sphere', 'fitness');
+      await setSetting(db, 'last_category', 'tennis');
+      assert.equal(await deleteUnusedGroup(db, 'sphere', 'sphere_major'), false);
+      assert.equal(await deleteUnusedGroup(db, 'sphere', 'fitness'), false);
+      await db.runAsync("INSERT INTO templates (id,user_id,name,category_id) VALUES ('t','local','test','tennis')", []);
+      assert.equal(await deleteUnusedGroup(db, 'category', 'tennis'), false);
+      await db.runAsync("DELETE FROM templates WHERE id = 't'", []);
+      await insertTransaction(db, 'tx', { category_id: 'tennis', sphere_id: 'fitness' });
+      assert.equal(await deleteUnusedGroup(db, 'category', 'tennis'), false);
+      await db.runAsync("UPDATE categories SET sphere_id = NULL WHERE id = 'tennis'", []);
+      assert.equal(await deleteUnusedGroup(db, 'sphere', 'fitness'), false);
+      await db.runAsync("DELETE FROM transactions WHERE id = 'tx'", []);
+      assert.equal(await deleteUnusedGroup(db, 'category', 'tennis'), true);
+      assert.equal(await deleteUnusedGroup(db, 'sphere', 'fitness'), true);
+      const saved = await db.getAllAsync<{ value: string }>(
+        "SELECT value FROM settings WHERE key IN ('last_category','last_sphere')", []);
+      assert.deepEqual(saved.map(s => s.value), ['', '']);
+    } finally { await db.closeAsync(); }
+  });
+
   it('deletes journal rows, not a legacy expenses table, and repairs the active trip', async () => {
     const dir = await tempDir();
     const db = await createLocalDb(dbPath(dir));

@@ -45,7 +45,7 @@ export const SYNC_OWNER_HEADER = 'x-trippocket-owner';
  * work (admission, operation parsing, journal read) happens. The response is a
  * fixed error body and never includes foreign changes or records.
  */
-function assertSyncOwner(
+export function assertSyncOwner(
   request: FastifyRequest,
   sessionUserId: string
 ): void {
@@ -102,7 +102,7 @@ function parsePullCursor(raw: string | undefined): bigint {
   }
 }
 
-function sendOverBudget(
+export function sendOverBudget(
   request: FastifyRequest,
   reply: FastifyReply,
   admission: Extract<SyncAdmission, { allowed: false }>

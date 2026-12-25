@@ -17,10 +17,10 @@ import {
 } from '../services/analytics';
 import { spendingReport, type Period } from '../services/spendingReport';
 import { RecurringPayments, SpendingInsights } from './SpendingInsights';
-import { MonthNav } from './WalletUI';
+import { MonthNav, ProfileButton } from './WalletUI';
 import { overviewStyles } from './overviewStyles';
 
-const palette = ['var(--accent)', '#65a897', '#e3a060', '#8092c9', '#cb8492', '#a8af70', '#a78ace'];
+const palette = ['#168369', '#c27430', '#497cb7', '#8092c9', '#cb8492', '#a8af70', '#a78ace'];
 const category = (c: CategoryStat) => ({ name: c.name, is_default: c.isDefault });
 
 export function WebOverview() {
@@ -31,42 +31,76 @@ export function WebOverview() {
   const { transactions, loading, unresolved = [] } = useTransactions();
   const active = trip && trip.id === tripId ? trip : null;
   const root = useRef<HTMLElement>(null);
+  const [detailed, setDetailed] = useState(false);
+  const [filters, setFilters] = useState(false);
+  const [skipTrips, setSkipTrips] = useState(false);
+  const [skipMajor, setSkipMajor] = useState(false);
+  const { spheres } = useSpheres();
+  const [sphereId, setSphereId] = useState('');
+  const sphere = spheres.find(item => item.id === sphereId);
+  const filtering = skipTrips || skipMajor || !!sphere;
+  const showDetails = (value: boolean) => {
+    setDetailed(value);
+    setFilters(false);
+    root.current?.scrollTo({ top: 0 });
+  };
 
   return <section ref={root} className="tp-page report" aria-label={t('overview.title')}>
     <style>{overviewStyles}</style>
     <div className="tp-content">
-      <header className="tp-head">
-        <h1>{t('overview.title')}</h1>
-        {trip && <label className="report-mode">
-          <Ionicons name={active ? 'airplane-outline' : 'wallet-outline'} size={17} color="currentColor" />
-          <span>{active?.name ?? t('overview.wallet')}</span>
-          <Ionicons name="chevron-down" size={14} color="currentColor" />
-          <select aria-label={t('report.mode')} value={active?.id ?? ''}
-            onChange={event => router.setParams({ tripId: event.target.value || undefined })}>
-            <option value="">{t('overview.wallet')}</option>
-            <option value={trip.id}>{trip.name}</option>
-          </select>
-        </label>}
+      <header className="tp-head report-head">
+        <div className="report-heading">
+          {detailed && !active && <button className="report-circle" aria-label={t('appleReport.back')}
+            onClick={() => showDetails(false)}>
+            <Ionicons name="chevron-back" size={21} color="currentColor" />
+          </button>}
+          <h1>{t(detailed && !active ? 'appleReport.details' : 'overview.title')}</h1>
+        </div>
+        <div className="report-head-actions">
+          {!active && <button className="report-circle report-filter" aria-label={t('report.filters')}
+            aria-expanded={filters} aria-controls="report-filters" data-active={filtering}
+            onClick={() => setFilters(!filters)}>
+            <Ionicons name="options-outline" size={20} color="currentColor" />
+            {filtering && <i aria-hidden="true" />}
+          </button>}
+          <ProfileButton />
+        </div>
       </header>
+      {trip && <label className="report-mode">
+        <Ionicons name={active ? 'airplane-outline' : 'wallet-outline'} size={17} color="currentColor" />
+        <span>{active?.name ?? t('overview.wallet')}</span>
+        <Ionicons name="chevron-down" size={14} color="currentColor" />
+        <select aria-label={t('report.mode')} value={active?.id ?? ''}
+          onChange={event => router.setParams({ tripId: event.target.value || undefined })}>
+          <option value="">{t('overview.wallet')}</option>
+          <option value={trip.id}>{trip.name}</option>
+        </select>
+      </label>}
       {loading && transactions.length === 0 ? <p>{t('common.loading')}</p> : active
         ? <TravelReport key={active.id} trip={active} rows={transactions} />
-        : <WalletReport rows={transactions} unresolved={unresolved} toTop={() => root.current?.scrollTo({ top: 0 })} />}
+        : <WalletReport rows={transactions} unresolved={unresolved} detailed={detailed}
+          filters={filters} sphere={sphere} spheres={spheres} setSphereId={setSphereId} skipTrips={skipTrips} skipMajor={skipMajor}
+          setSkipTrips={setSkipTrips} setSkipMajor={setSkipMajor}
+          showDetails={showDetails} toTop={() => root.current?.scrollTo({ top: 0 })} />}
     </div>
   </section>;
 }
 
-function WalletReport({ rows, unresolved, toTop }: { rows: Entry[]; unresolved: FundEntryRow[]; toTop: () => void }) {
+function WalletReport({ rows, unresolved, toTop, detailed, filters, sphere, spheres, setSphereId, skipTrips, skipMajor,
+  setSkipTrips, setSkipMajor, showDetails }: {
+  rows: Entry[]; unresolved: FundEntryRow[]; toTop: () => void;
+  sphere?: SphereRow; spheres: SphereRow[]; setSphereId: (id: string) => void;
+  detailed: boolean; filters: boolean; skipTrips: boolean; skipMajor: boolean;
+  setSkipTrips: (value: boolean) => void; setSkipMajor: (value: boolean) => void;
+  showDetails: (value: boolean) => void;
+}) {
   const { t, i18n } = useTranslation();
   const router = useRouter();
-  const { spheres } = useSpheres();
   const [home, setHome] = useState('RUB');
   const [today, setToday] = useState(() => startOfDay(Date.now()));
   const [period, setPeriod] = useState<Period>('month');
   const [month, setMonth] = useState<number | null>(null);
-  const [skipTrips, setSkipTrips] = useState(false);
-  const [sphereId, setSphereId] = useState<string | null>(null);
-  const [filters, setFilters] = useState(false);
-  const sphere = spheres.find(s => s.id === sphereId) ?? null;
+  const deposits = useOwnDeposits(home);
   useFocusEffect(useCallback(() => {
     let open = true;
     getSetting('base_currency').then(code => { if (open && code) setHome(code); });
@@ -82,95 +116,141 @@ function WalletReport({ rows, unresolved, toTop }: { rows: Entry[]; unresolved: 
   }, []));
   const calendar = period === 'month';
   const selected = month ?? startOfMonth(today);
-  const data = useMemo(() => spendingReport(rows, spheres, home, period, calendar ? selected : today,
-    { sphere: sphere?.id ?? null, skipTrips }), [rows, spheres, home, period, selected, today, calendar, sphere, skipTrips]);
+  const includesFunds = !skipMajor && (!sphere || sphere.id === MAJOR_SPHERE_ID);
+  const reportRows = useMemo(() => skipMajor ? rows.filter(row => row.sphere_id !== MAJOR_SPHERE_ID) : rows,
+    [rows, skipMajor]);
+  const data = useMemo(() => spendingReport(reportRows, spheres, home, period, calendar ? selected : today,
+    { sphere: sphere?.id ?? null, skipTrips }), [reportRows, spheres, home, period, selected, today, calendar, skipTrips, sphere]);
+  const statement = useMemo(() => {
+    const own = deposits.reduce((sum, entry) => sum +
+      (entry.spent_at >= data.from && entry.spent_at < data.to ? entry.amount : 0), 0);
+    return computeMonthlyOverview(startOfMonth(data.from),
+      rows.filter(row => row.spent_at >= data.from && row.spent_at < data.to), spheres, home, own);
+  }, [rows, spheres, home, deposits, data.from, data.to]);
   const date = (d: number) => formatDay(d, i18n.language);
   const cash = (n: number) => formatAmount(n, home);
-  const pending = unresolved.filter(entry => entry.spent_at >= data.from && entry.spent_at < data.to && (!sphere || sphere.id === MAJOR_SPHERE_ID));
-  const incompleteComparison = pending.length > 0 || unresolved.some(entry => entry.spent_at >= data.before && entry.spent_at < data.from && (!sphere || sphere.id === MAJOR_SPHERE_ID));
+  const pending = unresolved.filter(entry => includesFunds && entry.spent_at >= data.from && entry.spent_at < data.to);
+  const incompleteComparison = pending.length > 0 || (includesFunds && unresolved.some(entry =>
+    entry.spent_at >= data.before && entry.spent_at < data.from));
   const prev = incompleteComparison ? null : data.percent;
-  const filtered = skipTrips || !!sphere;
+  const filterLabel = [sphere?.name, skipTrips && t('report.noTrips'), skipMajor && t('appleReport.noMajor')].filter(Boolean).join(' · ');
+  const filtered = !!filterLabel;
   const largest = pending.length ? null : data.biggest;
 
   return <>
-    <div className="report-tabs">
+    {filters && <section id="report-filters" className="report-tools" aria-label={t('report.filters')}>
+      <label><input type="checkbox" checked={skipTrips} onChange={e => setSkipTrips(e.target.checked)} />
+        <span>{t('report.noTrips')}</span></label>
+      <label><input type="checkbox" checked={skipMajor} onChange={e => {
+        if (e.target.checked && sphere?.id === MAJOR_SPHERE_ID) setSphereId('');
+        setSkipMajor(e.target.checked);
+      }} />
+        <span>{t('appleReport.noMajor')}</span></label>
+      <label>{t('add.sphere')}
+        <select value={sphere?.id ?? ''} aria-label={t('add.sphere')} onChange={event => {
+          if (event.target.value === MAJOR_SPHERE_ID) setSkipMajor(false);
+          setSphereId(event.target.value);
+        }}>
+          <option value="">{t('report.allSpheres')}</option>
+          {spheres.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      </label>
+    </section>}
+    <div className="report-tabs" role="group" aria-label={t('appleReport.period')}>
       {(['month', 30, 7, 1] as const).map(n =>
         <button key={n} aria-pressed={period === n} onClick={() => setPeriod(n)}>
           {n === 1 ? t('common.today') : n === 'month' ? t('report.month') : t('report.days', { count: n })}
         </button>)}
     </div>
-    <div className="report-line report-range">
-      {calendar ? <MonthNav month={selected} onChange={setMonth} /> :
-        <span>{date(data.from)}{period !== 1 && ' — ' + date(today)}</span>}
-      <button className="report-filter" aria-label={t('report.filters')} aria-expanded={filters} onClick={() => setFilters(!filters)}>
-        <Ionicons name="options-outline" size={18} color="currentColor" />
-        {t('report.filters')}{filtered && ' · ' + (Number(skipTrips) + Number(!!sphere))}
-      </button>
-    </div>
-    {filters && <div className="report-tools">
-      <label><input type="checkbox" checked={skipTrips} onChange={e => setSkipTrips(e.target.checked)} />
-        {t('report.noTrips')}</label>
-      <select aria-label={t('overview.bySphere')} value={sphere?.id ?? ''} onChange={e => setSphereId(e.target.value || null)}>
-        <option value="">{t('report.allSpheres')}</option>
-        {spheres.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-      </select>
-    </div>}
-    {pending.length > 0 && <section className="report-section" role="status">
+    {pending.length > 0 && <section className="report-section report-warning" role="status">
       <h2>{t('fundReport.unresolvedTitle')} · {pending.length}</h2>
-      <p>{t('fundReport.overviewUnresolved')}</p>
+      <p>{t('appleReport.incomplete')}</p>
       {pending.map(entry => <button key={entry.id} className="report-line" onClick={() => router.push({ pathname: '/fund/entry', params: { fundId: entry.fund_id, entryId: entry.id } })}>
         <span>{entry.note || t('funds.spend')}<small>{date(entry.spent_at)}</small></span><b>{t('fundReport.indicateShare')} ›</b>
       </button>)}
     </section>}
-    <div className="report-summary">
-      <p><span>{t('overview.expense')}</span>{skipTrips && ' · ' + t('report.noTrips')}{sphere && ' · ' + sphere.name}</p>
-      <div className="report-amount" data-testid="report-total">{cash(data.total)}</div>
-      {!calendar && !incompleteComparison && <p>{prev == null ? t('report.noComparison') : <>
-        <b className={prev > 0 ? 'up' : prev < 0 ? 'down' : ''}>
-          {prev ? (prev > 0 ? '↑ ' : '↓ ') + Math.abs(prev) + '%' : t('report.flat')}
-        </b>{' '}{t('report.vs')} {date(data.before)}{period !== 1 && ' — ' + date(data.from - 1)}
-      </>}</p>}
-      {(data.missing || data.missingBefore) && <p className="up">{t('analytics.ratesMissing')}</p>}
-    </div>
-    {period !== 1 && <DayChart calendar={calendar} key={JSON.stringify([period, data.from, skipTrips, sphere?.id])}
-      days={data.series} rows={data.current} currency={home} />}
-    <div className="report-pair">
-      <div>{period === 1 ? t('analytics.transactions') : t('analytics.perDay')}
-        <strong>{period === 1 ? data.current.length : cash(data.average)}</strong></div>
-      <div>{t('analytics.avgCheck')}<strong>{data.count ? cash(data.total / data.count) : '—'}</strong></div>
-    </div>
-    {calendar && !incompleteComparison && <SpendingInsights key={selected} month={selected} today={today} rows={rows}
-      unresolved={!sphere || sphere.id === MAJOR_SPHERE_ID ? unresolved : []}
-      home={home} filter={{ sphere: sphere?.id ?? null, skipTrips }} />}
-    <Breakdown categories={data.categories} spheres={data.spheres} rows={data.current} currency={home} />
-    {!incompleteComparison && data.changes.length > 0 && <section className="report-section">
-      <h2>{t('report.changes')}</h2>
-      <p>{t('report.vs')} {date(data.before)}{period !== 1 && ' — ' + date(data.from - 1)}</p>
-      {data.changes.map(({ category: c, amount }) =>
-        <div key={c.categoryId} className="report-change">
-          <div className="report-line">
-            <span>{categoryLabel(category(c), t)}</span>
-            <b className={amount > 0 ? 'up' : 'down'}>{amount > 0 ? '+' : '−'}{cash(Math.abs(amount))}</b>
-          </div>
-          <div><i style={{ width: Math.abs(amount / data.changes[0].amount) * 100 + '%',
-            background: amount > 0 ? 'var(--accent)' : 'var(--positive)' }} /></div>
-        </div>)}
-    </section>}
-    {period !== 1 && data.count > 0 && <Weekdays totals={data.weekdays} currency={home} />}
-    {data.current.length > 0 && <section className="report-section">
-      <h2>{t('report.activity')}</h2>
-      <div className="report-line"><span>{t('report.count')}</span><b>{data.current.length}</b></div>
-      {!pending.length && !calendar && period !== 1 && <div className="report-line"><span>{t('report.free')}</span><b>{data.freeDays}</b></div>}
-      {largest && <button className="report-line" onClick={() => router.push(entryRoute(largest.row))}>
-        <span>{t('report.biggest')}<small>{date(largest.row.spent_at)} · {categoryLabel({
-          name: largest.row.category_name, is_default: largest.row.category_is_default,
-        }, t)}</small></span>
-        <b>{cash(largest.value)} ›</b>
-      </button>}
-    </section>}
-    {calendar && !filtered && selected === startOfMonth(today) && <RecurringPayments rows={rows} today={today} />}
-    <Statement unresolved={unresolved} month={calendar ? selected : null} from={data.from} to={data.to} rows={rows} spheres={spheres} home={home}
-      pick={value => { setMonth(value); toTop(); }} />
+    {!detailed ? <>
+      <section className="report-chart-card" aria-label={t('payment.totals')}>
+        <div className="report-line report-range">
+          <span>{t('payment.totals')}</span>
+          {calendar ? <MonthNav month={selected} onChange={setMonth} /> :
+            <span>{date(data.from)}{period !== 1 && ' — ' + date(today)}</span>}
+        </div>
+        <div className="report-amount" data-testid="report-total">{cash(data.total)}</div>
+        {filtered && <p className="report-active-filters">{filterLabel}</p>}
+        {(data.missing || statement.hasUnconverted) && <p className="up" role="status">{t('analytics.ratesMissing')}</p>}
+        {period !== 1 && <DayChart key={JSON.stringify([period, data.from, skipTrips, skipMajor, sphere?.id])}
+          days={data.series} rows={data.current} currency={home} />}
+      </section>
+      <section className="report-totals" aria-label={t('report.flow')}>
+        <div><span>{t('overview.income')}</span><strong data-testid="report-income">{cash(statement.income)}</strong></div>
+        <div title={t('fundReport.savingBasis', { currency: home })}>
+          <span>{t('overview.saved')}</span><strong className={statement.saved >= 0 ? 'down' : 'up'} data-testid="report-saved">{cash(statement.saved)}</strong>
+        </div>
+        {filtered && <p>{t('appleReport.fullPeriod')}</p>}
+      </section>
+      <Breakdown categories={data.categories} spheres={data.spheres} rows={data.current} currency={home} />
+      <button className="report-details" onClick={() => showDetails(true)}>
+        {t('appleReport.details')}<Ionicons name="chevron-forward" size={18} color="currentColor" />
+      </button>
+    </> : <div className="report-detail-content">
+      <div className="report-line report-range">
+        {calendar ? <MonthNav month={selected} onChange={setMonth} /> :
+          <span>{date(data.from)}{period !== 1 && ' — ' + date(today)}</span>}
+        {filtered && <span>{filterLabel}</span>}
+      </div>
+      <section className="report-section report-detail-summary">
+        <h2>{t('payment.totals')}</h2>
+        <div className="report-amount">{cash(data.total)}</div>
+        {!calendar && !incompleteComparison && <p>{prev == null ? t('report.noComparison') : <>
+          <b className={prev > 0 ? 'up' : prev < 0 ? 'down' : ''}>
+            {prev ? (prev > 0 ? '↑ ' : '↓ ') + Math.abs(prev) + '%' : t('report.flat')}
+          </b>{' '}{t('report.vs')} {date(data.before)}{period !== 1 && ' — ' + date(data.from - 1)}
+        </>}</p>}
+        {(data.missing || data.missingBefore) && <p className="up" role="status">{t('analytics.ratesMissing')}</p>}
+        <div className="report-pair">
+          <div>{period === 1 ? t('analytics.transactions') : t('analytics.perDay')}
+            <strong>{period === 1 ? data.current.length : cash(data.average)}</strong></div>
+          <div>{t('analytics.avgCheck')}<strong>{data.count ? cash(data.total / data.count) : '—'}</strong></div>
+        </div>
+      </section>
+      {period !== 1 && <section className="report-section">
+        <h2>{t('analytics.byDay')}</h2>
+        <DayChart calendar={calendar} key={JSON.stringify([period, data.from, skipTrips, skipMajor, sphere?.id])}
+          days={data.series} rows={data.current} currency={home} />
+      </section>}
+      {calendar && !incompleteComparison && <SpendingInsights key={JSON.stringify([selected, skipMajor])} month={selected} today={today} rows={reportRows}
+        unresolved={includesFunds ? unresolved : []} home={home} filter={{ sphere: sphere?.id ?? null, skipTrips }} />}
+      <Breakdown categories={data.categories} spheres={data.spheres} rows={data.current} currency={home} detailed />
+      {!incompleteComparison && data.changes.length > 0 && <section className="report-section">
+        <h2>{t('report.changes')}</h2>
+        <p>{t('report.vs')} {date(data.before)}{period !== 1 && ' — ' + date(data.from - 1)}</p>
+        {data.changes.map(({ category: c, amount }) =>
+          <div key={c.categoryId} className="report-change">
+            <div className="report-line">
+              <span>{categoryLabel(category(c), t)}</span>
+              <b className={amount > 0 ? 'up' : 'down'}>{amount > 0 ? '+' : '−'}{cash(Math.abs(amount))}</b>
+            </div>
+            <div><i style={{ width: Math.abs(amount / data.changes[0].amount) * 100 + '%',
+              background: amount > 0 ? 'var(--accent)' : 'var(--positive)' }} /></div>
+          </div>)}
+      </section>}
+      {period !== 1 && data.count > 0 && <Weekdays totals={data.weekdays} currency={home} />}
+      {data.current.length > 0 && <section className="report-section">
+        <h2>{t('report.activity')}</h2>
+        <div className="report-line"><span>{t('report.count')}</span><b>{data.current.length}</b></div>
+        {!pending.length && !calendar && period !== 1 && <div className="report-line"><span>{t('report.free')}</span><b>{data.freeDays}</b></div>}
+        {largest && <button className="report-line" onClick={() => router.push(entryRoute(largest.row))}>
+          <span>{t('report.biggest')}<small>{date(largest.row.spent_at)} · {categoryLabel({
+            name: largest.row.category_name, is_default: largest.row.category_is_default,
+          }, t)}</small></span>
+          <b>{cash(largest.value)} ›</b>
+        </button>}
+      </section>}
+      {calendar && !filtered && selected === startOfMonth(today) && <RecurringPayments rows={rows} today={today} />}
+      <Statement unresolved={unresolved} month={calendar ? selected : null} from={data.from} to={data.to} rows={rows} spheres={spheres} home={home}
+        pick={value => { setMonth(value); toTop(); }} />
+    </div>}
   </>;
 }
 
@@ -255,43 +335,52 @@ function Entries({ rows }: { rows: Entry[] }) {
   </div>;
 }
 
-function Breakdown({ categories, spheres, rows, currency }: {
-  categories: CategoryStat[]; spheres?: SphereStat[]; rows: Entry[]; currency: string;
+function Breakdown({ categories, spheres, rows, currency, detailed = false }: {
+  categories: CategoryStat[]; spheres?: SphereStat[]; rows: Entry[]; currency: string; detailed?: boolean;
 }) {
   const { t } = useTranslation();
   const [scope, setScope] = useState(false);
   const [open, setOpen] = useState<string>();
   const items = scope && spheres ? spheres : categories;
+  const max = Math.max(1, ...items.map(item => item.total));
   return <section className="report-breakdown">
-    {spheres ? <div className="report-toggle">
-      {[false, true].map(choice => <button key={String(choice)} aria-pressed={choice === scope}
-        onClick={() => { setScope(choice); setOpen(undefined); }}>
-        {t(choice ? 'overview.bySphere' : 'analytics.byCategory')}
-      </button>)}
-    </div> : <h2>{t('analytics.byCategory')}</h2>}
-    {!items.length ? <p>{t(rows.length ? 'report.noExpenses' : 'report.empty')}</p> : <div className="report-strip">
-      {items.map((item, i) => <i key={i} style={{ flex: item.share, background: palette[i % palette.length] }} />)}
-    </div>}
-    {items.map((item, i) => {
-      const isCat = 'categoryId' in item;
-      const key = isCat ? 'c' + item.categoryId : JSON.stringify(item.sphereId);
-      const color = palette[i % palette.length];
-      return <div key={key}>
-        <button className="report-line report-item" aria-expanded={open === key}
-          onClick={() => setOpen(open === key ? undefined : key)}>
-          <span className="report-icon" style={{ color }}>
-            <Ionicons name={(item.icon || 'pricetag-outline') as keyof typeof Ionicons.glyphMap} size={19} color="currentColor" />
-          </span>
-          <span>{isCat ? categoryLabel(category(item), t) : item.name ?? t('overview.noSphere')}
-            {isCat && <small>{item.count} · {t('report.avg')} {formatAmount(item.avg, currency)}</small>}
-          </span>
-          <b>{formatAmount(item.total, currency)}<small>{Math.round(item.share * 100)}%</small></b>
-          <Ionicons name={open === key ? 'chevron-up' : 'chevron-down'} size={14} color="var(--sub)" />
-        </button>
-        {open === key && <Entries rows={rows.filter(row => isCat
-          ? row.category_id === item.categoryId : row.sphere_id === item.sphereId)} />}
-      </div>;
-    })}
+    <div className="report-breakdown-head">
+      <h2>{t('appleReport.where')}</h2>
+      {spheres ? <label className="report-group-select">
+        <select aria-label={t('appleReport.groupBy')} value={scope ? 'spheres' : 'categories'}
+          onChange={event => { setScope(event.target.value === 'spheres'); setOpen(undefined); }}>
+          <option value="categories">{t('appleReport.categories')}</option>
+          <option value="spheres">{t('appleReport.spheres')}</option>
+        </select>
+        <Ionicons name="chevron-down" size={14} color="currentColor" />
+      </label> : <span>{t('analytics.byCategory')}</span>}
+    </div>
+    <div className="report-breakdown-card">
+      {!items.length && <p className="report-empty">{t(rows.length ? 'report.noExpenses' : 'report.empty')}</p>}
+      {items.map((item, i) => {
+        const isCat = 'categoryId' in item;
+        const key = isCat ? 'c' + item.categoryId : JSON.stringify(item.sphereId);
+        const color = palette[i % palette.length];
+        return <div key={key}>
+          <button className="report-item" aria-expanded={open === key}
+            onClick={() => setOpen(open === key ? undefined : key)}>
+            <span className="report-icon" style={{ color }}>
+              <Ionicons name={(item.icon || 'pricetag-outline') as keyof typeof Ionicons.glyphMap} size={20} color="currentColor" />
+            </span>
+            <span className="report-item-body">
+              <span className="report-line">
+                <span>{isCat ? categoryLabel(category(item), t) : item.name ?? t('overview.noSphere')}</span>
+                <b>{formatAmount(item.total, currency)}</b>
+              </span>
+              {detailed && <small>{isCat ? item.count + ' · ' + t('report.avg') + ' ' + formatAmount(item.avg, currency) : Math.round(item.share * 100) + '%'}</small>}
+              <span className="report-track"><i style={{ width: item.total / max * 100 + '%', background: color }} /></span>
+            </span>
+          </button>
+          {open === key && <Entries rows={rows.filter(row => isCat
+            ? row.category_id === item.categoryId : row.sphere_id === item.sphereId)} />}
+        </div>;
+      })}
+    </div>
   </section>;
 }
 

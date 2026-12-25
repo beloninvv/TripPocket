@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -8,7 +8,11 @@ import { Button } from '../../src/components/Button';
 import { ModalHeader } from '../../src/components/ModalHeader';
 import { ProgressBar } from '../../src/components/ProgressBar';
 import { WebFundDetail } from '../../src/components/WebFundDetail';
+import { confirmAction, notify } from '../../src/components/feedback';
 import { useFund } from '../../src/hooks/data';
+import { setFundArchived } from '../../src/repositories/fundsRepo';
+import { assertWriteIdentity, captureWriteIdentity } from '../../src/services/accountGuard';
+import { AccountIdentityMismatchError } from '../../src/sync/identity';
 import { formatAmount } from '../../src/lib/currencies';
 import { personalShare } from '../../src/lib/fund';
 import { formatDayLabel } from '../../src/lib/date';
@@ -22,12 +26,39 @@ export default function FundScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { fund, entries, loading } = useFund(id);
+  const { fund, entries, loading, reload } = useFund(id);
+  const [changing, setChanging] = useState(false);
 
   const stats = useMemo(() => (fund ? computeFundStats(fund, entries) : null), [fund, entries]);
 
+  async function toggleArchive() {
+    if (!fund || changing) return;
+    const identity = captureWriteIdentity();
+    const archive = !fund.is_archived;
+    setChanging(true);
+    try {
+      if (archive && !(await confirmAction({
+        title: fund.name, message: t('funds.archiveConfirm'),
+        confirmLabel: t('funds.archiveAction'), cancelLabel: t('common.cancel'),
+      }))) return;
+      assertWriteIdentity(identity);
+      await setFundArchived(fund.id, archive);
+      assertWriteIdentity(identity);
+      await reload();
+    } catch (error) {
+      if (error instanceof AccountIdentityMismatchError) notify(t('account.changedDuringSave'));
+      else {
+        notify(t('funds.unavailable'));
+        await reload();
+      }
+    } finally {
+      setChanging(false);
+    }
+  }
+
   if (Platform.OS === 'web') {
-    return <WebFundDetail fund={fund} entries={entries} stats={stats} loading={loading} />;
+    return <WebFundDetail fund={fund} entries={entries} stats={stats} loading={loading}
+      changing={changing} onToggleArchive={toggleArchive} />;
   }
 
   if (!fund || !stats) {
@@ -54,6 +85,7 @@ export default function FundScreen() {
           >
             {money(stats.balance)}
           </Text>
+          {fund.is_archived ? <Button title={t('funds.restore')} onPress={toggleArchive} loading={changing} /> :
           <View style={styles.actions}>
             <Button
               title={t('funds.deposit')}
@@ -66,7 +98,7 @@ export default function FundScreen() {
               onPress={() => addEntry('expense')}
               style={styles.action}
             />
-          </View>
+          </View>}
         </View>
 
         <View style={styles.card}>
@@ -144,6 +176,7 @@ export default function FundScreen() {
             return (
               <Pressable
                 key={e.id}
+                disabled={!!fund.is_archived}
                 style={styles.item}
                 onPress={() =>
                   router.push({
@@ -172,13 +205,13 @@ export default function FundScreen() {
           })}
         </View>
 
-        <Pressable
+        {!fund.is_archived && <Pressable
           style={styles.editRow}
           onPress={() => router.push({ pathname: '/fund/edit', params: { id: fund.id } })}
         >
           <Ionicons name="create-outline" size={18} color={colors.textMuted} />
           <Text style={styles.editText}>{t('funds.editFund')}</Text>
-        </Pressable>
+        </Pressable>}
       </ScrollView>
     </View>
   );

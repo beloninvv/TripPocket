@@ -160,6 +160,20 @@ export async function ensureSyncSchema(db: SyncDatabase): Promise<void> {
       reason TEXT NOT NULL
     );
 
+    -- Private to this account file. Neither table has a sync trigger.
+    CREATE TABLE IF NOT EXISTS metrics_local (
+      id INTEGER PRIMARY KEY CHECK (id=1),
+      consent TEXT,
+      since TEXT,
+      revoke INTEGER NOT NULL,
+      CHECK ((revoke=0 AND consent IS NOT NULL AND since IS NOT NULL)
+          OR (revoke=1 AND consent IS NULL AND since IS NULL))
+    );
+    CREATE TABLE IF NOT EXISTS metrics_queue (
+      day TEXT PRIMARY KEY NOT NULL,
+      sent INTEGER NOT NULL DEFAULT 0 CHECK (sent IN (0,1))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_sync_dirty_entity ON sync_dirty(entity);
     CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON sync_outbox(status);
     CREATE INDEX IF NOT EXISTS idx_sync_conflicts_open ON sync_conflicts(resolved_at);

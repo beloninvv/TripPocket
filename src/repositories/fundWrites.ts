@@ -1,6 +1,38 @@
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { FundEntryRow, FundEntryType, FundSource } from '../db/types';
-import { serializedTransaction, type SyncDatabase } from '../sync/db';
+import { runSerialized, serializedTransaction, type SyncDatabase } from '../sync/db';
+import { prepareManualActivity } from '../services/productActivity';
+
+export class FundUnavailableError extends Error {
+  constructor() {
+    super('Fund unavailable');
+  }
+}
+
+// Check the state inside the serialized mutation. A pull can archive a fund
+// after its form, payment chooser or delete confirmation has already opened.
+export async function setFundArchiveState(db: SyncDatabase, id: string, archived: boolean) {
+  const result = await runSerialized(db,
+    'UPDATE funds SET is_archived = ? WHERE id = ? AND user_id = ? AND is_archived = ?',
+    [archived ? 1 : 0, id, LOCAL_USER_ID, archived ? 0 : 1]);
+  if (!result.changes) throw new FundUnavailableError();
+}
+
+export async function deleteEmptyFundRow(db: SyncDatabase, id: string) {
+  const result = await runSerialized(db,
+    `DELETE FROM funds WHERE id = ? AND user_id = ? AND is_archived = 0
+     AND NOT EXISTS (SELECT 1 FROM fund_entries WHERE fund_id = funds.id)`,
+    [id, LOCAL_USER_ID]);
+  if (!result.changes) throw new FundUnavailableError();
+}
+
+export async function deleteActiveFundEntry(db: SyncDatabase, id: string) {
+  const result = await runSerialized(db,
+    `DELETE FROM fund_entries WHERE id = ? AND user_id = ? AND EXISTS (
+       SELECT 1 FROM funds WHERE id = fund_entries.fund_id AND user_id = fund_entries.user_id AND is_archived = 0
+     )`, [id, LOCAL_USER_ID]);
+  if (!result.changes) throw new FundUnavailableError();
+}
 
 export type NewFundEntry = {
   fundId: string;
@@ -16,6 +48,7 @@ export type NewFundEntry = {
 export async function writeFundEntry(db: SyncDatabase, id: string, data: NewFundEntry, edit: boolean) {
   const purchase = data.type === 'expense' && !data.isReturn;
   const share = data.personalAmount ?? null;
+  const recordActivity = !edit && purchase && share != null && share > 0 ? prepareManualActivity(db) : undefined;
   if (!Number.isFinite(data.amount) || data.amount <= 0 ||
       (purchase ? share == null || !Number.isFinite(share) || share < 0 || share > data.amount : share != null) ||
       (data.isReturn && (data.type !== 'expense' || data.source !== 'me')) ||
@@ -24,8 +57,8 @@ export async function writeFundEntry(db: SyncDatabase, id: string, data: NewFund
   await serializedTransaction(db, async tx => {
     const fund = await tx.getFirstAsync<{ currency: string; home: string }>(
       `SELECT currency, coalesce((SELECT value FROM settings WHERE key='base_currency'), 'RUB') AS home
-       FROM funds WHERE id=? AND user_id=?`, [data.fundId, LOCAL_USER_ID]);
-    if (!fund) throw new Error('Fund not found');
+       FROM funds WHERE id=? AND user_id=? AND is_archived=0`, [data.fundId, LOCAL_USER_ID]);
+    if (!fund) throw new FundUnavailableError();
     const old = edit ? await tx.getFirstAsync<FundEntryRow>(
       'SELECT * FROM fund_entries WHERE id=? AND fund_id=? AND user_id=?',
       [id, data.fundId, LOCAL_USER_ID]) : null;
@@ -59,4 +92,5 @@ export async function writeFundEntry(db: SyncDatabase, id: string, data: NewFund
         [...values, id, LOCAL_USER_ID, data.fundId, Date.now()]);
     }
   });
+  await recordActivity?.();
 }

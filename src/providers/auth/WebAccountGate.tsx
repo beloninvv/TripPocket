@@ -29,6 +29,7 @@ import type {
   SyncConflictResolution,
   SyncStatus,
 } from '../../sync/types';
+import { MetricsProvider } from './MetricsProvider';
 import { WalletLock } from './WalletLock';
 import { getSetting } from '../../repositories/settingsRepo';
 import { installAccountWriteGuard } from '../../services/accountGuard';
@@ -484,7 +485,9 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
     return (
       <AccountProvider value={accountValue}>
         <ThemeProvider key={`${state.identity.ownerId}:${state.identity.generation}`}>
-          <WalletLock owner={state.identity.ownerId}>{children}</WalletLock>
+          <MetricsProvider owner={state.identity.ownerId} onError={handleAccountError}>
+            <WalletLock owner={state.identity.ownerId}>{children}</WalletLock>
+          </MetricsProvider>
         </ThemeProvider>
       </AccountProvider>
     );

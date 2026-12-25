@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 
 import { FundPersonalShare } from '../../src/components/FundPersonalShare';
 import { parsePersonalShare } from '../../src/lib/fund';
-import { addFundEntry } from '../../src/repositories/fundsRepo';
+import { addFundEntry, FundUnavailableError } from '../../src/repositories/fundsRepo';
 import { WebEntryForm } from '../../src/components/WebEntryForm';
 import { Button } from '../../src/components/Button';
 import { CategoryPicker } from '../../src/components/CategoryPicker';
@@ -32,7 +32,7 @@ import {
   useTemplates,
   useTransactions,
 } from '../../src/hooks/data';
-import type { TemplateRow, TransactionType } from '../../src/db/types';
+import type { PaymentMethod, TemplateRow, TransactionType } from '../../src/db/types';
 import { evalExpression, looksLikeExpression } from '../../src/lib/calc';
 import { formatAmount } from '../../src/lib/currencies';
 import { endOfMonth, startOfDay, startOfMonth } from '../../src/lib/date';
@@ -59,7 +59,9 @@ export default function AddTransactionScreen() {
   const { categories } = useCategories();
   const { spheres } = useSpheres();
   const { templates } = useTemplates();
-  const { funds } = useFunds();
+  const { funds: allFunds, reload: reloadFunds } = useFunds();
+  const funds = useMemo(() => allFunds.filter(f => !f.is_archived), [allFunds]);
+  const [method, setMethod] = useState<PaymentMethod>('card');
   const [paymentFundId, setPaymentFundId] = useState('');
   const [personalAmount, setPersonalAmount] = useState('');
 
@@ -75,7 +77,10 @@ export default function AddTransactionScreen() {
   const [linked, setLinked] = useState<{ id: string; sphere: string | null } | null>(null);
   const webTrip = type === 'expense' && linked && linked.id === trip?.id ? linked : null;
   const inTrip = Platform.OS === 'web' ? !!webTrip : nativeInTrip;
-  const selectedSphere = webTrip ? webTrip.sphere : sphereId;
+  const requestedSphere = webTrip ? webTrip.sphere : sphereId;
+  // A custom sphere may have been deleted in settings while this tab was mounted.
+  const selectedSphere = requestedSphere && spheres.length && !spheres.some(s => s.id === requestedSphere)
+    ? spheres[0].id : requestedSphere;
   useEffect(() => { setLinked(null); }, [trip?.id]);
   const [note, setNote] = useState('');
   const [spentAt, setSpentAt] = useState<number | null>(null); // null = «Сейчас»
@@ -284,6 +289,7 @@ export default function AddTransactionScreen() {
       assertWriteIdentity(identity);
       await addTransaction({
         type,
+        paymentMethod: isExpense && Platform.OS === 'web' ? method : null,
         amount: amountValue,
         currency,
         categoryId,
@@ -304,6 +310,7 @@ export default function AddTransactionScreen() {
           setSetting('last_in_trip', useTrip ? '1' : '0').catch(() => {});
         }
       }
+      setMethod('card');
       reloadMonth();
       // Привязка в PWA действует на одну покупку. В Expo Go сохраняем прошлый выбор.
       setAmount('');
@@ -316,6 +323,9 @@ export default function AddTransactionScreen() {
     } catch (error) {
       if (error instanceof AccountIdentityMismatchError) {
         notify(t('account.changedDuringSave'));
+      } else if (error instanceof FundUnavailableError) {
+        notify(t('funds.unavailable'));
+        await reloadFunds();
       } else {
         notify(t('common.error'), error instanceof Error ? error.message : String(error));
       }
@@ -339,8 +349,8 @@ export default function AddTransactionScreen() {
         onCurrency={pickCurrency}
         calculation={showPreview ? formatAmount(amountValue!, paymentFund?.currency ?? currency) : null}
         conversion={!paymentFund && homePreview != null ? formatAmount(homePreview, home) : null}
-        today={formatAmount(todaySpent, home)}
-        month={formatAmount(monthSpent, home)}
+        paymentMethod={method}
+        onMethod={setMethod}
         spheres={spheres}
         sphereId={selectedSphere}
         onSphere={(id) => webTrip ? setLinked({ ...webTrip, sphere: id }) : pickSphere(id)}
@@ -352,10 +362,12 @@ export default function AddTransactionScreen() {
         } : null)}
         funds={funds}
         paymentFundId={paymentFundId}
-        onPaymentFund={(id) => { setPaymentFundId(id); setPersonalAmount(''); setLinked(null); }}
+        onPaymentFund={(id) => {
+          setPaymentFundId(id);
+          setPersonalAmount('');
+          if (id) { setLinked(null); setMethod('card'); }
+        }}
         personalShare={paymentFund ? <FundPersonalShare amount={amountValue} currency={paymentFund.currency} value={personalAmount} onChange={setPersonalAmount} disabled={saving} /> : null}
-        templates={templates}
-        onTemplate={applyTemplate}
         note={note}
         onNote={setNote}
         spentAt={spentAt}
@@ -366,7 +378,7 @@ export default function AddTransactionScreen() {
         saved={savedFlash}
         onSave={onSave}
       >
-        <CategoryPicker categories={visibleCategories} value={categoryId} onChange={pickCategory} />
+        <CategoryPicker compact key={type + selectedSphere} categories={visibleCategories} value={categoryId} onChange={pickCategory} />
       </WebEntryForm>
     );
   }

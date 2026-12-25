@@ -65,4 +65,5 @@ deploy/stage-ca.pem
 # Personal exports, prepared imports and private analytics reports
 trippocket-import*.json
 trippocket-backup*.json
+trippocket-*.csv
 trippocket-metrics*.html

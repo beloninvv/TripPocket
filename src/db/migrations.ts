@@ -341,6 +341,24 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 10,
+    up: async (db) => {
+      await db.execAsync(`
+        ALTER TABLE transactions ADD COLUMN payment_method TEXT
+          CHECK (payment_method IS NULL OR (type = 'expense' AND payment_method IN ('card', 'cash')));
+      `);
+    },
+  },
+  {
+    version: 11,
+    up: async (db) => {
+      await db.execAsync(`
+        ALTER TABLE funds ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0
+          CHECK (is_archived IN (0, 1));
+      `);
+    },
+  },
 ];
 
 /** Категории сферы «Путешествия» (сеются и мигацией, и конвертером эксельки). */

@@ -10,7 +10,7 @@ import { DateField } from '../../src/components/DateField';
 import { ModalHeader } from '../../src/components/ModalHeader';
 import { TextField } from '../../src/components/TextField';
 import { useCategories, useSpheres } from '../../src/hooks/data';
-import type { TransactionType } from '../../src/db/types';
+import type { PaymentMethod, TransactionType } from '../../src/db/types';
 import {
   deleteTransaction,
   getTransaction,
@@ -40,6 +40,7 @@ export default function EditTransactionScreen() {
 
   const [loaded, setLoaded] = useState(false);
   const [type, setType] = useState<TransactionType>('expense');
+  const [method, setMethod] = useState<PaymentMethod | null>(null);
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('RUB');
   const [categoryId, setCategoryId] = useState<string | null>(null);
@@ -55,6 +56,7 @@ export default function EditTransactionScreen() {
       const tx = await getTransaction(id);
       if (tx) {
         setType(tx.type);
+        setMethod(tx.payment_method ?? null);
         setAmount(String(tx.amount));
         setCurrency(tx.currency);
         setCategoryId(tx.category_id);
@@ -107,6 +109,7 @@ export default function EditTransactionScreen() {
       }
       assertWriteIdentity(identity);
       await updateTransaction(id, {
+        paymentMethod: type === 'expense' ? method : null,
         amount: amountValue,
         currency,
         categoryId,
@@ -163,7 +166,7 @@ export default function EditTransactionScreen() {
             <style>{webEditStyles}</style>
             <div className="edit-entry-scroll">
               <div className="edit-entry-content">
-                <div className="edit-entry-amount">
+                <div className="edit-entry-amount" style={{ '--digits': Math.max(1, amount.length) } as React.CSSProperties}>
                   <TextField label={t('common.amount')} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
                   <span>{currency}</span>
                 </div>
@@ -171,6 +174,15 @@ export default function EditTransactionScreen() {
                   <Text style={styles.label}>{t('common.currency')}</Text>
                   <CurrencyPicker value={currency} onChange={setCurrency} />
                 </div>
+                {type === 'expense' && <div className="edit-entry-field">
+                  <Text style={styles.label}>{t('payment.source')}</Text>
+                  <div className="edit-entry-spheres" role="group" aria-label={t('payment.source')}>
+                    {(['card', 'cash', null] as const).map(value =>
+                      <button key={value ?? 'unknown'} aria-pressed={method === value} onClick={() => setMethod(value)}>
+                        {t(`payment.${value ?? 'unknown'}`)}
+                      </button>)}
+                  </div>
+                </div>}
                 {type === 'expense' && spheres.length > 0 && <div className="edit-entry-field">
                   <Text style={styles.label}>{t('add.sphere')}</Text>
                   <div className="edit-entry-spheres" role="group" aria-label={t('add.sphere')}>
@@ -306,9 +318,10 @@ const webEditStyles = `
 .tp-edit-entry .edit-entry-content,.tp-edit-entry footer { box-sizing:border-box; width:100%; max-width:560px; margin:0 auto; padding:0 20px 24px }
 .tp-edit-entry .edit-entry-content { display:flex; flex-direction:column; gap:22px }
 .tp-edit-entry .edit-entry-amount { display:flex; align-items:center; gap:12px; padding:17px 0 2px }
-.tp-edit-entry .edit-entry-amount > div { flex:1; min-width:0 }
+.tp-edit-entry .edit-entry-amount > div { flex:1; min-width:0; container-type:inline-size }
 .tp-edit-entry .edit-entry-amount input {
-  border:0; border-radius:0; background:transparent; padding:0; height:76px; font-size:clamp(43px,13vw,60px);
+  border:0; border-radius:0; background:transparent; padding:0; height:76px;
+  font-size:clamp(16px,calc(100cqw / var(--digits) / .58),clamp(43px,13vw,60px));
   font-weight:500; letter-spacing:-.055em; font-variant-numeric:tabular-nums;
 }
 .tp-edit-entry .edit-entry-amount input:focus-visible { outline:2px solid var(--edit-accent); outline-offset:3px; border-radius:8px }
@@ -325,4 +338,8 @@ const webEditStyles = `
 .tp-edit-entry .edit-entry-details { display:flex; flex-direction:column; gap:20px }
 .tp-edit-entry footer { display:flex; flex-direction:column; gap:8px; padding-top:12px; padding-bottom:max(20px,env(safe-area-inset-bottom,0px)); border-top:1px solid var(--edit-line) }
 @media (max-height:680px) { .tp-edit-entry .edit-entry-amount { padding-top:0 } .tp-edit-entry .edit-entry-content { gap:17px } }
+@media (max-height:440px) {
+  .tp-edit-entry footer { flex-direction:row; padding-top:8px; padding-bottom:max(8px,env(safe-area-inset-bottom,0px)) }
+  .tp-edit-entry footer > * { flex:1; min-width:0 }
+}
 `;

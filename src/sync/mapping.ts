@@ -79,6 +79,7 @@ export const ENTITY_MAPPINGS: Record<SyncEntity, EntityMapping> = {
     extraColumns: ['user_id'],
     fields: [
       { column: 'type', wire: 'type', kind: 'string' },
+      { column: 'payment_method', wire: 'payment_method', kind: 'nullable-string', optional: true },
       { column: 'amount', wire: 'amount', kind: 'decimal' },
       { column: 'currency', wire: 'currency', kind: 'string', currency: true },
       { column: 'amount_home', wire: 'amount_home', kind: 'nullable-decimal' },
@@ -126,6 +127,7 @@ export const ENTITY_MAPPINGS: Record<SyncEntity, EntityMapping> = {
       { column: 'budget', wire: 'budget', kind: 'nullable-decimal' },
       { column: 'goal', wire: 'goal', kind: 'nullable-decimal' },
       { column: 'target_date', wire: 'target_date', kind: 'nullable-timestamp' },
+      { column: 'is_archived', wire: 'is_archived', kind: 'flag', optional: true },
       { column: 'created_at', wire: 'created_at', kind: 'timestamp' },
     ],
   },

@@ -15,7 +15,7 @@ export function Screen({ title, children }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
+    <SafeAreaView style={styles.safe} edges={Platform.OS === 'web' ? [] : ['top']}>
       {title ? <Text accessibilityRole={Platform.OS === 'web' ? 'header' : undefined} style={styles.title}>{title}</Text> : null}
       <View style={styles.body}>{children}</View>
     </SafeAreaView>

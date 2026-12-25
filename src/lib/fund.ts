@@ -23,6 +23,9 @@ export function parsePersonalShare(input: string, total: number): number | null 
 }
 
 export function entryRoute(row: TransactionWithCategory) {
+  if (row.fund_id && row.fund_archived) {
+    return { pathname: '/fund/[id]' as const, params: { id: row.fund_id } };
+  }
   return row.fund_id && row.fund_entry_id
     ? { pathname: '/fund/entry' as const, params: { fundId: row.fund_id, entryId: row.fund_entry_id } }
     : { pathname: '/transaction/[id]' as const, params: { id: row.id } };

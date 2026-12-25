@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -9,7 +9,8 @@ import { DateField } from '../../src/components/DateField';
 import { ModalHeader } from '../../src/components/ModalHeader';
 import { TextField } from '../../src/components/TextField';
 import { evalExpression } from '../../src/lib/calc';
-import { createFund, deleteFund, getFund, updateFund } from '../../src/repositories/fundsRepo';
+import { useFund } from '../../src/hooks/data';
+import { createFund, deleteEmptyFund, deleteFund, FundUnavailableError, updateFund } from '../../src/repositories/fundsRepo';
 import { confirmAction, notify } from '../../src/components/feedback';
 import {
   assertWriteIdentity,
@@ -32,19 +33,30 @@ export default function EditFundScreen() {
   const [goal, setGoal] = useState('');
   const [targetDate, setTargetDate] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const { fund, entries, loading, reload } = useFund(id);
+  const initialized = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!id) return;
-    getFund(id).then((fund) => {
-      if (!fund) return;
-      setName(fund.name);
-      setBudget(fund.budget != null ? String(fund.budget) : '');
-      setGoal(fund.goal != null ? String(fund.goal) : '');
-      setTargetDate(fund.target_date);
-    });
-  }, [id]);
+    // A background sync can refresh the archive flag while the user is typing.
+    if (!fund || fund.id !== id || initialized.current === id) return;
+    initialized.current = id;
+    setName(fund.name);
+    setBudget(fund.budget != null ? String(fund.budget) : '');
+    setGoal(fund.goal != null ? String(fund.goal) : '');
+    setTargetDate(fund.target_date);
+  }, [id, fund]);
 
-  const canSave = name.trim().length > 0 && !saving;
+  const unavailable = !!id && (!fund || fund.id !== id || !!fund.is_archived);
+  const canSave = !unavailable && name.trim().length > 0 && !saving;
+  const canDelete = !!id && !unavailable && (Platform.OS !== 'web' || !entries.length);
+
+  async function reportError(error: unknown) {
+    if (error instanceof AccountIdentityMismatchError) notify(t('account.changedDuringSave'));
+    else if (error instanceof FundUnavailableError) {
+      notify(t('funds.unavailable'));
+      await reload();
+    } else notify(t('common.error'), error instanceof Error ? error.message : String(error));
+  }
 
   async function onSave() {
     if (!canSave) return;
@@ -62,33 +74,34 @@ export default function EditFundScreen() {
       else await createFund(values);
       router.back();
     } catch (error) {
-      if (error instanceof AccountIdentityMismatchError) {
-        notify(t('account.changedDuringSave'));
-      } else {
-        notify(t('common.error'), error instanceof Error ? error.message : String(error));
-      }
+      await reportError(error);
     } finally {
       setSaving(false);
     }
   }
 
   async function onDelete() {
-    if (!id) return;
+    if (!id || saving || !canDelete) return;
+    const identity = captureWriteIdentity();
     const ok = await confirmAction({
       title: name,
-      message: t('funds.deleteConfirm'),
+      message: t(Platform.OS === 'web' ? 'funds.deleteEmptyConfirm' : 'funds.deleteConfirm'),
       confirmLabel: t('common.delete'),
       cancelLabel: t('common.cancel'),
       destructive: true,
     });
     if (!ok) return;
-    const identity = captureWriteIdentity();
+    setSaving(true);
     try {
       assertWriteIdentity(identity);
-      await deleteFund(id);
+      if (Platform.OS === 'web') await deleteEmptyFund(id);
+      else await deleteFund(id);
+      assertWriteIdentity(identity);
       router.dismissAll();
     } catch (error) {
-      notify(t('common.error'), error instanceof Error ? error.message : String(error));
+      await reportError(error);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -98,7 +111,9 @@ export default function EditFundScreen() {
         title={id ? t('funds.editFund') : t('funds.new')}
         onClose={() => router.back()}
       />
-      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+      {unavailable ? <Text style={{ color: colors.textMuted, padding: spacing.lg }}>
+        {t(loading ? 'common.loading' : 'funds.unavailable')}
+      </Text> : <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         {Platform.OS === 'web' && <View style={styles.intro}>
           <View style={styles.introIcon}><Ionicons name="leaf-outline" size={27} color={colors.primary} /></View>
           <Text style={styles.introText}>{t('funds.emptyHint')}</Text>
@@ -137,8 +152,9 @@ export default function EditFundScreen() {
           loading={saving}
           style={{ marginTop: spacing.sm }}
         />
-        {id ? <Button title={t('common.delete')} variant="danger" onPress={onDelete} /> : null}
-      </ScrollView>
+        {canDelete && <Button title={t('common.delete')} variant="danger" onPress={onDelete} disabled={saving} />}
+        {id && !canDelete && <Text style={{ color: colors.textMuted }}>{t('funds.historyHint')}</Text>}
+      </ScrollView>}
     </View>
   );
 }

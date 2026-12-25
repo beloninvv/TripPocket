@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { FundRow, SphereRow, TemplateRow, TransactionType, TripRow } from '../db/types';
+import type { PaymentMethod, FundRow, SphereRow, TransactionType, TripRow } from '../db/types';
 import { CURRENCIES, getCurrency } from '../lib/currencies';
-import { formatDay, formatTime } from '../lib/date';
+import { formatDay, startOfDay } from '../lib/date';
 import { useTheme } from '../theme/ThemeProvider';
+import { ProfileButton } from './WalletUI';
 import { DateField } from './DateField';
 
 type Props = {
@@ -18,8 +19,8 @@ type Props = {
   onCurrency: (code: string) => void;
   calculation: string | null;
   conversion: string | null;
-  today: string;
-  month: string;
+  paymentMethod: PaymentMethod;
+  onMethod: (method: PaymentMethod) => void;
   spheres: SphereRow[];
   sphereId: string | null;
   onSphere: (id: string) => void;
@@ -30,8 +31,6 @@ type Props = {
   paymentFundId: string;
   onPaymentFund: (id: string) => void;
   personalShare: ReactNode;
-  templates: TemplateRow[];
-  onTemplate: (template: TemplateRow) => void;
   note: string;
   onNote: (value: string) => void;
   spentAt: number | null;
@@ -49,116 +48,146 @@ export function WebEntryForm(p: Props) {
   const router = useRouter();
   const { colors, isDark } = useTheme();
   const [calendar, setCalendar] = useState(false);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const amountInput = useRef<HTMLInputElement>(null);
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
   const expense = p.type === 'expense';
   const fund = expense ? p.funds.find((f) => f.id === p.paymentFundId) : undefined;
   const sphere = p.spheres.find((s) => s.id === p.sphereId);
-  const date = p.spentAt == null ? t('common.today') :
-    formatDay(p.spentAt, i18n.language) + ' · ' + formatTime(p.spentAt, i18n.language);
+  const currentDay = p.spentAt == null || startOfDay(p.spentAt) === startOfDay(Date.now());
+  const previousDay = p.spentAt != null && startOfDay(p.spentAt) === startOfDay(yesterday.getTime());
+  const date = currentDay ? t('common.today') : previousDay ? t('add.yesterday') : formatDay(p.spentAt!, i18n.language);
   const icon = (name: keyof typeof Ionicons.glyphMap, color = colors.textMuted, size = 18) =>
     <Ionicons name={name} color={color} size={size} />;
-  const variables = {
-    '--ink': colors.text, '--sub': colors.textMuted, '--line': colors.border,
-    '--accent': colors.primary, '--wash': colors.surfaceAlt, '--paper': colors.background,
-    '--on-accent': colors.onPrimary, colorScheme: isDark ? 'dark' : 'light',
-  } as CSSProperties;
+  const [calculator, setCalculator] = useState(false);
+  // Keep the draft blocked until the user explicitly picks another source.
+  const missingFund = expense && !!p.paymentFundId && !fund;
+  const payment = missingFund ? '' : fund ? 'fund:' + fund.id : p.paymentMethod;
+  function changePayment(next: string) {
+    if (next === 'cash' || next === 'card') {
+      p.onPaymentFund('');
+      p.onMethod(next);
+    } else {
+      p.onPaymentFund(next.slice('fund:'.length));
+    }
+  }
 
   return (
-    <section className="tp-entry" style={variables} aria-label={t('add.title')}>
+    <section className="tp-entry" style={{ colorScheme: isDark ? 'dark' : 'light' }} aria-label={t('add.title')}>
       <style>{entryStyles}</style>
       <div className="entry-scroll">
         <fieldset disabled={p.saving}>
           <header>
             <h1>{t('add.title')}</h1>
-            <button aria-expanded={calendar} aria-label={t(calendar ? 'add.closeDate' : 'common.dateTime')}
+            <button className="entry-date" aria-expanded={calendar} aria-label={t(calendar ? 'add.closeDate' : 'common.dateTime')}
               onClick={() => setCalendar(!calendar)}>
-              {icon('calendar-clear-outline', colors.primary, 16)} {date}
+              {icon('calendar-clear-outline', colors.text, 16)} {date}
             </button>
+            <ProfileButton />
           </header>
           {calendar && <div className="entry-calendar">
-            <DateField label={t('common.dateTime')} value={p.spentAt} onChange={p.onDate}
-              locale={i18n.language} mode="datetime" />
-            <button onClick={() => setCalendar(false)}>{t('add.closeDate')}</button>
+            <div className="entry-days">
+              <button aria-pressed={currentDay} onClick={() => { p.onDate(null); setCalendar(false); }}>
+                {t('common.today')}
+              </button>
+              <button aria-pressed={previousDay} onClick={() => {
+                const day = new Date();
+                day.setDate(day.getDate() - 1);
+                p.onDate(day.getTime());
+                setCalendar(false);
+              }}>{t('add.yesterday')}</button>
+            </div>
+            <DateField label={t('add.chooseDate')} value={p.spentAt ?? Date.now()} onChange={p.onDate}
+              clearable={false} locale={i18n.language} mode="datetime" />
+            <button className="entry-date-done" onClick={() => setCalendar(false)}>{t('common.done')}</button>
           </div>}
-          <div className="entry-tabs">
-            {(['expense', 'income'] as const).map((type) =>
-              <button key={type} onClick={() => p.onType(type)} aria-pressed={p.type === type}>
-                {t('common.' + type)}
-              </button>)}
-            {expense && !fund && <button className="entry-templates" aria-expanded={templatesOpen}
-              onClick={() => p.templates.length ? setTemplatesOpen(!templatesOpen) : router.push('/templates')}>
-              {icon('copy-outline', colors.primary, 16)}{t('templates.pick')}
-            </button>}
+          <div className="entry-card">
+            <div className="entry-tabs">
+              {(['expense', 'income'] as const).map((type) =>
+                <button key={type} onClick={() => p.onType(type)} aria-pressed={p.type === type}>
+                  {t('common.' + type)}
+                </button>)}
+            </div>
+            <div className="entry-amount" onClick={event => {
+              if (event.target === event.currentTarget) amountInput.current?.focus();
+            }}>
+              <input ref={amountInput} aria-label={t('common.amount')} inputMode="decimal" enterKeyHint="done" autoComplete="off" spellCheck={false}
+                value={p.amount} placeholder={t('add.amountPlaceholder')} onChange={e => {
+                  // Reject the whole edit so pasted text cannot silently change the amount.
+                  if (/^[0-9.,+*/()\s-]*$/.test(e.target.value)) p.onAmount(e.target.value);
+                }}
+                style={{ width: Math.max(1.05, p.amount.length * 0.57 + 0.35) + 'em',
+                  fontSize: p.amount.length > 6
+                    ? `clamp(16px, calc((100cqw - 84px) / ${p.amount.length} / .58), ${p.amount.length > 10 ? 28 : 38}px)`
+                    : undefined }} />
+              <label>
+                {p.currency === 'RUB' ? '₽' : p.currency} {!fund && icon('chevron-down', colors.primary, 15)}
+                {!fund && <select aria-label={t('common.currency')} value={p.currency} onChange={(e) => p.onCurrency(e.target.value)}>
+                  {!getCurrency(p.currency) && <option value={p.currency}>{p.currency}</option>}
+                  {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} {c.symbol}</option>)}
+                </select>}
+              </label>
+            </div>
+            {(p.calculation || p.conversion) && <div className="entry-preview" aria-live="polite">
+              {[p.calculation && '= ' + p.calculation, p.conversion && '≈ ' + p.conversion].filter(Boolean).join(' · ')}
+            </div>}
+            <div className="entry-pay-row">
+              {expense && <label className="entry-payment">
+                {fund ? icon('wallet-outline') : p.paymentMethod === 'card'
+                  ? <i className="entry-bank" aria-hidden="true" /> : icon('cash-outline')}
+                <strong>{missingFund ? t('funds.choosePayment') : fund?.name ?? t(`payment.${p.paymentMethod}`)}</strong>{icon('chevron-down', colors.text, 16)}
+                <select aria-label={t('payment.source')} value={payment} onChange={(e) => changePayment(e.target.value)}>
+                  {missingFund && <option value="" disabled>{t('funds.choosePayment')}</option>}
+                  <option value="card">{t('payment.card')}</option>
+                  <option value="cash">{t('payment.cash')}</option>
+                  {p.funds.length > 0 && <optgroup label={t('tabs.funds')}>
+                    {p.funds.map((f) => <option key={f.id} value={'fund:' + f.id}>{f.name} · {f.currency}</option>)}
+                  </optgroup>}
+                </select>
+              </label>}
+              <button className="entry-calculator" aria-label={t('payment.calculator')} aria-expanded={calculator}
+                onPointerDown={event => {
+                  if (document.activeElement?.getAttribute('inputmode') === 'decimal') event.preventDefault();
+                }}
+                onClick={() => setCalculator(!calculator)}>{icon('calculator-outline', colors.text, 21)}</button>
+            </div>
+            {missingFund && <div role="alert" className="entry-preview">{t('funds.unavailable')}</div>}
+            {calculator && <div className="entry-math" onPointerDown={(event) => {
+                // Pressing a math key should not close the phone's numeric keyboard.
+                if (document.activeElement?.getAttribute('inputmode') === 'decimal') event.preventDefault();
+            }}>
+              {Object.entries({ '+': '+', '-': '−', '*': '×', '/': '÷' }).map(([op, label]) =>
+                <button key={op} onClick={() => p.onAmount(p.amount + op)}>{label}</button>)}
+              <button aria-label={t('add.backspace')} onClick={() => p.onAmount(p.amount.slice(0, -1))}>
+                {icon('backspace-outline', colors.textMuted, 21)}
+              </button>
+            </div>}
           </div>
-          {expense && !fund && templatesOpen && <div className="entry-options">
-            {p.templates.map((tpl) => <button key={tpl.id} onClick={() => {
-              p.onTemplate(tpl);
-              setTemplatesOpen(false);
-            }}>{tpl.name}</button>)}
-            <button onClick={() => router.push('/templates')}>{t('add.editTemplates')}</button>
-          </div>}
-
-          {expense && <label className="entry-line entry-payment">
-            {icon('wallet-outline', colors.primary)}{t('payment.source')}
-            <strong>{fund?.name ?? t('payment.ordinary')}</strong>{icon('chevron-down', colors.primary, 15)}
-            <select aria-label={t('payment.source')} value={p.paymentFundId} onChange={(e) => { p.onPaymentFund(e.target.value); setTemplatesOpen(false); }}>
-              <option value="">{t('payment.ordinary')}</option>
-              {p.funds.map((f) => <option key={f.id} value={f.id}>{f.name} · {f.currency}</option>)}
-            </select>
-          </label>}
-          <div className="entry-amount">
-            <input aria-label={t('common.amount')} inputMode="decimal" autoComplete="off" spellCheck={false}
-              value={p.amount} placeholder={t('add.amountPlaceholder')} onChange={(e) => p.onAmount(e.target.value)}
-              style={{ width: Math.max(1.05, p.amount.length * 0.57 + 0.35) + 'em',
-                fontSize: p.amount.length > 10 ? 28 : p.amount.length > 6 ? 38 : undefined }} />
-            <label>
-              {p.currency} {!fund && icon('chevron-down', colors.primary, 15)}
-              {!fund && <select aria-label={t('common.currency')} value={p.currency} onChange={(e) => p.onCurrency(e.target.value)}>
-                {!getCurrency(p.currency) && <option value={p.currency}>{p.currency}</option>}
-                {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} {c.symbol}</option>)}
-              </select>}
-            </label>
+          <div className="entry-choice">
+            {expense && !fund && <label className="entry-sphere">
+              <strong>{sphere?.name}</strong>{icon('chevron-down', colors.text, 16)}
+              <select aria-label={t('add.sphere')} value={p.sphereId ?? ''} onChange={(e) => p.onSphere(e.target.value)}>
+                {!sphere && <option value="" disabled>—</option>}
+                {p.spheres.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </label>}
           </div>
-          {(p.calculation || p.conversion) && <div className="entry-preview" aria-live="polite">
-            {[p.calculation && '= ' + p.calculation, p.conversion && '≈ ' + p.conversion].filter(Boolean).join(' · ')}
-          </div>}
-          <div className="entry-math" onPointerDown={(event) => {
-            // Pressing a math key should not close the phone's numeric keyboard.
-            if (document.activeElement?.getAttribute('inputmode') === 'decimal') event.preventDefault();
-          }}>
-            {Object.entries({ '+': '+', '-': '−', '*': '×', '/': '÷' }).map(([op, label]) =>
-              <button key={op} onClick={() => p.onAmount(p.amount + op)}>{label}</button>)}
-            <button aria-label={t('add.backspace')} onClick={() => p.onAmount(p.amount.slice(0, -1))}>
-              {icon('backspace-outline', colors.textMuted, 21)}
-            </button>
-          </div>
-
           {fund ? <div className="entry-fund-share">
             <div className="entry-fund-context">{icon('leaf-outline', colors.primary)} {t('payment.major')} <span>→</span> <strong>{fund.name}</strong></div>
             {p.personalShare}
           </div> : <div className="entry-categories" role="group" aria-label={t('add.pickCategory')}>{p.children}</div>}
-          {expense && !fund && <label className="entry-line">
-            {icon('layers-outline')}{t('add.sphere')}
-            <strong>{sphere?.name}</strong>{icon('chevron-down', colors.primary, 15)}
-            <select aria-label={t('add.sphere')} value={p.sphereId ?? ''} onChange={(e) => p.onSphere(e.target.value)}>
-              {!sphere && <option value="" disabled>—</option>}
-              {p.spheres.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-          </label>}
-          <label className="entry-line">
-            {icon('pencil-outline')}
-            <input aria-label={t('common.note')} value={p.note} onChange={(e) => p.onNote(e.target.value)}
-              placeholder={t(expense ? 'add.notePlaceholder' : 'add.incomeNote')} />
-          </label>
-          {expense && !fund && p.trip && <button className="entry-line entry-trip" role="switch" aria-checked={p.inTrip}
-            onClick={p.onTrip}>
-            {icon('airplane-outline')}
-            <span>{t('add.linkTrip')}<small>{p.trip.name}</small></span>
-            <i aria-hidden="true" />
-          </button>}
-          <div className="entry-totals" role="group" aria-label={t('add.totals')}>
-            <span>{t('common.today')} <b>{p.today}</b></span>
-            <span>{t('add.monthSpent')} <b>{p.month}</b></span>
+          <div className="entry-details">
+            <label className="entry-line">
+              {icon('pencil-outline')}
+              <input aria-label={t('common.note')} value={p.note} onChange={(e) => p.onNote(e.target.value)}
+                placeholder={t(expense ? 'add.notePlaceholder' : 'add.incomeNote')} />
+            </label>
+            {expense && !fund && p.trip && <button className="entry-line entry-trip" role="switch" aria-checked={p.inTrip}
+              onClick={p.onTrip}>
+              {icon('airplane-outline')}
+              <span>{t('add.linkTrip')}<small>{p.trip.name}</small></span>
+              <i aria-hidden="true" />
+            </button>}
           </div>
         </fieldset>
       </div>
@@ -167,7 +196,7 @@ export function WebEntryForm(p: Props) {
           {icon('checkmark-circle', colors.success)} {t('add.saved')} · {t('tabs.expenses')}
         </button>}
         <button className="entry-save" disabled={!p.canSave} aria-busy={p.saving}
-          onClick={() => { setCalendar(false); void p.onSave(); }}>
+          onClick={() => { setCalendar(false); setCalculator(false); void p.onSave(); }}>
           {p.saving ? t('common.loading') : t('common.save')}
         </button>
       </footer>
@@ -178,16 +207,19 @@ export function WebEntryForm(p: Props) {
 const entryStyles = `
 .tp-entry {
   display:flex; flex:1; min-height:0; flex-direction:column; color:var(--ink); background:var(--paper);
+  background-image:linear-gradient(to bottom,var(--paper),transparent env(safe-area-inset-top,0px)),
+    radial-gradient(ellipse 75% 38% at 20% 12%,color-mix(in srgb,var(--accent) 15%,transparent),transparent),
+    radial-gradient(ellipse 65% 35% at 98% 38%,color-mix(in srgb,var(--accent) 6%,transparent),transparent);
   font: 16px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
   letter-spacing:-.02em; font-variant-numeric:tabular-nums;
-  padding-top:env(safe-area-inset-top,0px); box-sizing:border-box;
+  box-sizing:border-box;
 }
 .tp-entry .entry-scroll { overflow:auto; flex:1; min-height:0; overscroll-behavior:contain }
 .tp-entry fieldset, .tp-entry footer {
   box-sizing:border-box; border:0; margin:0 auto; padding:0 clamp(16px,5vw,26px);
   width:100%; min-width:0; max-width:540px;
 }
-.tp-entry button, .tp-entry input, .tp-entry select {
+.tp-entry :where(button, input, select) {
   font:inherit; letter-spacing:inherit; padding:0; color:inherit; background:none; border:0; min-width:0;
 }
 .tp-entry button, .tp-entry select { cursor:pointer }
@@ -196,28 +228,51 @@ const entryStyles = `
 .tp-entry button:focus-visible, .tp-entry label:focus-within { outline:2px solid var(--accent); outline-offset:2px }
 .tp-entry input { outline:none; caret-color:var(--accent) }
 .tp-entry select { position:absolute; inset:0; width:100%; height:100%; opacity:0; font-size:16px }
-.tp-entry header, .tp-entry .entry-tabs, .tp-entry .entry-amount, .tp-entry .entry-math {
-  display:flex; align-items:center;
+.tp-entry header,.tp-entry .entry-tabs,.tp-entry .entry-amount,.tp-entry .entry-math,.tp-entry .entry-pay-row,
+.tp-entry .entry-choice { display:flex; align-items:center; gap:8px }
+.tp-entry header { padding:15px 0 14px; flex-wrap:wrap }
+.tp-entry h1 { font-size:clamp(24px,7.8vw,32px); font-weight:680; letter-spacing:-.05em; margin:0 auto 0 0 }
+.tp-entry .entry-calendar { padding:14px 16px 4px; background:var(--surface); margin-bottom:12px; border-radius:22px; box-shadow:var(--depth) }
+.tp-entry .entry-calendar button { justify-content:center; min-height:44px; font-size:16px }
+.tp-entry .entry-days { display:flex; background:var(--wash); padding:3px; border-radius:24px; margin-bottom:14px }
+.tp-entry .entry-days button { flex:1; border-radius:22px }
+.tp-entry .entry-days button[aria-pressed=true] { background:var(--surface); color:var(--accent); font-weight:600; box-shadow:var(--depth) }
+.tp-entry .entry-date-done { width:100%; color:var(--accent); font-weight:600 }
+.tp-entry .entry-card {
+  background:linear-gradient(145deg,color-mix(in srgb,var(--surface) 72%,transparent),color-mix(in srgb,var(--surface) 28%,transparent));
+  padding:10px; border-radius:26px; box-shadow:inset 0 0 0 1px var(--hair),var(--depth)
 }
-.tp-entry header { padding:18px 0 9px; gap:8px; justify-content:space-between; flex-wrap:wrap }
-.tp-entry h1 { font-size:clamp(23px,6.8vw,29px); font-weight:600; letter-spacing:-.046em; margin:0 }
-.tp-entry header button,.tp-entry .entry-calendar button { color:var(--accent); min-height:40px; font-size:14px }
-.tp-entry .entry-tabs { gap:18px }
-.tp-entry .entry-tabs button { font-size:15px; min-height:42px; color:var(--sub); border-bottom:2px solid transparent }
-.tp-entry .entry-tabs button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); font-weight:600 }
-.tp-entry .entry-tabs .entry-templates { margin-left:auto; color:var(--accent); font-size:14px }
-.tp-entry .entry-options { display:flex; flex-wrap:wrap; gap:6px; padding:10px 0 2px }
-.tp-entry .entry-options button { background:var(--wash); font-size:14px; padding:9px 13px; border-radius:20px; overflow-wrap:anywhere }
-.tp-entry .entry-options button:last-child { color:var(--accent) }
-.tp-entry .entry-amount { margin:18px 0 0; justify-content:center; gap:8px; min-height:70px }
+.tp-entry .entry-tabs { border-radius:24px; padding:4px; background:color-mix(in srgb,var(--ink) 7%,transparent) }
+.tp-entry .entry-tabs button { font-size:16px; flex:1; min-height:37px; justify-content:center; color:var(--sub); font-weight:520; border-radius:24px }
+.tp-entry .entry-tabs button[aria-pressed=true] { background:var(--surface); color:var(--ink); font-weight:610; box-shadow:0 1px 5px #0001 }
+.tp-entry .entry-date,.tp-entry .entry-chips button,.tp-entry .entry-payment,.tp-entry .entry-calculator {
+  min-height:42px; font-size:15px; padding:0 13px; border-radius:24px; font-weight:500;
+  background:var(--glass); box-shadow:inset 0 1px 1px var(--hair),inset 0 0 0 .7px var(--line),var(--depth);
+  backdrop-filter:blur(16px) saturate(150%); -webkit-backdrop-filter:blur(16px) saturate(150%)
+}
+.tp-entry .entry-pay-row { justify-content:center }
+.tp-entry .entry-payment { flex:1; min-width:0; justify-content:center; font-size:16px }
+.tp-entry .entry-payment strong { overflow-wrap:anywhere; font-weight:550 }
+.tp-entry .entry-bank { background:linear-gradient(135deg,#102c6b,#319dff); width:29px; height:19px; border-radius:5px; position:relative; overflow:hidden; flex:none }
+.tp-entry .entry-bank:before { content:''; position:absolute; border:1px solid #fffa; width:27px; height:27px; border-radius:50%; top:-5px; left:12px; box-shadow:0 0 0 3px #ffffff38,0 0 0 6px #ffffff24 }
+.tp-entry .entry-bank:after { content:''; position:absolute; width:6px; height:4px; border-radius:1px; background:#fff0bd; top:5px; left:4px }
+.tp-entry .entry-calculator { width:42px; justify-content:center; flex:none; padding:0 }
+.tp-entry .entry-calculator[aria-expanded=true] { background:var(--soft) }
+.tp-entry .entry-choice { flex-wrap:wrap; justify-content:space-between; margin:15px 0 8px }
+.tp-entry .entry-sphere { min-height:40px; font-size:19px; max-width:100%; overflow-wrap:anywhere }
+.tp-entry .entry-sphere strong { font-weight:620 }
+.tp-entry .entry-chips { display:flex; flex-wrap:wrap; gap:8px 7px }
+.tp-entry .entry-chips button { max-width:100%; overflow-wrap:anywhere; padding-block:6px }
+.tp-entry .entry-chips button[aria-pressed=true] { background:var(--accent); color:var(--on-accent); box-shadow:none }
+.tp-entry .entry-details { background:var(--surface); padding:0 15px; border-radius:22px; box-shadow:var(--depth); margin-bottom:12px }
+.tp-entry .entry-amount { container-type:inline-size; cursor:text; justify-content:center; min-height:94px }
 .tp-entry .entry-amount input { font-size:clamp(48px,14vw,60px); text-align:center; font-weight:500; letter-spacing:-.055em; max-width:calc(100% - 84px) }
 .tp-entry .entry-amount input::placeholder { color:var(--ink); opacity:1 }
 .tp-entry .entry-amount label { color:var(--accent); font-size:21px; font-weight:500; min-height:44px }
-.tp-entry .entry-preview { font-size:14px; text-align:center; color:var(--sub); overflow-wrap:anywhere }
-.tp-entry .entry-math { justify-content:center; gap:6px; margin:4px 0 15px }
+.tp-entry .entry-preview { margin:-6px 0 12px; font-size:15px; text-align:center; color:var(--sub); overflow-wrap:anywhere }
+.tp-entry .entry-math { justify-content:center; gap:6px; margin:8px 0 0 }
 .tp-entry .entry-math button { justify-content:center; height:40px; width:44px; color:var(--sub); font-size:21px; border-radius:14px }
 .tp-entry .entry-math button:active { background:var(--wash) }
-.tp-entry .entry-line.entry-payment { margin-top:10px; border-top:0; border-radius:17px; background:var(--wash); padding:0 12px }
 .tp-entry .entry-fund-share { margin:0 0 20px }
 .tp-entry .entry-fund-context { display:flex; align-items:center; gap:8px; padding:0 0 14px; font-size:14px; color:var(--sub); overflow-wrap:anywhere }
 .tp-entry .entry-fund-share [role=button], .tp-entry .entry-fund-share button {
@@ -228,24 +283,26 @@ const entryStyles = `
 .tp-entry .entry-fund-share input:focus { border-color:var(--accent) }
 .tp-entry .entry-fund-context strong { color:var(--accent); font-weight:500 }
 .tp-entry .entry-categories { margin:0 0 20px; overflow-wrap:anywhere }
-.tp-entry .entry-categories > div > div { max-width:100% }
-.tp-entry .entry-line { box-sizing:border-box; width:100%; min-height:51px; gap:10px; border-top:1px solid var(--line); font-size:15px }
-.tp-entry .entry-line strong { margin-left:auto; color:var(--accent); font-weight:500; overflow-wrap:anywhere; text-align:right }
+.tp-entry .entry-line { box-sizing:border-box; width:100%; min-height:51px; gap:10px; font-size:16px }
 .tp-entry .entry-line input { flex:1; font-size:16px; height:46px }
 .tp-entry .entry-line input::placeholder { color:var(--sub) }
-.tp-entry .entry-trip { text-align:left; padding:8px 0 }
+.tp-entry .entry-trip { text-align:left; padding:8px 0; border-top:1px solid var(--line) }
 .tp-entry .entry-trip span { overflow-wrap:anywhere }
 .tp-entry .entry-trip small { display:block; margin-top:3px; color:var(--sub); font-size:13px }
-.tp-entry .entry-trip i { margin-left:auto; border-radius:18px; width:42px; flex:none; height:26px; background:var(--sub); padding:3px; box-sizing:border-box }
-.tp-entry .entry-trip i::before { content:''; display:block; width:20px; height:20px; border-radius:50%; background:var(--paper) }
+.tp-entry .entry-trip i { margin-left:auto; border-radius:18px; width:42px; flex:none; height:26px; background:var(--wash); padding:3px; box-sizing:border-box }
+.tp-entry .entry-trip i::before { content:''; display:block; width:20px; height:20px; border-radius:50%; background:#fff; box-shadow:0 1px 4px #0002 }
 .tp-entry .entry-trip[aria-checked=true] i { background:var(--accent) }
 .tp-entry .entry-trip[aria-checked=true] i::before { transform:translateX(16px) }
-.tp-entry .entry-totals { border-top:1px solid var(--line); display:flex; flex-wrap:wrap; gap:8px 20px; padding:16px 0; color:var(--sub); font-size:13px }
-.tp-entry .entry-totals b { color:var(--ink); font-weight:500; margin-left:3px }
-.tp-entry footer { padding-block:8px 16px }
-.tp-entry .entry-save { width:100%; min-height:50px; border-radius:28px; background:var(--accent); color:var(--on-accent); font-weight:600; justify-content:center }
+.tp-entry footer { padding-block:8px 12px }
+.tp-entry .entry-save { width:100%; min-height:51px; font-size:17px; border-radius:28px; background:var(--accent); color:var(--on-accent); font-weight:600; justify-content:center }
 .tp-entry .entry-save:disabled { opacity:.52; cursor:default }
 .tp-entry .entry-saved { margin:0 auto 10px; color:var(--accent); font-size:14px }
+@media (max-width:370px) {
+  .tp-entry .entry-date { font-size:14px; padding:0 10px }
+  .tp-entry .entry-date > div { display:none }
+  .tp-entry .entry-chips button { padding-inline:10px }
+  .tp-entry .entry-sphere { font-size:17px }
+}
 @media (max-height:680px) {
   .tp-entry header { padding:6px 0 0 }
   .tp-entry .entry-amount { margin-top:4px }

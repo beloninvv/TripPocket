@@ -145,7 +145,7 @@ describe('backup import template handling', () => {
     await insertFund(db, 'fund_keep');
     const dirtyBefore = await countRows(db, 'sync_dirty');
     await assert.rejects(() => importBackupV2(db, emptyV2({
-      categories: [{ ...category, name: 'x'.repeat(201) }], funds: [],
+      categories: [{ ...category, name: 'x'.repeat(201) }], funds: [], fundEntries: [],
     })));
     assert.equal(await countRows(db, 'funds'), 1);
     assert.equal(await countRows(db, 'sync_dirty'), dirtyBefore);

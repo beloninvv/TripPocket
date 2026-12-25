@@ -131,7 +131,11 @@ assert_eq "$(header_value Cross-Origin-Embedder-Policy)" "unsafe-none" "login CO
 assert_eq "$(header_value Cross-Origin-Opener-Policy)" "unsafe-none" "login COOP"
 LOGIN_CSP="$(header_value Content-Security-Policy)"
 assert_contains "$LOGIN_CSP" "challenges.cloudflare.com" "login CSP Turnstile"
-assert_contains "$LOGIN_CSP" "'unsafe-inline'" "login CSP inline bootstrap"
+assert_contains "$LOGIN_CSP" "script-src 'self' https://challenges.cloudflare.com;" "login only accepts local and Turnstile scripts"
+if [[ "$LOGIN_CSP" == *"script-src "*"unsafe-inline"* ]]; then
+  login_scripts="${LOGIN_CSP#*script-src }"
+  [[ "${login_scripts%%;*}" != *"'unsafe-inline'"* ]] || die 'inline scripts allowed on login'
+fi
 assert_eq "$(header_value Cache-Control)" "no-store" "login no-store"
 
 fetch "http://127.0.0.1:$CADDY_PORT/healthz"
@@ -167,9 +171,9 @@ done
 assert_not_contains "$(inspect_field api '{{json .Mounts}}')" "docker.sock" "api has no Docker socket"
 
 info "database roles, migrations, FORCE RLS and grants"
-assert_eq "$(psql_admin trippocket -tAc 'SELECT count(*) FROM schema_migrations')" "8" "eight migrations applied"
-assert_eq "$(psql_admin trippocket -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relforcerowsecurity")" "15" "FORCE RLS on all tenant tables"
-assert_eq "$(psql_admin trippocket -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND NOT c.relforcerowsecurity AND c.relname IN ('spheres','categories','trips','transactions','templates','rates','funds','fund_entries','settings','sync_state','sync_records','sync_journal','sync_operations','sync_owner_keys','sync_edges')")" "0" "no tenant table without FORCE RLS"
+assert_eq "$(psql_admin trippocket -tAc 'SELECT count(*) FROM schema_migrations')" "11" "eleven migrations applied"
+assert_eq "$(psql_admin trippocket -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relforcerowsecurity")" "17" "FORCE RLS on all tenant tables"
+assert_eq "$(psql_admin trippocket -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND NOT c.relforcerowsecurity AND c.relname IN ('spheres','categories','trips','transactions','templates','rates','funds','fund_entries','settings','sync_state','sync_records','sync_journal','sync_operations','sync_owner_keys','sync_edges','product_metrics_consent','product_metrics_days')")" "0" "no tenant table without FORCE RLS"
 ROLES="$(psql_admin trippocket -tAc "SELECT rolname || ':' || rolsuper || ':' || rolbypassrls || ':' || rolcreatedb || ':' || rolcreaterole FROM pg_roles WHERE rolname LIKE 'trippocket%' ORDER BY 1")"
 assert_contains "$ROLES" "trippocket_app:false:false:false:false" "app role is least privilege"
 assert_contains "$ROLES" "trippocket_backup:false:true:false:false" "backup role is read-only BYPASSRLS"
@@ -178,6 +182,10 @@ assert_eq "$(psql_admin trippocket -tAc "SELECT has_table_privilege('trippocket_
 assert_eq "$(psql_admin trippocket -tAc "SELECT has_table_privilege('trippocket_app','allowed_emails','SELECT')")" "f" "app cannot read invitations"
 assert_eq "$(psql_admin trippocket -tAc "SELECT has_table_privilege('trippocket_backup','spheres','SELECT')")" "t" "backup can read business tables"
 assert_eq "$(psql_admin trippocket -tAc "SELECT has_table_privilege('trippocket_backup','spheres','INSERT')")" "f" "backup cannot write"
+
+assert_eq "$(psql_admin trippocket -tAc "SELECT has_table_privilege('trippocket_backup','product_metrics_days','SELECT')")" "f" "backup cannot read activity"
+assert_eq "$(psql_admin trippocket -tAc "SELECT has_table_privilege('trippocket_backup','product_metrics_consent','SELECT')")" "f" "backup cannot read consent"
+assert_eq "$(psql_admin trippocket -tAc "SELECT has_function_privilege('trippocket_app','trippocket_metrics_report()','EXECUTE')")" "f" "runtime cannot pull metrics report"
 
 info "database TLS is required and verified"
 assert_eq "$(psql_admin trippocket -tAc 'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()')" "t" "verify-full connects over TLS"
@@ -221,6 +229,16 @@ docker run --rm --network "${PROJECT}_db" --env-file "$SECRETS/admin.env" \
   -v ON_ERROR_STOP=1 -f /seed.sql >/dev/null
 echo "ok: seed row with deploy-test-marker inserted"
 
+psql_admin trippocket -c "INSERT INTO product_metrics_consent(owner_id) VALUES ('owner-deploy-test');
+  INSERT INTO product_metrics_days(owner_id, day) VALUES ('owner-deploy-test', (now() AT TIME ZONE 'Europe/Moscow')::date)" >/dev/null
+report="$(COMPOSE_ENV_FILE="$STACK_ENV" COMPOSE_FILE="$COMPOSE_FILE" \
+  COMPOSE_EXTRA_FILE="$TEST_OVERRIDE" COMPOSE_PROJECT_NAME="$PROJECT" \
+  "$DEPLOY_DIR/scripts/metrics-report.sh")"
+assert_contains "$report" '<!doctype html>' 'standalone metrics report'
+assert_contains "$report" 'DAU</span><strong>1</strong>' 'activity count from the report role'
+assert_not_contains "$report" 'owner-deploy-test' 'no account identifiers in report'
+assert_not_contains "$report" 'deploy-test-marker' 'no wallet information in report'
+assert_not_contains "$report" '<script' 'report uses no scripts'
 COMPOSE_ENV_FILE="$STACK_ENV" COMPOSE_FILE="$COMPOSE_FILE" \
   COMPOSE_EXTRA_FILE="$TEST_OVERRIDE" COMPOSE_PROJECT_NAME="$PROJECT" \
   "$DEPLOY_DIR/scripts/backup-once.sh"
@@ -244,9 +262,11 @@ RESTORE_CONFIRM="RESTORE_$TARGET" \
   "$DEPLOY_DIR/scripts/restore-from-backup.sh" --start-api
 
 assert_eq "$(psql_admin "$TARGET" -tAc "SELECT note FROM transactions WHERE id = 'transaction-deploy-test'")" "deploy-test-marker" "business row restored"
+assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM product_metrics_days')" "0" "activity excluded from backup"
+assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM product_metrics_consent')" "0" "consent excluded from backup"
 assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM "session"')" "1" "session metadata restored"
 assert_eq "$(psql_admin "$TARGET" -tAc "SELECT count(*) FROM sync_state WHERE owner_id = 'owner-deploy-test'")" "1" "sync state restored"
-assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM schema_migrations')" "8" "target has reviewed migrations"
+assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM schema_migrations')" "11" "target has reviewed migrations"
 assert_eq "$(psql_app "$TARGET" -tAc 'SELECT count(*) FROM spheres')" "0" "RLS hides rows without app.owner_id"
 assert_eq "$(psql_app "$TARGET" -tAc "SET app.owner_id = 'owner-deploy-test'; SELECT count(*) FROM spheres" | tail -n 1)" "1" "RLS exposes only the owner's rows"
 
@@ -314,6 +334,10 @@ if [ "${TEST_REAL_WEB_BUNDLE:-0}" = 1 ]; then
   fetch "http://127.0.0.1:$CADDY_PORT${wasm#"$BUNDLE"}"
   assert_eq "$(header_value Content-Type)" application/wasm 'actual SQLite WASM MIME'
   cmp "$wasm" "$RESP_BODY" || die 'SQLite WASM bytes changed at the proxy'
+  fetch "http://127.0.0.1:$CADDY_PORT/login/login.js"
+  assert_eq "$RESP_CODE" 200 'external login script'
+  assert_contains "$(cat "$RESP_BODY")" '/api/auth-config' 'login config script'
+  assert_eq "$(header_value Cache-Control)" no-store 'login script never cached'
   echo 'ok: actual Expo export, login, manifest and SQLite WASM served through Caddy'
 fi
 

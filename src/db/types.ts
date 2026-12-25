@@ -17,6 +17,7 @@ export type TripRow = {
 };
 
 export type TransactionType = 'expense' | 'income';
+export type PaymentMethod = 'card' | 'cash';
 
 export type CategoryRow = {
   id: string;
@@ -44,6 +45,7 @@ export type TransactionRow = {
   id: string;
   user_id: string;
   type: TransactionType;
+  payment_method?: PaymentMethod | null; // null/absent — способ оплаты неизвестен
   amount: number; // в валюте операции
   currency: string;
   amount_home: number | null; // пересчёт в домашнюю валюту (для общей аналитики)
@@ -66,6 +68,7 @@ export type FundRow = {
   currency: string; // все записи копилки — в этой валюте
   budget: number | null; // общий бюджет, включая чужие деньги
   goal: number | null; // сколько планирую отложить сам
+  is_archived?: number; // 0/1, отсутствует в старых резервных копиях
   target_date: number | null;
   created_at: number;
 };

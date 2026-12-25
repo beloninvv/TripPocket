@@ -1,0 +1,24 @@
+{
+	admin off
+	http_port 8081
+	https_port 8443
+	servers {
+		protocols h1 h2
+	}
+}
+
+# Non-root listeners mapped to public TCP 80/443. Keep the internal port
+# out of the redirect. ACME challenges are handled by Caddy itself.
+http://{$PUBLIC_HOSTNAME} {
+	redir https://{$PUBLIC_HOSTNAME}{uri} permanent
+}
+
+https://{$PUBLIC_HOSTNAME} {
+	# No trusted_proxies here. Only this process knows the peer address.
+	reverse_proxy caddy:8080 {
+		header_up -CF-*
+		header_up -True-Client-IP
+		header_up -Forwarded
+		header_up X-Forwarded-For {remote_host}
+	}
+}

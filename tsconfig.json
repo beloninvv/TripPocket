@@ -12,6 +12,7 @@
     "ios",
     "server",
     "tests",
+    "scripts/backup-*.ts",
     "dist",
     "dist-web-pilot"
   ]

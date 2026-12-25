@@ -75,6 +75,8 @@ it('upgrades a populated v8 SQLite fund table without inventing personal shares'
       type TEXT NOT NULL, amount REAL NOT NULL, source TEXT, note TEXT,
       spent_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
       INSERT INTO fund_entries VALUES ('old','local','f','expense',100,'me',NULL,1,1);
+      CREATE TABLE transactions (id TEXT PRIMARY KEY, type TEXT NOT NULL);
+      CREATE TABLE funds (id TEXT PRIMARY KEY);
       PRAGMA user_version = 8;`);
     await runMigrations(db as unknown as Parameters<typeof runMigrations>[0]);
     const row = (await readEntityRow(db, 'fund_entries', 'old'))!;

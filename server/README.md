@@ -254,12 +254,34 @@ Put payloads:
 | `spheres` | `name`, `icon`, `monthly_limit`, `daily_limit`, `is_default`, `sort_order` |
 | `categories` | `name`, `icon`, `is_default`, `sort_order`, `kind` (`expense`/`income`), `sphere_id` |
 | `trips` | `name`, `base_currency`, `budget`, `start_date`, `end_date`, `created_at` |
-| `transactions` | `type` (`expense`/`income`), `amount`, `currency`, `amount_home`, `rate_home`, `amount_base`, `rate_used`, `category_id`, `sphere_id`, `trip_id`, `note`, `one_time`, `spent_at`, `created_at` |
+| `transactions` | `type` (`expense`/`income`), `amount`, `currency`, `amount_home`, `rate_home`, `amount_base`, `rate_used`, `category_id`, `sphere_id`, `trip_id`, `note`, `one_time`, `spent_at`, `created_at`, optional `payment_method` (`card`/`cash`/null; expenses only) |
 | `templates` | `name`, `amount`, `currency`, `category_id`, `note`, `sort_order` |
 | `rates` | `rate`, `updated_at`, `manual` |
-| `funds` | `name`, `currency`, `budget`, `goal`, `target_date`, `created_at` |
+| `funds` | `name`, `currency`, `budget`, `goal`, `target_date`, `created_at`, optional `is_archived` (boolean) |
 | `fund_entries` | `fund_id`, `type` (`deposit`/`expense`), `amount`, `source` (`me`/`my_parents`/`partner_parents`/null), `note`, `spent_at`, `created_at`, optional `personal_amount`, `is_return`, `rate_home`, `home_currency` |
 | `settings` | `{ "value": "<string>" }` |
+
+Apply `011_product_metrics.sql` and the matching backup image and grants before
+enabling this release. Consent and days are excluded from wallet dumps. The
+daily maintenance job removes expired activity days. The admin CLI renders
+only aggregate HTML via `npm run --silent admin -- metrics report`. Redirect it
+to a private file outside any web root. See the [operator guide](../docs/personal-pilot.md).
+
+Apply `010_fund_archive.sql` and update the API before publishing clients
+that archive funds. An omitted `is_archived` flag means active, including on
+restore. The client omits the flag for active funds to keep legacy payloads
+unchanged. Protected accounts keep this flag in the encrypted fund payload.
+Archiving only updates the fund. Its entries remain available for reports,
+backup imports and offline synchronization.
+
+Apply `009_transaction_payment_method.sql` and update the API before publishing
+clients that send `payment_method`. Older transaction payloads remain valid,
+and missing/null payment methods stay unknown. Income cannot have a payment
+method. This field records how an ordinary expense was paid; it introduces no
+balances and does not apply to funds or fund entries. Put payloads replace the
+whole record, so a legacy put without this field clears a previously stored
+method to unknown. Existing operation fingerprints and encrypted history stay
+unchanged.
 
 Apply `008_fund_entry_personal.sql` and update the API before publishing clients
 that write the new fund fields. Older records remain valid. Purchases can carry

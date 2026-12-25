@@ -1,3 +1,4 @@
+import { ProfileButton } from './WalletUI';
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
@@ -70,10 +71,13 @@ export function WebTrips({ trips, active, loading, onToggle }: Props) {
       <div className="tp-content">
         <header className="tp-head">
           <h1>{t('trips.title')}</h1>
-          {!!trips.length && <button className="tp-trip-new" onClick={() => router.push('/trip/new')} aria-label={t('trips.new')}>
-            <Ionicons color="currentColor" name="add" size={21} />
-            <span>{t('common.add')}</span>
-          </button>}
+          <div className="tp-head-actions">
+            {!!trips.length && <button className="tp-trip-new" onClick={() => router.push('/trip/new')} aria-label={t('trips.new')}>
+              <Ionicons color="currentColor" name="add" size={21} />
+              <span>{t('common.add')}</span>
+            </button>}
+            <ProfileButton />
+          </div>
         </header>
         <p className="tp-trip-intro">{t('trips.designSubtitle')}</p>
         {loading && !trips.length ? <p className="tp-trip-loading" role="status">{t('common.loading')}</p> :

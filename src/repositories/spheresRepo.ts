@@ -2,7 +2,7 @@ import { getDb } from '../db';
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { SphereRow } from '../db/types';
 import { uuid } from '../lib/id';
-import { deleteSphereRows } from './entityMutations';
+import { deleteUnusedGroup } from './entityMutations';
 import { runSerialized, serializedTransaction } from '../sync/db';
 
 export async function listSpheres(): Promise<SphereRow[]> {
@@ -53,7 +53,6 @@ export async function updateSphere(
   await runSerialized(getDb(), `UPDATE spheres SET ${fields.join(', ')} WHERE id = ?`, values);
 }
 
-/** Удаляет сферу; её транзакции остаются без сферы (журнал не трогаем). */
-export async function deleteSphere(id: string): Promise<void> {
-  await deleteSphereRows(getDb(), id);
+export async function deleteSphere(id: string): Promise<boolean> {
+  return deleteUnusedGroup(getDb(), 'sphere', id);
 }

@@ -208,8 +208,8 @@ async function applyPut(
         `INSERT INTO transactions
            (owner_id, id, type, amount, currency, amount_home, rate_home,
             amount_base, rate_used, category_id, sphere_id, trip_id, note,
-            one_time, spent_at, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+            one_time, spent_at, created_at, payment_method)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
          ON CONFLICT (owner_id, id) DO UPDATE
            SET type = EXCLUDED.type,
                amount = EXCLUDED.amount,
@@ -224,7 +224,8 @@ async function applyPut(
                note = EXCLUDED.note,
                one_time = EXCLUDED.one_time,
                spent_at = EXCLUDED.spent_at,
-               created_at = EXCLUDED.created_at`,
+               created_at = EXCLUDED.created_at,
+               payment_method = EXCLUDED.payment_method`,
         [
           ownerId,
           operation.key,
@@ -242,6 +243,7 @@ async function applyPut(
           data.one_time ? 1 : 0,
           data.spent_at,
           data.created_at,
+          data.payment_method ?? null,
         ]
       );
       return;
@@ -290,14 +292,15 @@ async function applyPut(
       const data = operation.data;
       await client.query(
         `INSERT INTO funds
-           (owner_id, id, name, currency, budget, goal, target_date, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+           (owner_id, id, name, currency, budget, goal, target_date, created_at, is_archived)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
          ON CONFLICT (owner_id, id) DO UPDATE
            SET name = EXCLUDED.name,
                currency = EXCLUDED.currency,
                budget = EXCLUDED.budget,
                goal = EXCLUDED.goal,
                target_date = EXCLUDED.target_date,
+               is_archived = EXCLUDED.is_archived,
                created_at = EXCLUDED.created_at`,
         [
           ownerId,
@@ -308,6 +311,7 @@ async function applyPut(
           data.goal,
           data.target_date,
           data.created_at,
+          data.is_archived ?? false,
         ]
       );
       return;

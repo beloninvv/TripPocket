@@ -3,7 +3,7 @@ import { MAJOR_SPHERE_ID, personalShare } from '../lib/fund';
 import type { SyncDatabase } from '../sync/db';
 import type { TransactionFilter, TransactionWithCategory } from './transactionsRepo';
 
-type FundLine = FundEntryRow & { name: string; currency: string; sphere_name: string | null; home: string };
+type FundLine = FundEntryRow & { name: string; currency: string; is_archived: number; sphere_name: string | null; home: string };
 export type FundOperation = 'purchase' | 'deposit' | 'return';
 
 // The journal and spending reports project the original fund row. No second
@@ -15,7 +15,7 @@ export async function readFundLedger(db: SyncDatabase, filter: TransactionFilter
       (filter.sphereId && filter.sphereId !== MAJOR_SPHERE_ID)) return { rows, unresolved };
   const transfers = filter.journal && !filter.type && !filter.sphereId && !filter.categoryId;
   const lines = await db.getAllAsync<FundLine>(
-    `SELECT e.*, f.name, f.currency, s.name AS sphere_name,
+    `SELECT e.*, f.name, f.currency, f.is_archived, s.name AS sphere_name,
             coalesce((SELECT value FROM settings WHERE key='base_currency'), 'RUB') AS home
      FROM fund_entries e JOIN funds f ON f.id=e.fund_id AND f.user_id=e.user_id
      LEFT JOIN spheres s ON s.id=? AND s.user_id=e.user_id
@@ -38,6 +38,7 @@ export async function readFundLedger(db: SyncDatabase, filter: TransactionFilter
     rows.push({
       id: 'fund-entry:' + e.id, user_id: e.user_id, fund_id: e.fund_id, fund_entry_id: e.id,
       fund_operation: operation, fund_total: e.amount, fund_share: own,
+      fund_archived: e.is_archived === 1,
       type: 'expense', currency: e.currency, amount,
       amount_home: rate == null ? null : amount * rate, rate_home: rate,
       amount_base: null, rate_used: null, trip_id: null, one_time: 1,

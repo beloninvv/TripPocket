@@ -1,6 +1,7 @@
+import { ProfileButton } from './WalletUI';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useMemo, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { FundEntryRow, FundRow } from '../db/types';
@@ -16,6 +17,12 @@ export function WebFunds({ funds, entries, loading }: {
   const { t, i18n } = useTranslation();
   const { colors, isDark } = useTheme();
   const router = useRouter();
+  const [showArchive, setShowArchive] = useState(false);
+  const archiveCount = funds.filter(fund => fund.is_archived).length;
+  const archived = showArchive && archiveCount > 0;
+  useEffect(() => {
+    if (!archiveCount) setShowArchive(false);
+  }, [archiveCount]);
   const items = useMemo(() => {
     const byFund = new Map<string, FundEntryRow[]>();
     for (const entry of entries) {
@@ -23,16 +30,19 @@ export function WebFunds({ funds, entries, loading }: {
       rows.push(entry);
       byFund.set(entry.fund_id, rows);
     }
-    return funds.map((fund) => ({
+    return funds.filter(fund => !!fund.is_archived === archived).map((fund) => ({
       fund,
       stats: computeFundStats(fund, byFund.get(fund.id) ?? []),
     }));
-  }, [funds, entries]);
+  }, [funds, entries, archived]);
   const tones = [colors.primary, colors.success, isDark ? '#E5B68F' : '#9A6033'];
   const date = (timestamp: number) => new Date(timestamp).toLocaleDateString(
     i18n.language === 'ru' ? 'ru-RU' : 'en-US', { day: 'numeric', month: 'short', year: 'numeric' }
   );
-  const create = () => router.push('/fund/edit');
+  const create = () => {
+    setShowArchive(false);
+    router.push('/fund/edit');
+  };
 
   return (
     <section className="tp-page tp-funds" aria-label={t('funds.title')}>
@@ -40,15 +50,24 @@ export function WebFunds({ funds, entries, loading }: {
       <div className="tp-content">
         <header className="tp-head">
           <h1>{t('funds.title')}</h1>
-          {items.length > 0 && <button type="button" className="fund-create" aria-label={t('funds.new')} onClick={create}>
-            <Ionicons name="add" size={21} color={colors.primary} />
-            <span>{t('funds.new')}</span>
-          </button>}
+          <div className="tp-head-actions">
+            {funds.length > 0 && <button type="button" className="fund-create" aria-label={t('funds.new')} onClick={create}>
+              <Ionicons name="add" size={21} color={colors.primary} />
+              <span>{t('funds.new')}</span>
+            </button>}
+            <ProfileButton />
+          </div>
         </header>
-        {loading && !items.length ? <div className="fund-loading" role="status">{t('common.loading')}</div> :
+        {archiveCount > 0 && <div className="fund-switch" role="group" aria-label={t('funds.title')}>
+          <button type="button" aria-pressed={!archived} onClick={() => setShowArchive(false)}>{t('funds.active')}</button>
+          <button type="button" aria-pressed={archived} onClick={() => setShowArchive(true)}>
+            {t('funds.archive')} · {archiveCount}
+          </button>
+        </div>}
+        {loading && !funds.length ? <div className="fund-loading" role="status">{t('common.loading')}</div> :
           items.length ? (
             <>
-              <p className="fund-intro">{t('funds.intro')}</p>
+              <p className="fund-intro">{t(archived ? 'funds.archiveHint' : 'funds.intro')}</p>
               <div className="fund-list">
                 {items.map(({ fund, stats }, index) => {
                   const tone = tones[index % tones.length];
@@ -100,7 +119,7 @@ export function WebFunds({ funds, entries, loading }: {
                 })}
               </div>
             </>
-          ) : (
+          ) : archiveCount ? <p className="fund-intro">{t('funds.noActive')}</p> : (
             <div className="fund-empty">
               <FundGarden />
               <h2>{t('funds.empty')}</h2>
@@ -159,7 +178,10 @@ function FundGarden() {
 }
 
 const styles = `
-.tp-funds .fund-create { display:flex; align-items:center; gap:5px; background:var(--soft); color:var(--accent); padding:9px 12px; border-radius:20px; font-size:13px; font-weight:550; min-height:40px }
+.tp-funds .fund-switch { display:flex; background:var(--wash); border-radius:24px; padding:4px; margin-bottom:18px }
+.tp-funds .fund-switch button { flex:1; min-height:40px; font-size:15px; font-weight:550; color:var(--sub); border-radius:22px }
+.tp-funds .fund-switch button[aria-pressed=true] { background:var(--surface); color:var(--ink); box-shadow:var(--depth) }
+.tp-funds .fund-create { display:flex; align-items:center; gap:5px; background:var(--soft); color:var(--accent); padding:9px 12px; border-radius:20px; font-size:14px; font-weight:550; min-height:40px }
 .tp-funds .fund-intro { color:var(--sub); margin:0 0 27px; font-size:15px; line-height:1.55; letter-spacing:-.02em }
 .tp-funds .fund-list { display:flex; flex-direction:column; gap:16px; padding-bottom:12px }
 .tp-funds .fund-card { text-align:left; width:100%; min-width:0; border-radius:22px; background:var(--surface); padding:20px; display:block; position:relative; border:1px solid color-mix(in srgb,var(--fund-tone) 13%,var(--line)); overflow:hidden; transition:background .16s ease,transform .16s ease }
@@ -168,22 +190,22 @@ const styles = `
 .tp-funds .fund-card-head { display:flex; align-items:center; min-height:42px; gap:12px; margin-bottom:13px }
 .tp-funds .fund-mark { color:var(--fund-tone); flex:none }
 .tp-funds .fund-mark svg { display:block; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round }
-.tp-funds .fund-currency { margin-left:auto; color:var(--sub); font-size:11px; letter-spacing:.08em }
+.tp-funds .fund-currency { margin-left:auto; color:var(--sub); font-size:14px; letter-spacing:.08em }
 .tp-funds .fund-card h2 { font-size:20px; font-weight:550; letter-spacing:-.035em; line-height:1.3; margin:0 0 21px; overflow-wrap:anywhere; color:var(--ink) }
-.tp-funds .fund-balance-label { color:var(--sub); font-size:12px; margin-bottom:5px }
+.tp-funds .fund-balance-label { color:var(--sub); font-size:14px; margin-bottom:5px }
 .tp-funds .fund-balance { font-size:clamp(25px,7vw,34px); font-weight:500; line-height:1.18; letter-spacing:-.06em; overflow-wrap:anywhere; color:var(--ink); margin-bottom:24px }
 .tp-funds .fund-balance.negative { color:var(--negative) }
-.tp-funds .fund-goal-title { display:flex; justify-content:space-between; flex-wrap:wrap; gap:5px 10px; align-items:center; font-size:12px; color:var(--sub); margin-bottom:10px }
-.tp-funds .fund-done { display:flex; align-items:center; gap:3px; color:var(--fund-tone); font-size:11px }
+.tp-funds .fund-goal-title { display:flex; justify-content:space-between; flex-wrap:wrap; gap:5px 10px; align-items:center; font-size:14px; color:var(--sub); margin-bottom:10px }
+.tp-funds .fund-done { display:flex; align-items:center; gap:3px; color:var(--fund-tone); font-size:14px }
 .tp-funds .fund-progress { height:5px; border-radius:6px; background:var(--wash); overflow:hidden }
 .tp-funds .fund-progress > span { display:block; height:100%; background:var(--fund-tone); border-radius:inherit }
-.tp-funds .fund-goal-numbers { display:flex; gap:6px; flex-wrap:wrap; color:var(--sub); margin-top:9px; font-size:12px; line-height:1.5 }
+.tp-funds .fund-goal-numbers { display:flex; gap:6px; flex-wrap:wrap; color:var(--sub); margin-top:9px; font-size:14px; line-height:1.5 }
 .tp-funds .fund-goal-numbers b { color:var(--ink); font-weight:500 }
-.tp-funds .fund-no-goal { display:flex; align-items:center; gap:8px; color:var(--sub); font-size:12px; min-height:35px }
+.tp-funds .fund-no-goal { display:flex; align-items:center; gap:8px; color:var(--sub); font-size:14px; min-height:35px }
 .tp-funds .fund-no-goal > span { width:5px; height:5px; background:var(--fund-tone); border-radius:50% }
-.tp-funds .fund-movement { border-top:1px solid var(--line); margin-top:20px; padding-top:14px; display:flex; flex-wrap:wrap; gap:13px 22px; color:var(--sub); font-size:11px; line-height:1.35 }
+.tp-funds .fund-movement { border-top:1px solid var(--line); margin-top:20px; padding-top:14px; display:flex; flex-wrap:wrap; gap:13px 22px; color:var(--sub); font-size:14px; line-height:1.35 }
 .tp-funds .fund-movement > span { display:flex; flex-direction:column; gap:4px; min-width:0 }
-.tp-funds .fund-movement b { color:var(--ink); font-size:12px; font-weight:500; overflow-wrap:anywhere }
+.tp-funds .fund-movement b { color:var(--ink); font-size:14px; font-weight:500; overflow-wrap:anywhere }
 .tp-funds .fund-target { margin-left:auto; text-align:right }
 .tp-funds .fund-loading { color:var(--sub); padding:50px 0; text-align:center; font-size:14px }
 .tp-funds .fund-empty { display:flex; align-items:center; flex-direction:column; padding:24px 0 28px; text-align:center }

@@ -69,14 +69,17 @@ API, миграции и данные не обновляются. Для отк
 На Ubuntu под root в `/opt/trippocket-stage/deploy`:
 
 ```sh
-export COMPOSE_EXTRA_FILE=stage/compose.yaml
-docker compose --env-file compose.env -f compose.yaml -f stage/compose.yaml ps
+bash stage/protected.sh ps
 python3 stage/check.py
 systemctl list-timers trippocket-stage-backup.timer
 systemctl show trippocket-stage-backup.service -p Result
 ```
 
-Проверка пишет синтетическую настройку языка только в smoke@trippocket.test.
+Проверка входит в отдельный аккаунт smoke@trippocket.test, читает журнал
+синхронизации, проверяет отсутствие согласия на статистику и завершает сеанс.
+Только с флагом `--write-smoke` она также меняет язык тестового аккаунта.
+Для текущего зашифрованного прода команды Compose выполняются через
+`bash stage/protected.sh`, чтобы сверить том и подключить ключ только к API.
 Ежедневно в 03:15 UTC с задержкой до 5 минут запускаются зашифрованная локальная
 копия restic, retention и очистка авторизации. При выключенной VM пропущенный
 запуск догоняется таймером. Хранить `stage-state`, `compose.env`, `stage-tls`

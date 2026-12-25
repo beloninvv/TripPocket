@@ -2,8 +2,11 @@ import { getDb } from '../db';
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { FundEntryRow, FundRow } from '../db/types';
 import { uuid } from '../lib/id';
-import { writeFundEntry, type NewFundEntry } from './fundWrites';
-export type { NewFundEntry } from './fundWrites';
+import {
+  deleteActiveFundEntry, deleteEmptyFundRow, FundUnavailableError, setFundArchiveState,
+  writeFundEntry, type NewFundEntry,
+} from './fundWrites';
+export { FundUnavailableError, type NewFundEntry } from './fundWrites';
 import { deleteFundRows } from './entityMutations';
 import { runSerialized, serializedTransaction } from '../sync/db';
 
@@ -55,10 +58,20 @@ export async function createFund(data: NewFund): Promise<string> {
 }
 
 export async function updateFund(id: string, data: NewFund): Promise<void> {
-  await runSerialized(getDb(),
-    'UPDATE funds SET name = ?, budget = ?, goal = ?, target_date = ? WHERE id = ?',
-    [data.name.trim(), data.budget, data.goal, data.targetDate, id]
+  const result = await runSerialized(getDb(),
+    `UPDATE funds SET name = ?, budget = ?, goal = ?, target_date = ?
+     WHERE id = ? AND user_id = ? AND is_archived = 0`,
+    [data.name.trim(), data.budget, data.goal, data.targetDate, id, LOCAL_USER_ID]
   );
+  if (!result.changes) throw new FundUnavailableError();
+}
+
+export function setFundArchived(id: string, archived: boolean): Promise<void> {
+  return setFundArchiveState(getDb(), id, archived);
+}
+
+export function deleteEmptyFund(id: string): Promise<void> {
+  return deleteEmptyFundRow(getDb(), id);
 }
 
 /** Удаляет копилку вместе со всеми её записями. */
@@ -93,7 +106,7 @@ export async function updateFundEntry(id: string, data: NewFundEntry): Promise<v
 }
 
 export async function deleteFundEntry(id: string): Promise<void> {
-  await runSerialized(getDb(), 'DELETE FROM fund_entries WHERE id = ?', [id]);
+  await deleteActiveFundEntry(getDb(), id);
 }
 
 /**

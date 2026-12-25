@@ -1,10 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { AccountSection } from '../../src/components/AccountSection';
+import { BackupPreview } from '../../src/components/BackupPreview';
+import type { BackupReview } from '../../src/services/backupReview';
 import { CurrencyPicker } from '../../src/components/CurrencyPicker';
 import { confirmAction, notify } from '../../src/components/feedback';
 import { Screen } from '../../src/components/Screen';
@@ -40,6 +42,22 @@ export default function SettingsScreen() {
   const [lastUpdate, setLastUpdate] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [importMessage, setImportMessage] = useState<string | null>(null);
+  const [preview, setPreview] = useState<BackupReview | null>(null);
+  const choice = useRef<((approved: boolean) => void) | null>(null);
+  const focus = useRef(0);
+  const settleReview = useCallback((approved: boolean) => {
+    const resolve = choice.current;
+    choice.current = null;
+    setPreview(null);
+    resolve?.(approved);
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    return () => {
+      focus.current++;
+      settleReview(false);
+    };
+  }, [settleReview]));
 
   useEffect(() => {
     getSetting('base_currency').then((c) => c && setBaseCurrency(c));
@@ -94,7 +112,10 @@ export default function SettingsScreen() {
   }
 
   async function runImport() {
-    const ok = await confirmAction({
+    const started = focus.current;
+    // On web open the picker in the original tap. Destructive confirmation
+    // comes after the file has been read and the user has seen its contents.
+    const ok = Platform.OS === 'web' || await confirmAction({
       message: `${t('settings.importConfirm')}\n\n${t('settings.importSyncWarning')}`,
       confirmLabel: t('common.done'),
       cancelLabel: t('common.cancel'),
@@ -105,6 +126,11 @@ export default function SettingsScreen() {
     setImportMessage(t('settings.importChoosing'));
     try {
       const result = await importJson({
+        review: summary => new Promise<boolean>(resolve => {
+          if (started !== focus.current || choice.current) { resolve(false); return; }
+          choice.current = resolve;
+          setPreview(summary);
+        }),
         onPhase: (phase) => setImportMessage(t(
           phase === 'choosing' ? 'settings.importChoosing' :
             phase === 'reading' ? 'settings.importReading' : 'settings.importRestoring'
@@ -120,12 +146,13 @@ export default function SettingsScreen() {
         setLanguage(restoredLang as Language);
         setLang(restoredLang as Language);
       }
-      if (restoredBase) setBaseCurrency(restoredBase);
+      setBaseCurrency(restoredBase || 'RUB');
       const message = t('settings.imported', { trips: result.trips, expenses: result.expenses });
       setImportMessage(message);
       notify(message);
     } catch (error) {
       const message = error instanceof AccountIdentityMismatchError ? t('account.changedDuringSave') :
+        error instanceof Error && error.message === 'IMPORT_WALLET_CHANGED' ? t('backupPreview.changed') :
         error instanceof Error && error.message === 'BACKUP_FILE_READ_FAILED' ? t('settings.importReadFailed') :
           t('settings.importInvalid');
       setImportMessage(message);
@@ -134,6 +161,8 @@ export default function SettingsScreen() {
       setBusy(null);
     }
   }
+
+  if (preview) return <BackupPreview review={preview} onChoose={settleReview} />;
 
   return (
     <Screen title={t('settings.title')}>

@@ -48,6 +48,8 @@ echo "starting backup $timestamp" >&2
 # pg_dump runs in one consistent snapshot. Data-only keeps the restore path
 # tied to reviewed migrations and avoids dumping/duplicating the schema ACLs.
 # schema_migrations is excluded because the restore replays migrations.
+# A restore must never undo a privacy choice. Re-consent on the new server.
+# Exclude the tables entirely so the backup role never needs to lock them.
 restic backup \
   --stdin-from-command \
   --stdin-filename trippocket.dump \
@@ -58,6 +60,7 @@ restic backup \
   --data-only \
   --no-owner \
   --no-privileges \
+  --exclude-table='public.product_metrics_*' \
   --exclude-table-data=public.schema_migrations \
   --compress=zstd:3 \
   "$PGDATABASE"

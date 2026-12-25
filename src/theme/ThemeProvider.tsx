@@ -16,15 +16,15 @@ import {
 } from '../services/accountGuard';
 
 const webLight: Colors = {
-  ...lightColors, background: '#FBFAF8', surface: '#F6F4F7', surfaceAlt: '#EFEDF2',
-  border: '#E4E0E8', text: '#1F1D29', textMuted: '#656371', textFaint: '#767180',
-  primary: '#674AB1', primaryMuted: '#EBE5F8', success: '#146A4E',
+  ...lightColors, background: '#F2F4FA', surface: '#FFFFFF', surfaceAlt: '#E6EBF4',
+  border: '#DDE2EB', text: '#121926', textMuted: '#576378', textFaint: '#636E81',
+  primary: '#0966DE', primaryMuted: '#E0EDFF', success: '#007653',
 };
 
 const webDark: Colors = {
-  ...darkColors, background: '#16171E', surface: '#20212B', surfaceAlt: '#24252F',
-  border: '#343540', text: '#F4F3FA', textMuted: '#AAAAB8', textFaint: '#9695A5',
-  primary: '#C5B5FF', primaryMuted: '#352F49', onPrimary: '#201E2C', success: '#99DFBF',
+  ...darkColors, background: '#08090B', surface: '#1C1D21', surfaceAlt: '#282B31',
+  border: '#34373F', text: '#F7F8FF', textMuted: '#B6BDCC', textFaint: '#A0A8B6',
+  primary: '#62ABFF', primaryMuted: '#172E50', onPrimary: '#031632', success: '#81DFB7',
 };
 
 export type ThemeMode = 'system' | 'light' | 'dark';

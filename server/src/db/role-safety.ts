@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { AUTH_TABLES, BUSINESS_TABLES, EXPECTED_MIGRATIONS, SYNC_TABLES } from './schema.js';
+import { AUTH_TABLES, BUSINESS_TABLES, EXPECTED_MIGRATIONS, METRICS_TABLES, SYNC_TABLES } from './schema.js';
 
 export class DatabaseSafetyError extends Error {
   constructor(message: string) {
@@ -53,10 +53,20 @@ export async function assertRuntimeRoleSafe(pool: Pool): Promise<void> {
   if (createResult.rows[0]?.can_create) {
     throw new DatabaseSafetyError('Runtime database role must not have CREATE on schema public');
   }
+
+  const metrics = await pool.query<{ unsafe: boolean }>(
+    `SELECT has_function_privilege(current_user, p.oid, 'EXECUTE') AS unsafe
+       FROM pg_proc p
+       WHERE p.pronamespace = 'public'::regnamespace
+         AND p.proname IN ('trippocket_metrics_report', 'trippocket_prune_metrics')`
+  );
+  if (metrics.rows.some(row => row.unsafe)) {
+    throw new DatabaseSafetyError('Runtime role must not have administrative metrics access');
+  }
 }
 
 export async function assertBusinessRls(pool: Pool): Promise<void> {
-  const tenantTables = [...BUSINESS_TABLES, ...SYNC_TABLES];
+  const tenantTables = [...BUSINESS_TABLES, ...SYNC_TABLES, ...METRICS_TABLES];
   const result = await pool.query<{
     relname: string;
     relrowsecurity: boolean;

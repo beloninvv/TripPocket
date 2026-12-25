@@ -26,6 +26,9 @@ export SYNC_NEXT_KEY_FILE="$tmp/first"
 openssl rand 32 > "$SYNC_NEXT_KEY_FILE"
 node dist/db/migrate-cli.js
 docker exec "$cid" psql -U postgres -d trippocket_test -v ON_ERROR_STOP=1 -c "INSERT INTO \"user\"(id,name,email) VALUES ('restore-user','test','restore@example.test')"
+docker exec "$cid" psql -U postgres -d trippocket_test -v ON_ERROR_STOP=1 -c \
+  "INSERT INTO product_metrics_consent(owner_id) VALUES ('restore-user');
+   INSERT INTO product_metrics_days(owner_id, day) VALUES ('restore-user', (now() AT TIME ZONE 'Europe/Moscow')::date)"
 node --input-type=module <<'JS'
 import { Pool } from 'pg';
 import { pushOperations } from './dist/sync/service.js';
@@ -54,8 +57,11 @@ export DATABASE_URL="${TEST_DATABASE_URL}_restored" MIGRATION_DATABASE_URL="${TE
 node dist/db/migrate-cli.js
 docker exec "$cid" pg_dump -U postgres -d trippocket_test --format=custom --data-only \
   --no-owner --no-privileges --exclude-table-data=public.schema_migrations \
+  --exclude-table='public.product_metrics_*' \
   | docker exec -i "$cid" pg_restore -U postgres --data-only --single-transaction \
       --exit-on-error --no-owner --no-privileges -d trippocket_test_restored
+[[ "$(docker exec "$cid" psql -U postgres -d trippocket_test_restored -tAc \
+  'SELECT (SELECT count(*) FROM product_metrics_consent) + (SELECT count(*) FROM product_metrics_days)')" = 0 ]]
 docker exec "$cid" pg_dump -U postgres --data-only trippocket_test_restored | awk '/PRIVATE_RESTORE_MARKER/{n++} END{if(n) exit 1;print "No plaintext marker in logical dump"}'
 node --input-type=module <<'JS'
 import { Pool } from 'pg';

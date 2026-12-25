@@ -15,6 +15,7 @@ import { FUND_SOURCES, parsePersonalShare } from '../../src/lib/fund';
 import {
   addFundEntry,
   deleteFundEntry,
+  FundUnavailableError,
   getFundEntry,
   getFund,
   updateFundEntry,
@@ -36,36 +37,41 @@ export default function FundEntryScreen() {
     fundId: string;
     entryId?: string;
     type?: FundEntryType;
+    return?: string;
   }>();
   const { fundId, entryId } = params;
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
-  const [type, setType] = useState<FundEntryType>(params.type ?? 'deposit');
+  const newReturn = !entryId && params.return === '1';
+  const [type, setType] = useState<FundEntryType>(newReturn ? 'expense' : params.type ?? 'deposit');
   const [amount, setAmount] = useState('');
   const [personalAmount, setPersonalAmount] = useState('');
-  const [isReturn, setIsReturn] = useState(false);
+  const [isReturn, setIsReturn] = useState(newReturn);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const saveLock = useRef(false);
   const [source, setSource] = useState<FundSource | null>(
-    params.type === 'expense' ? null : 'me'
+    !newReturn && params.type === 'expense' ? null : 'me'
   );
   const [note, setNote] = useState('');
   const [spentAt, setSpentAt] = useState<number | null>(null); // null = «Сейчас»
   const [saving, setSaving] = useState(false);
   const [fund, setFund] = useState<FundRow | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setLoadFailed(false);
+    setUnavailable(false);
     const identity = captureWriteIdentity();
     Promise.all([getFund(fundId), entryId ? getFundEntry(entryId) : Promise.resolve(null)])
       .then(([value, entry]) => {
         if (!active) return;
         assertWriteIdentity(identity);
         if (!value || (entryId && (!entry || entry.fund_id !== fundId))) throw new Error(t('payment.loadFailed'));
+        if (value.is_archived) { setUnavailable(true); return; }
         setFund(value);
         if (entry) {
           setType(entry.type);
@@ -93,7 +99,7 @@ export default function FundEntryScreen() {
   const computed = evalExpression(amount);
   const amountValue = computed != null && computed > 0 ? computed : null;
   const share = amountValue == null ? null : parsePersonalShare(personalAmount, amountValue);
-  const canSave = amountValue != null && !saving && !loading && !loadFailed && !!fund
+  const canSave = !unavailable && amountValue != null && !saving && !loading && !loadFailed && !!fund
     && (type === 'deposit' || isReturn || share != null);
   const sources: FundSource[] = FUND_SOURCES;
 
@@ -120,6 +126,8 @@ export default function FundEntryScreen() {
     } catch (error) {
       if (error instanceof AccountIdentityMismatchError) {
         notify(t('account.changedDuringSave'));
+      } else if (error instanceof FundUnavailableError) {
+        setUnavailable(true);
       } else {
         notify(t('common.error'), error instanceof Error && error.message === 'RETURN_LIMIT'
           ? t('payment.returnLimit') : error instanceof Error ? error.message : String(error));
@@ -131,7 +139,7 @@ export default function FundEntryScreen() {
   }
 
   async function onDelete() {
-    if (!entryId || saveLock.current || loading || loadFailed) return;
+    if (!entryId || saveLock.current || loading || loadFailed || unavailable) return;
     const identity = captureWriteIdentity();
     const ok = await confirmAction({
       message: t('expenses.deleteConfirm'),
@@ -147,7 +155,8 @@ export default function FundEntryScreen() {
       await deleteFundEntry(entryId);
       router.back();
     } catch (error) {
-      notify(t('common.error'), error instanceof Error ? error.message : String(error));
+      if (error instanceof FundUnavailableError) setUnavailable(true);
+      else notify(t('common.error'), error instanceof Error ? error.message : String(error));
     } finally {
       saveLock.current = false;
       setSaving(false);
@@ -172,7 +181,10 @@ export default function FundEntryScreen() {
         title={entryId ? t('common.edit') : t('funds.newEntry')}
         onClose={() => router.back()}
       />
-      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+      {unavailable ? <View style={styles.body}>
+        <Text accessibilityRole="alert" style={{ color: colors.textMuted }}>{t('funds.unavailable')}</Text>
+        <Button title={t('funds.openFund')} onPress={() => router.replace({ pathname: '/fund/[id]', params: { id: fundId } })} />
+      </View> : <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         {loading && <Text style={{ color: colors.textMuted }}>{t('common.loading')}</Text>}
         {loadFailed && <Text accessibilityRole="alert" style={{ color: colors.danger }}>{t('payment.loadFailed')}</Text>}
         {fund && <View style={styles.fundContext}>
@@ -255,7 +267,7 @@ export default function FundEntryScreen() {
         {entryId ? (
           <Button title={t('common.delete')} variant="danger" onPress={onDelete} disabled={loading || saving || loadFailed} />
         ) : null}
-      </ScrollView>
+      </ScrollView>}
     </View>
   );
 }

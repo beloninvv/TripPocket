@@ -285,9 +285,14 @@ export function validateEntityData(
           'spent_at',
           'created_at',
         ],
-        'transactions'
+        'transactions',
+        ['payment_method']
       );
       assertEnum(data.type, 'transactions.type', ['expense', 'income'] as const);
+      if (data.payment_method !== undefined && data.payment_method !== null) {
+        assertEnum(data.payment_method, 'transactions.payment_method', ['card', 'cash'] as const);
+        if (data.type !== 'expense') fail('Only expenses can have a payment method');
+      }
       assertDecimal(data.amount, 'transactions.amount');
       assertCurrency(data.currency, 'transactions.currency');
       assertDecimal(data.amount_home, 'transactions.amount_home', true);
@@ -334,7 +339,8 @@ export function validateEntityData(
       assertExactKeys(
         data,
         ['name', 'currency', 'budget', 'goal', 'target_date', 'created_at'],
-        'funds'
+        'funds',
+        ['is_archived']
       );
       assertName(data.name, 'funds.name');
       assertCurrency(data.currency, 'funds.currency');
@@ -342,6 +348,7 @@ export function validateEntityData(
       assertDecimal(data.goal, 'funds.goal', true);
       assertTimestamp(data.target_date, 'funds.target_date', true);
       assertTimestamp(data.created_at, 'funds.created_at');
+      if (data.is_archived !== undefined) assertFlag(data.is_archived, 'funds.is_archived');
       break;
     case 'fund_entries':
       assertExactKeys(

@@ -1,15 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { SphereRow, TransactionType } from '../db/types';
 import { categoryLabel } from '../lib/category';
 import { formatAmount } from '../lib/currencies';
-import { formatDayLabel, formatTime, startOfDay } from '../lib/date';
+import { formatDayLabel, startOfDay } from '../lib/date';
 import type { TransactionWithCategory } from '../repositories/transactionsRepo';
 import { journalAmount } from '../repositories/fundLedger';
 import { useTheme } from '../theme/ThemeProvider';
-import { MonthNav } from './WalletUI';
+import { MonthNav, ProfileButton } from './WalletUI';
 import { journalStyles } from './journalStyles';
 
 type Props = {
@@ -47,6 +47,9 @@ export function WebJournal(p: Props) {
   const root = useRef<HTMLElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [revealedId, setRevealedId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const filtered = p.typeFilter !== null || p.sphereFilter !== null || p.query.trim().length > 0;
   const pending = p.transactions.some(tx => tx.fund_operation === 'purchase' && tx.fund_share == null);
@@ -88,6 +91,7 @@ export function WebJournal(p: Props) {
 
   useEffect(() => {
     setLimit(PAGE_SIZE);
+    setRevealedId(null);
     root.current?.scrollTo({ top: 0 });
   }, [p.month, p.query, p.typeFilter, p.sphereFilter]);
 
@@ -104,7 +108,7 @@ export function WebJournal(p: Props) {
     if (deleting) return;
     setDeleting(tx.id);
     try { await p.onDelete(tx); }
-    finally { setDeleting(null); }
+    finally { setDeleting(null); setRevealedId(null); }
   }
 
   return (
@@ -113,7 +117,7 @@ export function WebJournal(p: Props) {
       <div className="tp-content">
         <header className="tp-head">
           <h1>{t('expenses.title')}</h1>
-          <MonthNav month={p.month} onChange={p.onMonth} />
+          <div className="journal-head-actions"><MonthNav month={p.month} onChange={p.onMonth} /><ProfileButton /></div>
         </header>
         <div className="journal-summary" aria-label={t('expenses.visibleTotals')}>
           <div>
@@ -125,24 +129,36 @@ export function WebJournal(p: Props) {
             <strong className="journal-positive">+{formatAmount(income, p.home)}</strong>
           </div>
         </div>
-        <div className="journal-summary-caption">
-          <span>{t(filtered ? 'expenses.filteredCount' : 'expenses.entryCount', { count: p.transactions.length })}</span>
-          {filtered && <button className="journal-reset" onClick={p.onReset}>{t('expenses.reset')}</button>}
-        </div>
+        {filtered && <div className="journal-summary-caption"><button className="journal-reset" onClick={p.onReset}>{t('expenses.reset')}</button></div>}
         {pending && <p className="journal-warning" role="status">{t('payment.missing')}</p>}
         {missing > 0 && <p className="journal-warning" role="status">
           <Ionicons name="information-circle-outline" size={17} color={colors.warning} />
           {t('expenses.missingRates', { count: missing })}
         </p>}
-        <div className="journal-search" role="search">
+        <div className="journal-tools">
+          <span>{t(filtered ? 'expenses.filteredCount' : 'expenses.entryCount', { count: p.transactions.length })}</span>
+          <div>
+            <button type="button" className="journal-tool" aria-label={t('appleJournal.searchToggle')}
+              aria-expanded={searchOpen || !!p.query} aria-controls="journal-search"
+              onClick={() => { setSearchOpen(!searchOpen); if (searchOpen) p.onQuery(''); }}>
+              <Ionicons name="search-outline" size={21} color="currentColor" />
+            </button>
+            <button type="button" className="journal-tool" aria-label={t('appleJournal.filterToggle')}
+              aria-expanded={filtersOpen} aria-controls="journal-filters" aria-pressed={p.typeFilter !== null || p.sphereFilter !== null}
+              onClick={() => setFiltersOpen(!filtersOpen)}>
+              <Ionicons name="options-outline" size={21} color="currentColor" />
+            </button>
+          </div>
+        </div>
+        {(searchOpen || !!p.query) && <div id="journal-search" className="journal-search" role="search">
           <Ionicons name="search-outline" size={19} color={colors.textMuted} />
-          <input type="search" value={p.query} onChange={(e) => p.onQuery(e.target.value)}
+          <input type="search" value={p.query} onChange={(e) => p.onQuery(e.target.value)} autoFocus={searchOpen}
             aria-label={t('expenses.search')} placeholder={t('expenses.search')} autoComplete="off" />
           {p.query && <button aria-label={t('expenses.clearSearch')} onClick={() => p.onQuery('')}>
             <Ionicons name="close-circle" size={19} color={colors.textMuted} />
           </button>}
-        </div>
-        <div className="journal-filters" aria-label={t('expenses.filters')}>
+        </div>}
+        {filtersOpen && <div id="journal-filters" className="journal-filters" aria-label={t('expenses.filters')}>
           {([
             [null, t('common.all')], ['expense', t('overview.expense')], ['income', t('overview.income')],
           ] as const).map(([type, label]) => <button key={type ?? 'all'}
@@ -152,7 +168,7 @@ export function WebJournal(p: Props) {
             onClick={() => p.onSphereFilter(p.sphereFilter === sphere.id ? null : sphere.id)}>
             {sphere.name}
           </button>)}
-        </div>
+        </div>}
         {p.loading && p.transactions.length === 0 ? <div className="journal-loading" role="status">
           {t('common.loading')}
         </div> : p.transactions.length === 0 ? <div className="journal-empty">
@@ -167,41 +183,47 @@ export function WebJournal(p: Props) {
               <h2>{formatDayLabel(day.date, i18n.language, t('common.today'))}</h2>
               <span>{formatAmount(day.expense, p.home)}{day.missing > 0 && ' *'}</span>
             </header>
-            {day.rows.map((tx) => {
+            <div className="journal-day-card">{day.rows.map((tx) => {
               const isIncome = tx.type === 'income';
               const transfer = tx.fund_operation === 'deposit' || tx.fund_operation === 'return';
               const amount = journalAmount(tx, p.home);
               const category = categoryLabel({ name: tx.category_name, is_default: tx.category_is_default }, t);
               const tint = isIncome ? 'var(--positive)' : categoryColor(tx.category_id);
-              return <article className="journal-row" key={tx.id}>
-                <button className="journal-record" onClick={() => p.onEdit(tx)}>
+              const payment = tx.payment_method;
+              return <SwipeRecord key={tx.id} opened={!tx.fund_archived && revealedId === tx.id}
+                readOnly={tx.fund_archived} disabled={deleting !== null}
+                onReveal={(opened) => setRevealedId(opened ? tx.id : null)} onEdit={() => p.onEdit(tx)}
+                onDelete={() => void remove(tx)} deleteLabel={t('expenses.deleteEntry', { category })}>
                   <span className="journal-category-icon" style={{ '--journal-tint': tint } as CSSProperties}>
                     <Ionicons name={(tx.category_icon || 'pricetag-outline') as keyof typeof Ionicons.glyphMap}
                       size={20} color="currentColor" />
                   </span>
                   <span className="journal-record-text">
                     <strong>{category}</strong>
-                    {tx.fund_operation && <span className="journal-fund">{t(tx.fund_operation === 'purchase'
-                      ? 'payment.fund' : tx.fund_operation === 'deposit' ? 'payment.toFund' : 'payment.fromFund')}</span>}
-                    <small>{formatTime(tx.spent_at, i18n.language)}
-                      {tx.sphere_name ? ' · ' + tx.sphere_name : ''}
-                      {tx.trip_id ? ' · ✈' : ''}{tx.note ? ' · ' + tx.note : ''}
-                    </small>
+                    {tx.fund_operation && <small className="journal-meta">
+                      {tx.sphere_name && <span>{tx.sphere_name} · </span>}
+                      <span className="journal-fund">{t(tx.fund_operation === 'purchase'
+                        ? 'payment.fund' : tx.fund_operation === 'deposit' ? 'payment.toFund' : 'payment.fromFund')}</span>
+                      {tx.fund_archived && <span> · {t('funds.archived')}</span>}
+                    </small>}
+                    {(tx.note || tx.trip_id) && <small className="journal-note">{tx.trip_id ? '✈ ' : ''}{tx.note || t('trips.title')}</small>}
+                    {!tx.fund_operation && (tx.sphere_name || (!isIncome && payment)) && <small className="journal-meta">
+                      {tx.sphere_name && <span>{tx.sphere_name}</span>}
+                      {!isIncome && payment && <span className="journal-payment">
+                        {tx.sphere_name && ' · '}<Ionicons name={payment === 'cash' ? 'cash-outline' : 'card-outline'} size={13} color="currentColor" />
+                        {t(payment === 'cash' ? 'payment.cash' : 'payment.card')}
+                      </span>}
+                    </small>}
                   </span>
                   <span className={'journal-amount' + (isIncome ? ' journal-positive' : '')}>
                     <strong>{transfer ? '↔ ' : isIncome ? '+' : '−'}{formatAmount(tx.amount, tx.currency)}</strong>
                     {tx.fund_operation === 'purchase' && <small>{tx.fund_share == null
                       ? t('fundReport.indicateShare') : t('fundReport.personalShare', { amount: formatAmount(tx.fund_share, tx.currency) })}</small>}
-                    {!transfer && tx.fund_share !== null && tx.currency !== p.home && <small>{amount === null
+                    {!transfer && (tx.fund_operation !== 'purchase' || tx.fund_share != null) && tx.currency !== p.home && <small>{amount === null
                       ? t('expenses.noRate') : '≈ ' + formatAmount(amount, p.home)}</small>}
                   </span>
-                </button>
-                <button className="journal-delete" aria-label={t('expenses.deleteEntry', { category })}
-                  disabled={deleting !== null} onClick={() => void remove(tx)}>
-                  <Ionicons name="trash-outline" size={16} color="currentColor" />
-                </button>
-              </article>;
-            })}
+              </SwipeRecord>;
+            })}</div>
           </section>)}
           {hasMore && <div ref={sentinel} className="journal-more">
             <button onClick={() => setLimit((current) => current + PAGE_SIZE)}>{t('expenses.more')}</button>
@@ -210,4 +232,66 @@ export function WebJournal(p: Props) {
       </div>
     </section>
   );
+}
+
+// Native vertical panning remains available; capture only a deliberate horizontal swipe.
+function SwipeRecord({ opened, disabled, readOnly, onReveal, onEdit, onDelete, deleteLabel, children }: {
+  opened: boolean;
+  disabled: boolean;
+  readOnly?: boolean;
+  onReveal: (opened: boolean) => void;
+  onEdit: () => void;
+  onDelete: () => void;
+  deleteLabel: string;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const gesture = useRef<{ x: number; y: number; initial: number; direction: 'pending' | 'horizontal' | 'vertical' } | null>(null);
+  const skipClick = useRef(false);
+  const [offset, setOffset] = useState<number | null>(null);
+  if (readOnly) return <article className="journal-row">
+    <button type="button" className="journal-record" onClick={onEdit}>{children}</button>
+  </article>;
+  function move(event: PointerEvent<HTMLButtonElement>) {
+    const active = gesture.current;
+    if (!active || active.direction === 'vertical') return;
+    const dx = event.clientX - active.x;
+    const dy = event.clientY - active.y;
+    if (active.direction === 'pending') {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
+      if (Math.abs(dx) <= Math.abs(dy) * 1.3) { active.direction = 'vertical'; return; }
+      active.direction = 'horizontal';
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    skipClick.current = true;
+    setOffset(Math.max(-84, Math.min(0, active.initial + dx)));
+  }
+  function finish(event: PointerEvent<HTMLButtonElement>, cancelled = false) {
+    const active = gesture.current;
+    if (active?.direction === 'horizontal') {
+      onReveal(cancelled ? opened : active.initial + event.clientX - active.x < -38);
+    }
+    gesture.current = null;
+    setOffset(null);
+  }
+  return <article className={`journal-row${opened ? ' reveal' : ''}${offset !== null ? ' dragging' : ''}`}>
+    <button type="button" className="journal-delete" aria-label={deleteLabel} tabIndex={opened ? 0 : -1}
+      aria-hidden={!opened} disabled={disabled || !opened} onClick={onDelete}>{t('common.delete')}</button>
+    <button type="button" className="journal-record" style={offset === null ? undefined : { transform: `translateX(${offset}px)` }}
+      onPointerDown={(event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        skipClick.current = false;
+        gesture.current = { x: event.clientX, y: event.clientY, initial: opened ? -84 : 0, direction: 'pending' };
+      }} onPointerMove={move} onPointerUp={event => finish(event)} onPointerCancel={event => finish(event, true)}
+      onContextMenu={event => { event.preventDefault(); onReveal(true); }}
+      onKeyDown={event => {
+        if (event.key === 'Delete' || event.key === 'Backspace' || event.key === 'ArrowLeft') {
+          event.preventDefault(); onReveal(true);
+        } else if (event.key === 'Escape' || event.key === 'ArrowRight') onReveal(false);
+      }}
+      onClick={() => {
+        if (skipClick.current) { skipClick.current = false; return; }
+        if (opened) onReveal(false); else onEdit();
+      }}>{children}</button>
+  </article>;
 }

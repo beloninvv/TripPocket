@@ -74,7 +74,7 @@ export function TripForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
             </div>
             <TextField label={t('trips.name')} placeholder={t('trips.namePlaceholder')}
               value={name} onChangeText={setName} autoFocus={initial.name.length === 0} />
-            <div className="trip-form-budget">
+            <div className="trip-form-budget" style={{ '--digits': Math.max(1, budget.length) } as React.CSSProperties}>
               <TextField label={t('trips.budget')} placeholder="0"
                 value={budget} onChangeText={setBudget} keyboardType="decimal-pad" />
               <span>{baseCurrency}</span>
@@ -178,10 +178,10 @@ const webTripFormStyles = `
   padding:7px 11px; border-radius:20px; color:#302947; background:#fff9; font-size:12px; font-weight:600;
 }
 .tp-trip-form .trip-form-budget { display:flex; align-items:center; gap:12px; padding:18px 0 0; border-top:1px solid var(--form-line) }
-.tp-trip-form .trip-form-budget > div { flex:1; min-width:0 }
+.tp-trip-form .trip-form-budget > div { flex:1; min-width:0; container-type:inline-size }
 .tp-trip-form .trip-form-budget > span { align-self:flex-end; margin-bottom:18px; color:var(--form-accent); font-size:17px; font-weight:500 }
 .tp-trip-form .trip-form-budget input {
-  height:72px; border:0; border-radius:0; padding:0; font-size:46px; font-weight:500;
+  height:72px; border:0; border-radius:0; padding:0; font-size:clamp(16px,calc(100cqw / var(--digits) / .58),46px); font-weight:500;
   letter-spacing:-.055em; background:transparent; font-variant-numeric:tabular-nums;
 }
 .tp-trip-form .trip-form-budget input:focus-visible { outline:2px solid var(--form-accent); outline-offset:3px; border-radius:8px }
@@ -190,4 +190,8 @@ const webTripFormStyles = `
 .tp-trip-form footer { display:flex; flex-direction:column; gap:8px; padding-top:12px; padding-bottom:max(20px,env(safe-area-inset-bottom,0px)); border-top:1px solid var(--form-line) }
 @media (max-width:359px) { .tp-trip-form .trip-form-dates { grid-template-columns:minmax(0,1fr) } }
 @media (max-height:680px) { .tp-trip-form .trip-form-art { height:78px } .tp-trip-form .trip-form-content { gap:18px } }
+@media (max-height:440px) {
+  .tp-trip-form footer { flex-direction:row; padding-top:8px; padding-bottom:max(8px,env(safe-area-inset-bottom,0px)) }
+  .tp-trip-form footer > * { flex:1; min-width:0 }
+}
 `;

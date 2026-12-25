@@ -42,7 +42,12 @@ export type BackupV2 = {
 
 export type ImportResult = { trips: number; expenses: number };
 export type ImportPhase = 'choosing' | 'reading' | 'restoring';
-export type ImportOptions = { onPhase?: (phase: ImportPhase) => void };
+export type ImportOptions = {
+  onPhase?: (phase: ImportPhase) => void;
+  review?: (summary: import('./backupReview').BackupReview) => Promise<boolean>;
+};
+
+type BeforeReplace = (tx: SyncDatabase) => Promise<void>;
 
 /** Старый бэкап v1 (до журнала): расходы поездок. */
 export type BackupV1 = {
@@ -85,10 +90,12 @@ export function parseBackup(content: string): BackupV1 | BackupV2 {
     throw new Error('INVALID_BACKUP_JSON');
   }
   const record = raw as Record<string, unknown>;
-  if (record.version === 2 || Array.isArray(record.transactions)) {
+  if ((record.version === 2 || record.version === undefined) &&
+      Array.isArray(record.transactions) && !('expenses' in record)) {
     return record as unknown as BackupV2;
   }
-  if (record.version === 1 || Array.isArray(record.expenses)) {
+  if ((record.version === 1 || record.version === undefined) &&
+      Array.isArray(record.expenses) && !('transactions' in record)) {
     return record as unknown as BackupV1;
   }
   throw new Error('INVALID_BACKUP_JSON');
@@ -101,7 +108,8 @@ function assertFinite(value: unknown, nullable = true): void {
 
 function assertTimestamp(value: unknown, nullable = false): void {
   if (value == null && nullable) return;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) invalid();
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 ||
+      !Number.isFinite(new Date(value).getTime())) invalid();
 }
 
 function assertId(value: unknown): asserts value is string {
@@ -126,13 +134,14 @@ export function validateBackupV2(data: BackupV2): void {
     !Array.isArray(data.spheres ?? []) ||
     !Array.isArray(data.settings ?? []) ||
     !Array.isArray(data.rates ?? []) ||
-    !Array.isArray(data.funds ?? []) ||
-    !Array.isArray(data.fundEntries ?? []) ||
-    !Array.isArray(data.templates ?? [])
+    ((data.funds !== undefined || data.fundEntries !== undefined) &&
+      (!Array.isArray(data.funds) || !Array.isArray(data.fundEntries))) ||
+    (data.templates !== undefined && !Array.isArray(data.templates))
   ) {
     invalid();
   }
 
+  assertUniqueIds(data.transactions, 'transaction');
   assertUniqueIds(data.categories, 'category');
   assertUniqueIds(data.trips ?? [], 'trip');
   assertUniqueIds(data.spheres ?? [], 'sphere');
@@ -140,6 +149,12 @@ export function validateBackupV2(data: BackupV2): void {
   assertUniqueIds(data.fundEntries ?? [], 'fund entry');
   assertUniqueIds(data.templates ?? [], 'template');
 
+  const settings = data.settings ?? [];
+  if (new Set(settings.map(s => s.key)).size !== settings.length) invalid();
+  const home = settings.find(s => s.key === 'base_currency')?.value;
+  if (data.homeCurrency != null && (!/^[A-Z]{3}$/.test(data.homeCurrency) || (home && home !== data.homeCurrency))) invalid();
+  const rates = data.rates ?? [];
+  if (new Set(rates.map(r => JSON.stringify([r.base, r.currency]))).size !== rates.length) invalid();
   const categories = new Map(data.categories.map((row) => [row.id, row]));
   const trips = new Set((data.trips ?? []).map((row) => row.id));
   const spheres = new Set((data.spheres ?? []).map((row) => row.id));
@@ -174,6 +189,8 @@ export function validateBackupV2(data: BackupV2): void {
     if (tx.sphere_id != null && !spheres.has(tx.sphere_id)) invalid();
     if (tx.trip_id != null && !trips.has(tx.trip_id)) invalid();
     if (tx.type !== 'expense' && tx.type !== 'income') invalid();
+    if (tx.payment_method != null &&
+        (tx.type !== 'expense' || !['card', 'cash'].includes(tx.payment_method))) invalid();
     assertFinite(tx.amount, false);
     assertFinite(tx.amount_home);
     assertFinite(tx.amount_base);
@@ -187,6 +204,7 @@ export function validateBackupV2(data: BackupV2): void {
     if (typeof fund.name !== 'string' || typeof fund.currency !== 'string') invalid();
     assertFinite(fund.budget);
     assertFinite(fund.goal);
+    if (fund.is_archived !== undefined && fund.is_archived !== 0 && fund.is_archived !== 1) invalid();
     assertTimestamp(fund.target_date, true);
     assertTimestamp(fund.created_at);
   }
@@ -233,10 +251,11 @@ export function validateBackupV2(data: BackupV2): void {
  * rule. Preserve dependencies absent from older snapshots rather than silently
  * assigning a saved template to a different category.
  */
-export async function importBackupV2(db: SyncDatabase, data: BackupV2): Promise<ImportResult> {
+export async function importBackupV2(db: SyncDatabase, data: BackupV2, beforeReplace?: BeforeReplace): Promise<ImportResult> {
   validateBackupV2(data);
   await serializedTransaction(db, async (tx) => {
     const db = tx;
+    await beforeReplace?.(db);
     const hasTemplates = Array.isArray(data.templates);
     let categories = data.categories;
     let spheres = data.spheres ?? [];
@@ -321,8 +340,8 @@ export async function importBackupV2(db: SyncDatabase, data: BackupV2): Promise<
       await db.runAsync(
         `INSERT INTO transactions
            (id, user_id, type, amount, currency, amount_home, rate_home, amount_base,
-            rate_used, category_id, sphere_id, trip_id, note, one_time, spent_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            rate_used, category_id, sphere_id, trip_id, note, one_time, spent_at, created_at, payment_method)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           tx.id,
           LOCAL_USER_ID,
@@ -340,8 +359,12 @@ export async function importBackupV2(db: SyncDatabase, data: BackupV2): Promise<
           tx.one_time ?? 0,
           tx.spent_at,
           tx.created_at ?? tx.spent_at,
+          tx.payment_method ?? null,
         ]
       );
+    }
+    if (data.homeCurrency && data.homeCurrency !== 'RUB' && !data.settings?.some(s => s.key === 'base_currency')) {
+      await db.runAsync("INSERT INTO settings (key, value) VALUES ('base_currency', ?)", [data.homeCurrency]);
     }
     for (const s of data.settings ?? []) {
       await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
@@ -360,8 +383,8 @@ export async function importBackupV2(db: SyncDatabase, data: BackupV2): Promise<
       await db.execAsync('DELETE FROM fund_entries; DELETE FROM funds;');
       for (const f of data.funds) {
         await db.runAsync(
-          `INSERT INTO funds (id, user_id, name, currency, budget, goal, target_date, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO funds (id, user_id, name, currency, budget, goal, target_date, created_at, is_archived)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             f.id,
             LOCAL_USER_ID,
@@ -371,6 +394,7 @@ export async function importBackupV2(db: SyncDatabase, data: BackupV2): Promise<
             f.goal,
             f.target_date,
             f.created_at,
+            f.is_archived ?? 0,
           ]
         );
       }
@@ -448,8 +472,7 @@ async function preserveTemplateDependencies(
   return { categories, spheres };
 }
 
-/** Restores a v1 (pre-journal) backup into an already-open database. */
-export async function importBackupV1(db: SyncDatabase, data: BackupV1): Promise<ImportResult> {
+export function validateBackupV1(data: BackupV1) {
   const trips = data.trips;
   const expenses = data.expenses;
   if (
@@ -462,6 +485,7 @@ export async function importBackupV1(db: SyncDatabase, data: BackupV1): Promise<
   }
   const categories = data.categories ?? [];
   const settings = data.settings ?? [];
+  if (new Set(settings.map(s => s.key)).size !== settings.length) invalid();
   assertUniqueIds(categories, 'category');
   assertUniqueIds(trips, 'trip');
   assertUniqueIds(expenses, 'expense');
@@ -491,8 +515,15 @@ export async function importBackupV1(db: SyncDatabase, data: BackupV1): Promise<
     if (typeof setting.key !== 'string' || typeof setting.value !== 'string') invalid();
   }
 
+  return { categories, expenses, trips, settings };
+}
+
+/** Restores a v1 (pre-journal) backup into an already-open database. */
+export async function importBackupV1(db: SyncDatabase, data: BackupV1, beforeReplace?: BeforeReplace): Promise<ImportResult> {
+  const { categories, expenses, trips, settings } = validateBackupV1(data);
   await serializedTransaction(db, async (tx) => {
     const db = tx;
+    await beforeReplace?.(db);
     const existingSpheres = await db.getAllAsync<SphereRow>('SELECT * FROM spheres', []);
     const preserved = await preserveTemplateDependencies(db, categories.map((row) => ({
       ...row, kind: 'expense' as const, sphere_id: null,
@@ -550,7 +581,7 @@ export async function importBackupV1(db: SyncDatabase, data: BackupV1): Promise<
           e.note,
           e.one_time ?? 0,
           e.spent_at,
-          e.created_at,
+          e.created_at ?? e.spent_at,
         ]
       );
     }

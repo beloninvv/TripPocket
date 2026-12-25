@@ -10,7 +10,7 @@ import { TextField } from '../../src/components/TextField';
 import { useSpheres, useTransactions } from '../../src/hooks/data';
 import type { TransactionType } from '../../src/db/types';
 import { entryRoute } from '../../src/lib/fund';
-import { deleteFundEntry } from '../../src/repositories/fundsRepo';
+import { deleteFundEntry, FundUnavailableError } from '../../src/repositories/fundsRepo';
 import { categoryLabel } from '../../src/lib/category';
 import { formatAmount } from '../../src/lib/currencies';
 import {
@@ -87,6 +87,11 @@ export default function JournalScreen() {
       else await deleteTransaction(tx.id);
       await reload();
     } catch (error) {
+      if (error instanceof FundUnavailableError) {
+        notify(t('funds.unavailable'));
+        await reload();
+        return;
+      }
       notify(t('common.error'), error instanceof Error ? error.message : String(error));
     }
   }

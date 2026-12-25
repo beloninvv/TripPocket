@@ -13,6 +13,7 @@ import {
 } from '../providers/auth/authApi';
 import type { SessionInfo } from '../providers/auth/types';
 import type { SyncStatus } from '../sync/types';
+import { ProductMetricsSettings } from './ProductMetricsSettings';
 import { BuildStatus } from './BuildStatus';
 import { RequestTimeout } from '../lib/requestDeadline';
 import { confirmAction, notify } from './feedback';
@@ -353,6 +354,7 @@ export function AccountSection() {
           <Text style={styles.linkLabel}>{t('settings.deviceLock')}</Text>
         </View>
         <PinSettings />
+        <ProductMetricsSettings />
         <Pressable
           style={[styles.linkRow, styles.logoutRow]}
           onPress={() => void logout()}

@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { useAccount } from '../providers/auth/context';
 
 import { listCategories } from '../repositories/categoriesRepo';
 import { listSpheres } from '../repositories/spheresRepo';
@@ -73,9 +74,10 @@ export function useTemplates() {
 
 /** Все копилки с записями — для списка. */
 export function useFunds() {
+  const cursor = useAccount()?.status?.cursor;
   const loader = useCallback(
     async () => ({ funds: await listFunds(), entries: await listFundEntries() }),
-    []
+    [cursor]
   );
   const { data, loading, reload } = useFocusLoader<{
     funds: FundRow[];
@@ -86,12 +88,13 @@ export function useFunds() {
 
 /** Одна копилка с записями — для её экрана. */
 export function useFund(id: string | undefined) {
+  const cursor = useAccount()?.status?.cursor;
   const loader = useCallback(
     async () => ({
       fund: id ? await getFund(id) : null,
       entries: id ? await listFundEntries(id) : [],
     }),
-    [id]
+    [id, cursor]
   );
   const { data, loading, reload } = useFocusLoader<{
     fund: FundRow | null;

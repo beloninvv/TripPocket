@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { collectWebFiles } from './web-artifacts.mjs';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
 // Dedicated ignored output. Never export over the repository or a database folder.
 const outputName = 'dist-web-pilot';
 const outputRoot = path.join(projectRoot, outputName);
+await collectWebFiles(path.join(projectRoot, 'public'));
 const result = spawnSync(process.execPath, [
   path.join(projectRoot, 'node_modules/expo/bin/cli'),
   'export', '--platform', 'web', '--output-dir', outputName,
@@ -39,27 +41,11 @@ await writeFile(
   JSON.stringify(routeManifest, null, 2)
 );
 
-async function listFiles(directory, relative = '') {
-  const files = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const name = path.posix.join(relative, entry.name);
-    if (entry.isDirectory()) files.push(...await listFiles(path.join(directory, entry.name), name));
-    else if (!entry.name.startsWith('.') && !['_headers', '_redirects', 'service-worker.js'].includes(entry.name)) files.push(name);
-  }
-  return files.sort();
-}
-
-const files = await listFiles(outputRoot);
-if (!files.includes('index.html') || !files.some((file) => file.endsWith('.wasm'))) {
-  throw new Error('Incomplete web export: missing app shell or SQLite WASM');
-}
-// Personal or test artifacts must never be published, even if they were left in
-// public/ or the export directory by a local run.
-const forbidden = files.filter((file) =>
-  /(^|\/)(claude\.md|\.env[^/]*|trippocket-import\.json|.*\.(db|sqlite|sqlite3|key|pem))$/i.test(file)
+const files = (await collectWebFiles(outputRoot, true)).filter(
+  name => !['_expo/.routes.json', '_headers', '_redirects'].includes(name)
 );
-if (forbidden.length > 0) {
-  throw new Error(`Refusing to publish personal/test artifacts: ${forbidden.join(', ')}`);
+if (!files.some((file) => file.endsWith('.wasm'))) {
+  throw new Error('Incomplete web export: missing SQLite WASM');
 }
 const hash = createHash('sha256');
 // Worker behavior changes must get a fresh cache, even when app assets are unchanged.

@@ -343,3 +343,50 @@ export async function revokeOtherSessions(ownerId?: string | null): Promise<numb
     result.retryAfterMs
   );
 }
+
+/** Same authenticated origin and immutable owner assertion as the wallet.
+ * The activity payload deliberately has no fields for events or wallet data. */
+export function metricsApi(ownerId: string, onError: (error: unknown) => void):
+  import('../../services/productActivity').MetricsTransport {
+  async function call(path: 'consent' | 'activity', body?: object) {
+    const result = await request('/api/metrics/' + path, {
+      method: body ? 'POST' : 'GET', headers: ownerHeaders(ownerId),
+      ...(body && { body: JSON.stringify(body) }),
+    });
+    if (!result.ok) {
+      const error = new AuthHttpError(result.status, errorCode(result.body, 'INVALID_RESPONSE'), result.retryAfterMs);
+      onError(error);
+      throw error;
+    }
+    return result;
+  }
+
+  return {
+    async consent(enabled) {
+      const result = await call('consent', enabled === undefined ? undefined : { enabled });
+      const value = result.body as Record<string, unknown> | null;
+      if (result.status === 200 && value && Object.keys(value).length === 2) {
+        const { consentId, since } = value;
+        if (consentId === null && since === null) return { consentId, since };
+        if (typeof consentId === 'string' &&
+            /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(consentId) &&
+            typeof since === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(since) &&
+            Number.isFinite(Date.parse(since)) && new Date(since).toISOString().slice(0, 10) === since) {
+          return { consentId, since };
+        }
+      }
+      throw new AuthHttpError(result.status, 'INVALID_METRICS_RESPONSE', null);
+    },
+    async send(consentId, days) {
+      try {
+        const result = await call('activity', { consentId, days });
+        if (result.status !== 204) throw new AuthHttpError(result.status, 'INVALID_METRICS_RESPONSE', null);
+        return 'ok';
+      } catch (error) {
+        if (error instanceof AuthHttpError && error.status === 409 &&
+            error.code === 'METRICS_CONSENT_CHANGED') return 'revoked';
+        throw error;
+      }
+    },
+  };
+}

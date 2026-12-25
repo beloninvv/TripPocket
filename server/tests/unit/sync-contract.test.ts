@@ -50,6 +50,22 @@ const transactionData = {
 };
 
 describe('sync wire contract', () => {
+  it('accepts legacy funds and optional strict boolean archive flags', () => {
+    const data = { name: 'F', currency: 'RUB', budget: null, goal: '1000', target_date: null, created_at: 1700000000000 };
+    const normalizeFund = (patch: Record<string, unknown>) => normalizeOperation(raw({
+      entity: 'funds', key: 'f', data: { ...data, ...patch },
+    }));
+    for (const patch of [{}, { is_archived: true }, { is_archived: false }]) {
+      const op = normalizeFund(patch);
+      assert.ok(op.kind === 'put' && op.entity === 'funds');
+      assert.deepEqual(op.data, { ...data, ...patch });
+    }
+    for (const is_archived of [1, 0, 'true', null]) {
+      assert.throws(() => normalizeFund({ is_archived }), z.ZodError);
+    }
+    assert.throws(() => normalizeFund({ archived: true }), z.ZodError);
+  });
+
   it('rejects client ownership fields and unknown keys in strict entity data', () => {
     for (const forged of [
       { ...sphereData, owner_id: 'user_b' },
@@ -273,5 +289,30 @@ describe('fund entry optional accounting fields', () => {
       { rate_home: 'bad', home_currency: 'RUB' }, { amount: 'bad', personal_amount: '1' }]) {
       assert.throws(() => operation({ ...legacy, ...patch }), z.ZodError);
     }
+  });
+});
+
+describe('transaction optional payment method', () => {
+  const operation = (data: unknown) => normalizeOperation(raw({ entity: 'transactions', data }));
+
+  it('preserves legacy payloads and fingerprints, and accepts only card/cash/null for expenses', () => {
+    const normalized = operation(transactionData);
+    assert.deepEqual(normalized.data, transactionData);
+    assert.equal(operationFingerprint(normalized), operationFingerprint({ ...normalized, data: transactionData } as typeof normalized));
+    for (const payment_method of [null, 'card', 'cash']) {
+      const data = { ...transactionData, payment_method };
+      assert.deepEqual(operation(data).data, data);
+    }
+    assert.deepEqual(operation({ ...transactionData, type: 'income' }).data, { ...transactionData, type: 'income' });
+    assert.equal(operation({ ...transactionData, type: 'income', payment_method: null }).kind, 'put');
+  });
+
+  it('rejects unknown methods and income methods through the strict schema', () => {
+    for (const patch of [{ payment_method: 'Card' }, { payment_method: '' }, { payment_method: 'wire' },
+      { payment_method: true }, { payment_method: 0 }, { type: 'income', payment_method: 'cash' }]) {
+      assert.throws(() => operation({ ...transactionData, ...patch }), z.ZodError);
+    }
+    assert.notEqual(operationFingerprint(operation(transactionData)),
+      operationFingerprint(operation({ ...transactionData, payment_method: 'card' })));
   });
 });

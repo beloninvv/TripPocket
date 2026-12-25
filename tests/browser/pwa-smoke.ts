@@ -3,16 +3,17 @@
  *
  * It serves the production `dist-web-pilot/` export and proxies `/api/*` to a
  * real Fastify app backed by the disposable `trippocket_test` database. The
- * pages run in the locally installed Chrome through playwright-core; no
- * browser or production service is downloaded or deployed.
+ * pages run in local Chrome by default. PWA_BROWSER=webkit selects a local
+ * Playwright WebKit installation with a fresh temporary profile.
  *
  * Run `npm run build:web:pilot` first, then `npm run test:web:e2e`.
  */
 import type { BackupV2 } from '../../src/services/backupImport';
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import { chromium, webkit, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import assert from 'node:assert/strict';
 
 import { buildApp } from '../../server/src/app';
@@ -22,6 +23,20 @@ import { runMigrations as runServerMigrations } from '../../server/src/db/migrat
 import { createPool } from '../../server/src/db/pool';
 import { withTenant } from '../../server/src/db/tenant';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
+import { runResponsiveSuite } from './responsive';
+
+async function approveBackup(page: Page) {
+  const preview = page.getByTestId('backup-preview');
+  await preview.waitFor({ timeout: 30_000 });
+  const confirm = preview.getByTestId('backup-confirm');
+  await confirm.waitFor({ state: 'attached' });
+  assert.equal(await confirm.getAttribute('aria-disabled'), 'true');
+  await preview.getByTestId('backup-months').click();
+  await preview.getByText('Расходы', { exact: true }).first().waitFor();
+  await preview.getByTestId('backup-months').click();
+  await preview.getByTestId('backup-acknowledge').click();
+  await confirm.click();
+}
 
 process.loadEnvFile(path.join(process.cwd(), 'server/.env'));
 
@@ -29,7 +44,8 @@ const STATIC_PORT = 8787;
 const API_PORT = 8788;
 const STATIC_ORIGIN = `http://127.0.0.1:${STATIC_PORT}`;
 const DIST = path.join(process.cwd(), 'dist-web-pilot');
-const ARTIFACTS = path.join(process.cwd(), 'artifacts', 'pwa-smoke');
+const useWebKit = process.env.PWA_BROWSER === 'webkit';
+const ARTIFACTS = path.join(process.cwd(), 'artifacts', useWebKit ? 'pwa-webkit' : 'pwa-smoke');
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 // Exercise the exact production CSP, not a more permissive test-only policy.
 let securityPolicies: { login: string; app: string };
@@ -203,7 +219,7 @@ async function login(page: Page, mailer: FakeMailer, email: string, locked = fal
 }
 
 function tab(page: Page, name: string) {
-  return page.getByRole('tab', { name: new RegExp(name) });
+  return page.getByRole('tab', { name, exact: true });
 }
 
 async function addTransaction(page: Page, amount: string, note: string): Promise<void> {
@@ -282,6 +298,7 @@ async function main(): Promise<void> {
   let app: Awaited<ReturnType<typeof buildApp>>['app'] | null = null;
   let browser: Browser | null = null;
   let context: BrowserContext | null = null;
+  let webKitHome: string | undefined;
   let staticServer: ReturnType<typeof createServer> | null = null;
 
   try {
@@ -334,17 +351,33 @@ async function main(): Promise<void> {
       [emailA, emailB]
     );
 
-    browser = await chromium.launch({
-      executablePath: CHROME,
-      headless: true,
-      args: ['--no-sandbox', '--disable-dev-shm-usage'],
-    });
-    context = await browser.newContext({
+    const responsive = process.env.PWA_RESPONSIVE === '1';
+    const options = {
+      isMobile: responsive || useWebKit,
+      hasTouch: responsive || useWebKit,
       viewport: { width: 390, height: 844 },
       locale: 'ru-RU',
       permissions: [],
       acceptDownloads: true,
-    });
+    };
+    if (useWebKit) {
+      // Private WebKit contexts reject OPFS getDirectory(), which Expo SQLite needs.
+      // On macOS, OPFS survives even a fresh userDataDir. Isolate Cocoa's home
+      // as well, so each run gets a new file pool without deleting shared data.
+      webKitHome = await mkdtemp(path.join(tmpdir(), 'trippocket-webkit-'));
+      context = await webkit.launchPersistentContext(path.join(webKitHome, 'profile'), {
+        ...options,
+        headless: true,
+        env: { ...process.env, HOME: webKitHome, CFFIXED_USER_HOME: webKitHome },
+      });
+    } else {
+      browser = await chromium.launch({
+        executablePath: CHROME,
+        headless: true,
+        args: ['--no-sandbox', '--disable-dev-shm-usage'],
+      });
+      context = await browser.newContext(options);
+    }
     const page = await context.newPage();
     // Install before the production transport captures its fetch function.
     await page.addInitScript(() => {
@@ -369,6 +402,7 @@ async function main(): Promise<void> {
     await page.waitForURL('**/login/**', { timeout: 60_000 });
     await page.locator('#email').waitFor({ timeout: 60_000 });
     await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png'), animations: 'disabled' });
+    if (responsive) return await runResponsiveSuite(page, path.join(ARTIFACTS, 'responsive'), () => login(page, mailer, emailA));
     await login(page, mailer, emailA);
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
@@ -376,15 +410,39 @@ async function main(): Promise<void> {
     const amountInput = form.getByLabel('Сумма', { exact: true });
     const dateButton = form.getByRole('button', { name: 'Дата и время' });
     await dateButton.click();
-    await form.locator('input[type=datetime-local]').fill('2026-03-20T14:50');
-    await form.getByText('Отмена', { exact: true }).click();
-    await form.getByText('Закрыть календарь', { exact: true }).click();
+    const dayInput = form.locator('input[type=datetime-local]');
+    await form.getByRole('button', { name: 'Вчера', exact: true }).click();
+    assert.match(await dateButton.innerText(), /Вчера/);
+    await dateButton.click();
+    const previousDate = new Date();
+    previousDate.setDate(previousDate.getDate() - 1);
+    assert.equal(new Date(await dayInput.inputValue()).toDateString(), previousDate.toDateString());
+    await dayInput.fill('2026-03-20T14:50');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'entry-calendar.png') });
+    await form.getByRole('button', { name: 'Готово', exact: true }).click();
+    await dateButton.click();
+    assert.equal(await dayInput.inputValue(), '2026-03-20T14:50');
+    await form.getByRole('button', { name: 'Сегодня', exact: true }).click();
+    assert.match(await dateButton.innerText(), /Сегодня/);
+    assert.equal(await amountInput.getAttribute('inputmode'), 'decimal');
+    await amountInput.fill('10,50');
+    await amountInput.pressSequentially('abc');
+    assert.equal(await amountInput.inputValue(), '10,50');
     await form.getByText('Доход', { exact: true }).click();
     assert.equal(await form.getByLabel('Сфера', { exact: true }).count(), 0);
     await form.getByPlaceholder('Откуда доход?').waitFor();
     await form.getByText('Расход', { exact: true }).click();
     await form.getByLabel('Валюта', { exact: true }).selectOption('EUR');
     await form.getByLabel('Валюта', { exact: true }).selectOption('RUB');
+    const method = form.getByLabel('Откуда платим', { exact: true });
+    assert.equal(await method.inputValue(), 'card');
+    await form.getByText('Еда', { exact: true }).click();
+    await amountInput.fill('1250');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'apple-entry.png'), animations: 'disabled' });
+    assert.equal(await form.locator('.entry-chips button').count(), 8);
+    assert.equal(await form.getByRole('button', { name: 'Ещё', exact: true }).count(), 0);
+    assert.equal(await form.getByText('Шаблоны', { exact: true }).count(), 0);
+    await form.getByRole('button', { name: 'Калькулятор', exact: true }).click();
     await amountInput.fill('150');
     await form.getByRole('button', { name: '+', exact: true }).click();
     assert.equal(await amountInput.inputValue(), '150+');
@@ -397,7 +455,7 @@ async function main(): Promise<void> {
     await page.screenshot({ path: path.join(ARTIFACTS, '01-signed-in.png') });
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.waitForFunction(() => document.querySelector<HTMLElement>('.tp-entry')?.style.colorScheme === 'dark');
-    assert.equal(await form.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(22, 23, 30)');
+    assert.equal(await form.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(8, 9, 11)');
     await page.screenshot({ path: path.join(ARTIFACTS, 'entry-dark.png') });
     await page.setViewportSize({ width: 320, height: 640 });
     await page.waitForFunction(() => document.querySelectorAll('[role=tab]')[0]?.getBoundingClientRect().bottom <= 640);
@@ -408,11 +466,15 @@ async function main(): Promise<void> {
     await page.setViewportSize({ width: 390, height: 844 });
 
     console.log('2. adding a transaction through the real UI');
+    await form.getByRole('button', { name: 'Калькулятор', exact: true }).click();
+    await method.selectOption('cash');
     await addTransaction(page, '123.45', 'Browser smoke');
+    assert.equal(await method.inputValue(), 'card');
     await tab(page, 'Журнал').click();
     await page.getByText('Browser smoke').waitFor({ timeout: 30_000 });
     await page.screenshot({ path: path.join(ARTIFACTS, '02-journal.png') });
     const journal = page.locator('.tp-journal');
+    await journal.locator('[aria-controls="journal-search"]').click();
     await journal.getByRole('searchbox').fill('missing text');
     await journal.getByText('Ничего не найдено').waitFor();
     await journal.getByRole('button', { name: 'Очистить поиск' }).click();
@@ -421,7 +483,8 @@ async function main(): Promise<void> {
     console.log('2b. editing the transaction and checking the other tabs render');
     await page.getByText('Browser smoke').click();
     await page.getByText('Изменить', { exact: true }).waitFor({ timeout: 30_000 });
-    await page.getByText('Удалить', { exact: true }).waitFor({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Удалить', exact: true }).waitFor({ timeout: 30_000 });
+    assert.equal(await page.locator('.tp-edit-entry').getByRole('button', { name: 'Наличные', exact: true }).getAttribute('aria-pressed'), 'true');
     const editAmount = page.locator('input:visible').first();
     await editAmount.fill('130');
     await page.screenshot({ path: path.join(ARTIFACTS, 'edit-entry.png'), animations: 'disabled' });
@@ -434,7 +497,7 @@ async function main(): Promise<void> {
     await total.filter({ hasText: '130 ₽' }).waitFor({ timeout: 30_000 });
     const monthTab = report.getByRole('button', { name: 'Месяц', exact: true });
     assert.equal(await monthTab.getAttribute('aria-pressed'), 'true');
-    await report.getByText('Итоги месяца').waitFor();
+    await report.getByTestId('report-saved').waitFor();
     await report.getByRole('button', { name: '7 дней' }).click();
     assert.equal(await report.locator('.report-bars').first().getByRole('button').count(), 7);
     await report.locator('.report-bars').first().getByRole('button').last().click();
@@ -449,7 +512,7 @@ async function main(): Promise<void> {
     await report.getByRole('button', { name: 'Сегодня' }).click();
     assert.equal(await report.locator('.report-bars').count(), 0);
     await monthTab.click();
-    await report.getByText('Итоги месяца').waitFor();
+    await report.getByTestId('report-saved').waitFor();
     await report.getByRole('button', { name: '30 дней' }).click();
     await page.screenshot({ path: path.join(ARTIFACTS, '07-overview.png') });
     await tab(page, 'Поездки').click();
@@ -457,7 +520,7 @@ async function main(): Promise<void> {
     await tab(page, 'Копилки').click();
     await page.getByText('Копилок нет — создай первую', { exact: true }).waitFor({ timeout: 30_000 });
 
-    console.log('2b-extra. creating, editing and deleting a trip and a funded savings fund');
+    console.log('2b-extra. creating and editing a trip and a savings fund');
     await tab(page, 'Поездки').click();
     await page.screenshot({ path: path.join(ARTIFACTS, 'trips-empty.png') });
     await page.getByRole('button', { name: 'Новая поездка', exact: true }).click();
@@ -481,7 +544,7 @@ async function main(): Promise<void> {
     assert.equal(await link.getAttribute('aria-checked'), 'false');
     assert.equal(await sphereSelect.inputValue(), ordinary);
     await tab(page, 'Журнал').click();
-    await page.getByText(/✈.*Trip entry/).waitFor();
+    await journal.locator('.journal-record').filter({ hasText: /✈.*Trip entry/ }).waitFor();
     await tab(page, 'Поездки').click();
     await page.locator('.tp-trip-numbers').getByText('85 ₽').waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, 'postcard.png') });
@@ -493,20 +556,25 @@ async function main(): Promise<void> {
     await report.getByText('Без поездок', { exact: true }).click();
     await total.filter({ hasText: '130 ₽' }).waitFor();
     await report.getByRole('button', { name: '30 дней' }).click();
+    await report.locator('.report-details').click();
     await report.locator('.report-section').filter({ hasText: 'Движение денег' }).getByText('215 ₽', { exact: true }).waitFor();
-    await report.getByRole('checkbox').uncheck();
+    await report.getByRole('button', { name: 'К обзору' }).click();
+    await report.getByRole('button', { name: 'Фильтры' }).click();
+    await report.getByRole('checkbox', { name: 'Без поездок' }).uncheck();
     await total.filter({ hasText: '215 ₽' }).waitFor();
-    await tab(page, 'Настройки').click();
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
     const tripExport = page.waitForEvent('download');
     await page.getByText('Экспорт данных (JSON)', { exact: true }).click();
     const exportFile = await (await tripExport).path();
     const tripBackup = JSON.parse(await readFile(exportFile, 'utf8')) as {
       trips: { id: string }[];
-      transactions: { note: string; trip_id: string | null; amount_home: number; amount_base: number | null }[];
+      transactions: { payment_method?: string | null; note: string; trip_id: string | null; amount_home: number; amount_base: number | null }[];
     };
     const linkedRow = tripBackup.transactions.find((row) => row.note === 'Trip entry');
     assert.ok(linkedRow);
     assert.equal(linkedRow.trip_id, tripBackup.trips[0].id);
+    assert.equal(linkedRow.payment_method, 'card');
+    assert.equal(tripBackup.transactions.find(row => row.note === 'Browser smoke')?.payment_method, 'cash');
     assert.equal(linkedRow.amount_base, 85);
     assert.equal(linkedRow.amount_home, 85);
     assert.equal(tripBackup.transactions.find((row) => row.note === 'Browser smoke')?.trip_id, null);
@@ -515,7 +583,7 @@ async function main(): Promise<void> {
     await page.getByPlaceholder('Например, Аргентина 2026').fill('Updated trip');
     await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
     await page.getByRole('button', { name: 'Изменить: Updated trip', exact: true }).click();
-    await page.getByText('Удалить', { exact: true }).filter({ visible: true }).click();
+    await page.getByRole('button', { name: 'Удалить', exact: true }).filter({ visible: true }).click();
     await tab(page, 'Поездки').click();
     await page.getByText('Поездок нет — создай первую', { exact: true }).waitFor();
 
@@ -523,34 +591,37 @@ async function main(): Promise<void> {
     await page.getByRole('alert').waitFor({ state: 'hidden' });
     await page.screenshot({ path: path.join(ARTIFACTS, 'funds-empty.png') });
     await page.getByRole('button', { name: 'Новая копилка', exact: true }).click();
-    await page.getByPlaceholder('Например, Свадьба').fill('Browser fund');
+    await page.getByPlaceholder('Например, Свадьба').fill('Свадьба');
+    await page.getByPlaceholder('1500000').fill('1000');
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-form.png'), animations: 'disabled' });
     await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
-    await page.getByText('Browser fund', { exact: true }).waitFor();
+    await page.getByText('Свадьба', { exact: true }).waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-card.png') });
-    await page.getByText('Browser fund', { exact: true }).click();
+    await page.getByText('Свадьба', { exact: true }).click();
     await page.getByText('Отложить', { exact: true }).click();
     await page.locator('input[placeholder="0"]:visible').fill('500');
-    await page.getByPlaceholder('Например, с зарплаты').fill('Fund deposit');
+    await page.getByPlaceholder('Например, с зарплаты').fill('С зарплаты');
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-entry.png'), animations: 'disabled' });
     await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
-    await page.locator('.fd-entry-list').getByText('Fund deposit', { exact: true }).waitFor();
+    await page.locator('.fd-entry-list').getByText('С зарплаты', { exact: true }).waitFor();
     const detail = page.locator('.fund-detail');
     await detail.locator('.fd-actions').getByText('Потратить').click();
     await page.locator('input[placeholder="0"]:visible').fill('120');
     const share = page.getByRole('textbox', { name: 'Моя часть · RUB', exact: true });
     const saveFund = page.getByText('Сохранить', { exact: true }).filter({ visible: true });
-    await page.getByPlaceholder('Например, задаток за ресторан').fill('Example payment');
+    await page.getByPlaceholder('Например, задаток за ресторан').fill('Заказ цветов');
     await share.fill('121');
     await page.getByText('Укажите сумму от 0 до полной стоимости покупки.').waitFor();
     await share.fill('40');
     await saveFund.click();
     await detail.locator('.fd-balance').filter({ hasText: '380 ₽' }).waitFor();
     await detail.locator('.fd-entry').filter({ hasText: 'Моя часть: 40 ₽' }).waitFor();
+    await detail.getByLabel('Период динамики баланса').selectOption('month');
+    await detail.getByLabel('Период динамики баланса').selectOption('all');
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-history.png'), animations: 'disabled' });
     await detail.locator('.fd-back').click();
     await tab(page, 'Журнал').click();
-    const fundPurchase = journal.locator('.journal-record').filter({ hasText: 'Example payment' });
+    const fundPurchase = journal.locator('.journal-record').filter({ hasText: 'Заказ цветов' });
     await fundPurchase.filter({ hasText: 'Моя часть: 40 ₽' }).waitFor();
     assert.equal(await fundPurchase.count(), 1);
     assert.match(await fundPurchase.innerText(), /120 ₽/);
@@ -565,25 +636,26 @@ async function main(): Promise<void> {
     await fundPurchase.filter({ hasText: 'Моя часть: 120 ₽' }).waitFor();
     await tab(page, 'Обзор').click();
     await total.filter({ hasText: '250 ₽' }).waitFor();
-    await report.locator('.report-item').filter({ hasText: 'Browser fund' }).first().waitFor();
+    await report.locator('.report-item').filter({ hasText: 'Свадьба' }).first().waitFor();
     await tab(page, 'Добавить').click();
     const source = page.locator('.entry-payment select');
-    await source.selectOption({ label: 'Browser fund · RUB' });
+    await source.selectOption({ label: 'Свадьба · RUB' });
     await page.locator('.entry-amount input').fill('60');
     await page.getByRole('button', { name: 'Не я', exact: true }).click();
     await page.getByPlaceholder('На что потратил?').fill('Other payment');
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-from-add.png'), animations: 'disabled' });
     await page.locator('.entry-save').click();
     await page.locator('.entry-saved').waitFor();
-    assert.equal(await source.inputValue(), '');
+    assert.equal(await source.inputValue(), 'card');
     await tab(page, 'Журнал').click();
     await journal.locator('.journal-record').filter({ hasText: 'Other payment' }).filter({ hasText: 'Моя часть: 0 ₽' }).waitFor();
     await journal.locator('.journal-summary').getByText('250 ₽', { exact: true }).waitFor();
     await tab(page, 'Копилки').click();
-    await page.locator('.tp-funds .fund-card').filter({ hasText: 'Browser fund' }).click();
+    await page.locator('.tp-funds .fund-card').filter({ hasText: 'Свадьба' }).click();
     await detail.locator('.fd-balance').filter({ hasText: '320 ₽' }).waitFor();
-    await detail.locator('.fd-actions').getByText('Потратить').click();
-    await page.getByRole('button', { name: 'Вернуть себе', exact: true }).click();
+    await detail.locator('.fd-options summary').click();
+    await detail.getByRole('button', { name: 'Вернуть себе', exact: true }).click();
+    await page.getByText('Возврат своих денег из копилки.', { exact: false }).waitFor();
     await page.locator('input[placeholder="0"]:visible').fill('50');
     await saveFund.click();
     await detail.locator('.fd-balance').filter({ hasText: '270 ₽' }).waitFor();
@@ -591,10 +663,23 @@ async function main(): Promise<void> {
     await detail.locator('.fd-back').click();
     await tab(page, 'Обзор').click();
     await total.filter({ hasText: '250 ₽' }).waitFor();
-    await report.getByText('450 ₽', { exact: true }).first().waitFor();
+    await report.getByTestId('report-saved').filter({ hasText: '450 ₽' }).waitFor();
+    if (!(await report.locator('#report-filters').isVisible())) await report.locator('.report-filter').click();
+    const noMajor = report.getByRole('checkbox', { name: 'Без крупных покупок' });
+    await noMajor.check();
+    await total.filter({ hasText: '130 ₽' }).waitFor();
+    const reportSphere = report.getByLabel('Сфера', { exact: true });
+    await reportSphere.selectOption('sphere_major');
+    assert.equal(await noMajor.isChecked(), false);
+    await total.filter({ hasText: '120 ₽' }).waitFor();
+    await noMajor.check();
+    assert.equal(await reportSphere.inputValue(), '');
+    await noMajor.uncheck();
+    await total.filter({ hasText: '250 ₽' }).waitFor();
+    await report.locator('.report-filter').click();
     console.log('2b-fund. checking an ordinary major purchase leaves the fund alone');
     await tab(page, 'Добавить').click();
-    assert.equal(await source.inputValue(), '');
+    assert.equal(await source.inputValue(), 'card');
     const oldSphere = await sphereSelect.inputValue();
     await sphereSelect.selectOption('sphere_major');
     await addTransaction(page, '10', 'Ordinary major');
@@ -603,29 +688,85 @@ async function main(): Promise<void> {
     await majorRow.filter({ hasText: 'Крупные' }).waitFor();
     assert.equal(await majorRow.locator('.journal-fund').count(), 0);
     await journal.locator('.journal-summary').getByText('260 ₽', { exact: true }).waitFor();
-    await majorRow.locator('.journal-delete').click();
+    const deleteAction = majorRow.locator('.journal-delete');
+    assert.equal(await deleteAction.isEnabled(), false);
+    await majorRow.scrollIntoViewIfNeeded();
+    const box = await majorRow.boundingBox();
+    assert.ok(box);
+    await page.mouse.move(box.x + box.width - 30, box.y + 22);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 140, box.y + 22, { steps: 8 });
+    await page.mouse.up();
+    await deleteAction.click();
     await majorRow.waitFor({ state: 'detached' });
     await tab(page, 'Добавить').click();
     if (oldSphere) await sphereSelect.selectOption(oldSphere);
+    console.log('2b-archive. protecting fund history, pending payments and personal totals');
+    await source.selectOption({ label: 'Свадьба · RUB' });
+    await page.locator('.entry-amount input').fill('12');
+    await page.getByRole('button', { name: 'Всё я', exact: true }).click();
     await tab(page, 'Копилки').click();
-    await page.locator('.tp-funds .fund-card').filter({ hasText: 'Browser fund' }).click();
+    const weddingCard = page.locator('.tp-funds .fund-card').filter({ hasText: 'Свадьба' });
+    await weddingCard.click();
     await detail.locator('.fd-balance').filter({ hasText: '270 ₽' }).waitFor();
-    await page.getByText('Настроить копилку', { exact: true }).click();
-    await page.getByText('Удалить', { exact: true }).filter({ visible: true }).click();
+    await detail.locator('.fd-options summary').click();
+    await detail.getByRole('button', { name: 'Настроить копилку', exact: true }).click();
+    await page.getByText(/Копилку с записями можно убрать в архив/).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Удалить', exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Отмена', exact: true }).click();
+    const archiveFund = async () => {
+      await detail.locator('.fd-options summary').click();
+      await detail.getByRole('button', { name: 'В архив', exact: true }).click();
+      await detail.getByText('В архиве', { exact: true }).waitFor();
+      assert.equal(await detail.locator('.fd-actions, .fd-options').count(), 0);
+      assert.equal(await detail.locator('.fd-entry:disabled').count(), 4);
+      assert.equal(await detail.locator('.fd-goal [role=progressbar]').getAttribute('aria-valuenow'), '45');
+      await detail.locator('.fd-balance').filter({ hasText: '270 ₽' }).waitFor();
+      await detail.locator('.fd-back').click();
+    };
+    await archiveFund();
+    await page.getByText(/Все копилки в архиве/).waitFor();
+    assert.equal(await weddingCard.count(), 0);
+    await tab(page, 'Добавить').click();
+    await page.locator('.entry-payment strong').filter({ hasText: 'Выберите способ оплаты' }).waitFor();
+    assert.equal(await source.locator('option[value^="fund:"]').count(), 0);
+    assert.ok(await page.locator('.entry-save').isDisabled());
+    await source.selectOption('card');
+    await page.locator('.entry-amount input').fill('');
+    await tab(page, 'Журнал').click();
+    await fundPurchase.filter({ hasText: 'В архиве' }).waitFor();
+    await journal.locator('.journal-summary').getByText('250 ₽', { exact: true }).waitFor();
+    await tab(page, 'Обзор').click();
+    await total.filter({ hasText: '250 ₽' }).waitFor();
+    await report.getByTestId('report-saved').filter({ hasText: '450 ₽' }).waitFor();
     await tab(page, 'Копилки').click();
-    await page.getByText('Копилок нет — создай первую', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Архив · 1', exact: true }).click();
+    await weddingCard.waitFor();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'fund-archive.png') });
+    await weddingCard.click();
+    await detail.getByRole('button', { name: 'Восстановить', exact: true }).click();
+    await detail.locator('.fd-actions').waitFor();
+    assert.equal(await detail.locator('.fd-entry:enabled').count(), 4);
+    await detail.locator('.fd-back').click();
+    await weddingCard.waitFor();
+    await tab(page, 'Добавить').click();
+    await source.selectOption({ label: 'Свадьба · RUB' });
+    await source.selectOption('card');
+    await tab(page, 'Копилки').click();
+    await weddingCard.click();
+    await archiveFund();
 
     console.log('2c. deleting a transaction through the browser confirmation');
     await addTransaction(page, '55', 'Delete me');
     await tab(page, 'Журнал').click();
     await page.getByText('Delete me').click();
-    await page.getByText('Удалить', { exact: true }).click();
+    await page.getByRole('button', { name: 'Удалить', exact: true }).click();
     await tab(page, 'Журнал').click();
     await page.getByText('Delete me').waitFor({ state: 'detached', timeout: 30_000 });
 
     console.log('3. waiting for the service worker and an online sync');
     await waitForController(page);
-    await tab(page, 'Настройки').click();
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
     await page.getByText('Аккаунт', { exact: true }).waitFor({ timeout: 30_000 });
     await page.getByText('Аккаунт', { exact: true }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(ARTIFACTS, '08-settings.png') });
@@ -644,6 +785,17 @@ async function main(): Promise<void> {
     if (rowsA.rows.length !== 1 || Number(rowsA.rows[0].amount) !== 130) {
       throw new Error(`unexpected synced rows: ${JSON.stringify(rowsA.rows)}`);
     }
+
+    console.log('3a. checking consent is off by default and has no historical backfill');
+    const activity = async () => (await admin.query<{ days: string[] }>(
+      'SELECT days FROM public.trippocket_metrics_report()')).rows;
+    await page.getByTestId('metrics-state').filter({ hasText: 'Выключена' }).waitFor();
+    assert.deepEqual(await activity(), []);
+    await page.getByTestId('metrics-details').click();
+    await page.getByTestId('metrics-action').click();
+    await page.getByTestId('metrics-state').filter({ hasText: 'Включена' }).waitFor();
+    assert.deepEqual(await activity(), [{ days: [] }]);
+    await page.getByTestId('metrics-details').click();
 
     console.log('3a. checking manual sync after a previous success');
     await page.getByText('Сервер · 127.0.0.1:8787', { exact: true }).waitFor();
@@ -677,7 +829,12 @@ async function main(): Promise<void> {
       version: number;
       transactions: unknown[];
       templates?: unknown[];
+      funds?: { is_archived?: number; goal: number }[];
+      fundEntries?: unknown[];
     };
+    assert.equal(backup.funds?.[0]?.is_archived, 1);
+    assert.equal(backup.funds?.[0]?.goal, 1000);
+    assert.equal(backup.fundEntries?.length, 4);
     if (backup.version !== 2 || backup.transactions.length !== 1 || !('templates' in backup)) {
       throw new Error('browser JSON export is missing expected data');
     }
@@ -694,6 +851,23 @@ async function main(): Promise<void> {
     });
     await page.getByTestId('backup-import-status').filter({ hasText: 'Не удалось прочитать файл бэкапа' }).waitFor();
 
+    const reviewChooser = page.waitForEvent('filechooser');
+    await page.getByText('Импорт из бэкапа', { exact: true }).click();
+    await (await reviewChooser).setFiles({
+      name: 'without-entries.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...backup, transactions: [] })),
+    });
+    await page.getByTestId('backup-preview').waitFor();
+    const snapshotBeforeImport = page.waitForEvent('download');
+    await page.getByTestId('backup-save-copy').click();
+    const beforeStream = await (await snapshotBeforeImport).createReadStream();
+    let before = '';
+    beforeStream.setEncoding('utf8');
+    for await (const chunk of beforeStream) before += chunk;
+    assert.deepEqual(JSON.parse(before).transactions, backup.transactions);
+    await page.getByTestId('backup-cancel').click();
+    await page.getByTestId('backup-preview').waitFor({ state: 'detached' });
+
     const chooserPromise = page.waitForEvent('filechooser');
     await page.getByText('Импорт из бэкапа', { exact: true }).click();
     const chooser = await chooserPromise;
@@ -705,6 +879,7 @@ async function main(): Promise<void> {
       throw new Error('Import dismissed the picker before the file provider delivered its selection');
     }
     await chooser.setFiles(backupPath);
+    await approveBackup(page);
     await page.getByTestId('backup-import-status').filter({ hasText: /Импортировано/ }).waitFor({ timeout: 30_000 });
 
     console.log('3d. opening categories, templates, converter and manual rates');
@@ -722,12 +897,50 @@ async function main(): Promise<void> {
     await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
     await page.getByText('Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
 
+    console.log('3d-extra. creating a custom area and private categories, checking sync and collapse');
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+    await page.getByText('Категории', { exact: true }).last().click();
+    const tools = page.locator('.tp-tools');
+    await tools.getByText('Новая сфера').click();
+    await tools.getByLabel('Название сферы').fill('Спорт');
+    await tools.getByRole('button', { name: 'Сохранить' }).click();
+    await tools.getByText('Изменить сферу').click();
+    await tools.getByLabel('Название сферы').fill('Тренировки');
+    await tools.getByRole('button', { name: 'Сохранить' }).click();
+    await tools.getByRole('heading', { name: 'Тренировки' }).waitFor();
+    for (const label of ['Бассейн', 'Зал', 'Форма', 'Занятия', 'Корт']) {
+      await tools.getByPlaceholder('Новая категория').fill(label);
+      await tools.getByRole('button', { name: 'Добавить', exact: true }).click();
+      await tools.getByText(label, { exact: true }).waitFor();
+    }
+    await page.screenshot({ path: path.join(ARTIFACTS, 'custom-sphere.png') });
+    await tools.getByRole('button', { name: 'Готово' }).click();
+    await page.getByText('Синхронизировать', { exact: true }).click();
+    await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 60_000 });
+    const scoped = await withTenant(runtime, me.user.id, client => client.query(
+      'SELECT c.name FROM categories c JOIN spheres s ON s.id=c.sphere_id AND c.owner_id=s.owner_id WHERE s.owner_id=$1 AND s.name=$2',
+      [me.user.id, 'Тренировки']));
+    assert.equal(scoped.rowCount, 5);
+    await tab(page, 'Добавить').click();
+    const oldArea = await sphereSelect.inputValue();
+    await sphereSelect.selectOption({ label: 'Тренировки' });
+    const chips = form.locator('.entry-chips');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'entry-many.png') });
+    await chips.getByRole('button', { name: 'Ещё', exact: true }).click();
+    await chips.getByRole('button', { name: 'Корт', exact: true }).click();
+    await chips.getByRole('button', { name: 'Свернуть', exact: true }).click();
+    assert.equal(await chips.locator('button').count(), 12);
+    assert.equal(await chips.getByRole('button', { name: 'Корт', exact: true }).getAttribute('aria-pressed'), 'true');
+    await sphereSelect.selectOption(oldArea);
+    assert.equal(await chips.getByRole('button', { name: 'Корт', exact: true }).count(), 0);
+    await form.getByText('Еда', { exact: true }).click();
+
     console.log('3e. device PIN, background privacy and recovery via fresh OTP');
     const enterPin = async (digits: string) => {
       await page.getByTestId('device-pin').fill(digits);
       await page.getByTestId('submit-pin').click();
     };
-    await tab(page, 'Настройки').click();
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
     await page.getByText('Включить PIN', { exact: true }).click();
     await enterPin('8046');
     await page.getByText('Повторите PIN').waitFor();
@@ -767,6 +980,7 @@ async function main(): Promise<void> {
     await enterPin('0123');
     await tab(page, 'Добавить').waitFor();
     console.log('4. writing offline, reloading offline, then pushing online');
+    assert.deepEqual(await activity(), [{ days: [] }], 'import and edits do not count as activity');
     await context.setOffline(true);
     await addTransaction(page, '77', 'Offline smoke');
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -803,7 +1017,7 @@ async function main(): Promise<void> {
     await login(page, mailer, emailB);
     await tab(page, 'Журнал').click();
     await page.getByText('Записей нет', { exact: true }).waitFor();
-    await tab(page, 'Настройки').click();
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
     await page.getByText('Выйти', { exact: true }).click();
     await page.waitForURL('**/login/**');
     await login(page, mailer, emailA, true);
@@ -812,9 +1026,19 @@ async function main(): Promise<void> {
     await login(page, mailer, emailA);
     await tab(page, 'Журнал').click();
     await page.getByText('Offline smoke').waitFor();
-    await tab(page, 'Настройки').click();
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
     await page.getByText('Синхронизировать', { exact: true }).click();
     await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 60_000 });
+    console.log('4c. confirming the offline creation reached the consenting account and withdrawal erases it');
+    await page.getByTestId('metrics-state').filter({ hasText: 'Включена' }).waitFor();
+    for (let n = 0; n < 60 && !(await activity())[0]?.days.length; n++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal((await activity())[0]?.days.length, 1);
+    await page.getByTestId('metrics-details').click();
+    await page.getByTestId('metrics-action').click();
+    await page.getByTestId('metrics-state').filter({ hasText: 'Выключена' }).waitFor();
+    assert.deepEqual(await activity(), []);
     const rowsA2 = await withTenant(runtime, me.user.id, (client) =>
       client.query<{ amount: string }>(
         'SELECT amount FROM transactions WHERE owner_id = $1 ORDER BY amount',
@@ -849,7 +1073,7 @@ async function main(): Promise<void> {
     await page.screenshot({ path: path.join(ARTIFACTS, '04-new-account-empty.png') });
 
     console.log('6. logging back in and verifying the first wallet was preserved');
-    await tab(page, 'Настройки').click();
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
     await page.getByText('Выйти', { exact: true }).click();
     await page.waitForURL('**/login/**', { timeout: 60_000 });
     await page.locator('#email').waitFor({ timeout: 60_000 });
@@ -861,13 +1085,8 @@ async function main(): Promise<void> {
     await page.screenshot({ path: path.join(ARTIFACTS, '05-first-wallet-restored.png') });
     const clippedLabels = await page.evaluate(() =>
       Array.from(document.querySelectorAll('[role="tab"]'))
-        .map((t) => {
-          const leaf = Array.from(t.querySelectorAll('div')).filter(
-            (d) => d.children.length === 0 && (d.textContent || '').length > 1
-          )[0] as HTMLElement | undefined;
-          return leaf ? { text: leaf.textContent, sw: leaf.scrollWidth, cw: leaf.clientWidth } : null;
-        })
-        .filter((entry) => entry !== null && entry.sw > entry.cw)
+        .map(t => ({ text: t.textContent, sw: t.scrollWidth, cw: t.clientWidth }))
+        .filter(entry => entry.sw > entry.cw)
     );
     if (clippedLabels.length > 0) {
       throw new Error(`clipped tab labels: ${JSON.stringify(clippedLabels)}`);
@@ -879,14 +1098,17 @@ async function main(): Promise<void> {
     const ariaLabels = await page.evaluate(() =>
       Array.from(document.querySelectorAll('[role="tab"]')).map((t) => t.getAttribute('aria-label'))
     );
-    if (!ariaLabels.includes('Добавить') || !ariaLabels.includes('Настройки')) {
+    if (ariaLabels.length !== 5 || !ariaLabels.includes('Добавить') || ariaLabels.includes('Настройки')) {
       throw new Error(`icon-only tabs lost their accessible names: ${JSON.stringify(ariaLabels)}`);
     }
+    await page.getByRole('button', { name: 'Настройки', exact: true }).waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, '06-narrow-320.png') });
 
     if (!process.env.PWA_IMPORT_FILE) {
       console.log('6b. testing reports, narrow layout and themes with synthetic wallet history');
       const sample = backup as BackupV2;
+      sample.funds = [];
+      sample.fundEntries = [];
       const categories = sample.categories.filter(c => c.kind === 'expense').slice(0, 6);
       const prices = [450, 870, 240, 1650, 3270, 280, 980, 710, 160, 2050, 1330, 410, 70];
       const seed = sample.transactions[0];
@@ -897,14 +1119,15 @@ async function main(): Promise<void> {
         return { ...seed, id: crypto.randomUUID(), spent_at: d.getTime(), note: null,
           category_id: categories[i % categories.length]!.id, amount_home: price, amount: price };
       });
-      await tab(page, 'Настройки').click();
+      await page.getByRole('button', { name: 'Настройки', exact: true }).click();
       const choosing = page.waitForEvent('filechooser');
       await page.getByText('Импорт из бэкапа', { exact: true }).click();
       await (await choosing).setFiles({ name: 'history.json', mimeType: 'application/json',
         buffer: Buffer.from(JSON.stringify(sample)) });
+      await approveBackup(page);
       await page.getByTestId('backup-import-status').filter({ hasText: /Импортировано/ }).waitFor();
       await tab(page, 'Обзор').click();
-      await report.getByText('Итоги месяца').waitFor();
+      await report.getByTestId('report-saved').waitFor();
       assert.equal(await monthTab.getAttribute('aria-pressed'), 'true');
       const monthStart = new Date();
       monthStart.setDate(1);
@@ -914,6 +1137,7 @@ async function main(): Promise<void> {
       assert.equal(Number((await total.innerText()).replace(/[^0-9]/g, '')), monthSum);
       await page.getByRole('alert').waitFor({ state: 'hidden' });
       await page.screenshot({ path: path.join(ARTIFACTS, 'report-month.png'), animations: 'disabled' });
+      await report.locator('.report-details').click();
       await report.getByRole('button', { name: 'Календарь', exact: true }).click();
       const cells = report.locator('.report-grid button');
       assert.equal(await cells.count(), new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate());
@@ -928,21 +1152,29 @@ async function main(): Promise<void> {
       await report.evaluate(node => node.scrollTo({ top: 0 }));
       await report.getByRole('button', { name: '30 дней' }).click();
       await report.getByText('Что изменилось').waitFor();
+      await report.getByRole('button', { name: 'К обзору' }).click();
       const sum = sample.transactions.slice(0, 30).reduce((n, tx) => n + tx.amount, 0);
       assert.equal(Number((await total.innerText()).replace(/[^0-9]/g, '')), sum);
       assert.ok(await report.evaluate(node => node.scrollWidth <= node.clientWidth));
       await page.screenshot({ path: path.join(ARTIFACTS, 'report-320.png') });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForFunction(() => document.querySelectorAll('[role=tab]')[0]?.getBoundingClientRect().top > 750);
+      await page.waitForFunction(() => document.querySelector('.report')?.clientHeight! > 750);
+      await monthTab.click();
+      await total.filter({ hasText: new RegExp(String(monthSum).split('').join('\\s*')) }).waitFor();
       await page.screenshot({ path: path.join(ARTIFACTS, 'report-light.png'), animations: 'disabled' });
       await page.emulateMedia({ colorScheme: 'dark' });
       await page.waitForFunction(() => getComputedStyle(document.querySelector('.report')!).colorScheme === 'dark');
       await page.screenshot({ path: path.join(ARTIFACTS, 'report-dark.png'), animations: 'disabled' });
-      await report.getByRole('button', { name: 'По сферам' }).click();
+      await report.getByLabel('Группировка расходов').selectOption('spheres');
       await report.locator('.report-item').first().click();
       await report.locator('.report-entries button').first().waitFor();
       await tab(page, 'Журнал').click();
       await journal.locator('.journal-record').first().waitFor({ state: 'visible' });
+      await page.waitForFunction(() => {
+        const node = document.querySelector('.tp-journal');
+        return node && document.elementFromPoint(50, 37)?.closest('.tp-journal') === node;
+      });
       await page.screenshot({ path: path.join(ARTIFACTS, 'journal-dark.png'), animations: 'disabled' });
       await page.emulateMedia({ colorScheme: 'light' });
     }
@@ -952,13 +1184,14 @@ async function main(): Promise<void> {
     if (process.env.PWA_IMPORT_FILE) {
       console.log('7. importing an operator-provided backup and verifying a full sync');
       const source = JSON.parse(await readFile(process.env.PWA_IMPORT_FILE, 'utf8')) as Record<string, unknown>;
-      await tab(page, 'Настройки').click();
+      await page.getByRole('button', { name: 'Настройки', exact: true }).click();
       const importChooserPromise = page.waitForEvent('filechooser');
       await page.getByText('Импорт из бэкапа', { exact: true }).click();
       const importChooser = await importChooserPromise;
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await new Promise((resolve) => setTimeout(resolve, 700));
       await importChooser.setFiles(process.env.PWA_IMPORT_FILE);
+      await approveBackup(page);
       await page.getByTestId('backup-import-status').filter({ hasText: /Импортировано|Imported/ }).waitFor({ timeout: 120_000 });
       const restoredDownloadPromise = page.waitForEvent('download');
       await page.getByText('Экспорт данных (JSON)', { exact: true }).click();
@@ -971,7 +1204,16 @@ async function main(): Promise<void> {
         String((a as { id: string }).id).localeCompare(String((b as { id: string }).id)));
       for (const entity of ['transactions', 'trips', 'categories', 'spheres', 'funds', 'fundEntries', 'templates']) {
         if (Array.isArray(source[entity])) {
-          assert.deepEqual(sortRows(restored[entity] as unknown[]), sortRows(source[entity] as unknown[]), `${entity} changed during browser import`);
+          // Old Expo exports omit the columns added by the fund and payment migrations.
+          const expected = (source[entity] as Record<string, unknown>[]).map(row => {
+            if (entity === 'transactions') return { payment_method: null, ...row };
+            if (entity === 'funds') return { is_archived: 0, ...row };
+            if (entity === 'fundEntries') {
+              return { personal_amount: null, is_return: 0, rate_home: null, home_currency: null, ...row };
+            }
+            return row;
+          });
+          assert.deepEqual(sortRows(restored[entity] as unknown[]), sortRows(expected), `${entity} changed during browser import`);
         }
       }
       await page.getByText('Синхронизировать', { exact: true }).click();
@@ -999,7 +1241,7 @@ async function main(): Promise<void> {
     }
 
     console.log('7b. an available service worker update waits for the current wallet');
-    await tab(page, 'Настройки').click();
+    if (!page.url().endsWith('/settings')) await page.getByRole('button', { name: 'Настройки', exact: true }).click();
     offerWorkerUpdate = true;
     await page.getByText('Проверить обновления', { exact: true }).click();
     await page.getByText(/Обновление готово/).waitFor();
@@ -1015,9 +1257,15 @@ async function main(): Promise<void> {
     await blocked.waitFor({ timeout: 60_000 });
     assert.equal(await tab(page, 'Журнал').count(), 0);
     const probe = await context.newPage();
+    assert.equal(await probe.evaluate(() => navigator.onLine), false);
+    const offlineError = useWebKit ? /WebKit encountered an internal error/ : /ERR_INTERNET_DISCONNECTED|ERR_FAILED/;
     for (const route of ['/healthz', '/readyz', '/api/auth-config']) {
-      await assert.rejects(probe.goto(STATIC_ORIGIN + route, { timeout: 10_000 }),
-        /ERR_INTERNET_DISCONNECTED|ERR_FAILED/);
+      const url = STATIC_ORIGIN + route;
+      const [failure] = await Promise.all([
+        probe.waitForEvent('requestfailed', { predicate: request => request.url() === url, timeout: 10_000 }),
+        assert.rejects(probe.goto(url, { timeout: 10_000 }), offlineError),
+      ]);
+      assert.match(failure.failure()!.errorText, offlineError);
     }
     await context.setOffline(false);
     const health = await probe.goto(STATIC_ORIGIN + '/healthz');
@@ -1026,7 +1274,12 @@ async function main(): Promise<void> {
     await probe.close();
     console.log(`browser PWA smoke passed; screenshots: ${ARTIFACTS}`);
   } finally {
-    if (browser) await browser.close();
+    try {
+      if (browser) await browser.close();
+      else if (context) await context.close();
+    } finally {
+      if (webKitHome) await rm(webKitHome, { recursive: true, force: true, maxRetries: 3 });
+    }
     if (staticServer) await new Promise<void>((resolve) => staticServer!.close(() => resolve()));
     if (app) await app.close();
     await runtime.end();

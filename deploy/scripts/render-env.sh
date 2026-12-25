@@ -202,7 +202,8 @@ for line in open(sys.argv[1], encoding='utf-8').read().splitlines():
         key, value = line.split('=', 1)
         values[key] = value
 allowed = set(re.findall(r'\$\{([A-Z][A-Z_0-9]*)', open(sys.argv[3]).read()))
-allowed -= {'RESTORE_CONFIRM', 'RESTORE_SNAPSHOT', 'RESTORE_TARGET_DATABASE', 'TARGET_DATABASE'}
+allowed -= {'RESTORE_CONFIRM', 'RESTORE_SNAPSHOT', 'RESTORE_TARGET_DATABASE',
+            'RESTORE_ALLOW_PRODUCTION', 'TARGET_DATABASE'}
 allowed.add('COMPOSE_PROFILES')
 with open(sys.argv[2], 'w', encoding='utf-8') as output:
     os.chmod(sys.argv[2], 0o600)

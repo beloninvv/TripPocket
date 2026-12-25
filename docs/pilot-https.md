@@ -1,0 +1,110 @@
+# Закрытый HTTPS-пилот для 3–4 друзей
+
+Это инструкция по запуску. Домен, внешняя почта, резервирование и доступ с телефонов требуют отдельной настройки и проверки. Вход доступен только приглашённым. Страница входа и статические файлы публичны.
+
+## Выбор хоста и адреса
+
+Используйте постоянный адрес вида `https://wallet.<ваш-домен>`. Новый адрес создаёт новое хранилище PWA. На Linux нужны Python 3.10+, OpenSSL 3, curl, Docker Engine с Compose ≥ 2.30, systemd, синхронизация часов и SSH по ключу. Проверьте обновления ОС, свободную память и диск, доступ к реестрам образов и отсутствие пересечений подсетей из `deploy/.env.example` с маршрутами хоста и Docker.
+
+| Вариант | Что подготовить |
+| --- | --- |
+| Ubuntu на HomeServer, `PILOT_EDGE=tunnel` | Отдельный проект `trippocket-pilot`, свои тома, ключи, сети и резервные копии. [Именованный туннель](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/create-local-tunnel/) на собственном домене, исходящий доступ к Cloudflare. Пробросы портов на Windows и роутере не нужны. Проверить запас ресурсов при одновременной работе стенда, автозапуск VM и восстановление после отключения питания. |
+| VPS с публичным IP, `PILOT_EDGE=direct` | A-запись прямо на VPS, AAAA только с работающим IPv6, без CDN и других прокси. Разрешить входящие TCP 80/443 в сетевом экране провайдера и на хосте с учётом правил Docker. SSH ограничить адресами оператора. [Caddy получает сертификаты автоматически](https://caddyserver.com/docs/automatic-https) и хранит их в томе `direct_tls`. Адрес клиента берётся из соединения. |
+
+В обоих случаях основной Caddy слушает на сервере `127.0.0.1:8080`. У API и БД нет открытых портов. **Никогда не публиковать LAN-стенд** из `/opt/trippocket-stage`, его порт 8443, тестовые OTP, панели, снимки или ключи. Для пилота используется только `/opt/trippocket`. Команды ниже выполняются в чистом сеансе без настроек Compose от других проектов.
+
+## Пакет с Mac
+
+Из корня проверенного исходного кода на Node 24 выполните команды ниже. Архив содержит экспорт PWA и необходимые для Linux файлы сервера. Сохраните предыдущий архив отдельно. Передайте новый архив на нужный хост по SSH и сверяйте SHA-256 на обеих сторонах.
+
+```sh
+npm ci
+npm run build:web:pilot
+bundle=$(python3 deploy/scripts/package-pilot.py)
+shasum -a 256 "$bundle"
+scp "$bundle" PILOT_SSH:pilot.tar.gz
+```
+
+Замените `PILOT_SSH` на проверенное имя сервера. В каталоге загрузки на Ubuntu проверьте `sha256sum pilot.tar.gz`. Следующие команды выполнять под root. Первая установка предполагает, что `/opt/trippocket` ещё не существует.
+
+```sh
+mkdir -m 700 /opt/trippocket
+tar -xzf pilot.tar.gz -C /opt/trippocket
+cd /opt/trippocket/deploy
+umask 077
+sed -e 's/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=trippocket-pilot/' \
+    -e 's/^RESTIC_BACKUP_HOST=.*/RESTIC_BACKUP_HOST=trippocket-pilot/' \
+    -e 's/^# PILOT_EDGE=tunnel/PILOT_EDGE=tunnel/' .env.example > .env
+./scripts/generate-secrets.sh
+```
+
+## До запуска
+
+- В `.env` задайте `PILOT_EDGE`, имя `PUBLIC_HOSTNAME` и совпадающий `PUBLIC_ORIGIN` с HTTPS без пути и конечного слеша. Оставьте служебные пути, подсети и имена образов из шаблона. Значения пишутся буквально, без внешних кавычек. Файл не выполнять через shell. После обновления шаблона сверить изменившиеся поля.
+- SMTP требует `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` и подтверждённый `SMTP_FROM` в формате адреса. Для 587 оставить STARTTLS, для 465 указать `SMTP_SECURE=true`. Проверить SPF, DKIM и DMARC по инструкции почтового провайдера. Убедиться, что хост разрешает исходящую почту через выбранный порт.
+- Создать Turnstile для точного имени сайта, внести `TURNSTILE_SITE_KEY` и `TURNSTILE_SECRET_KEY`. Действие приложения — `trippocket-otp`. [Тестовые ключи](https://developers.cloudflare.com/turnstile/troubleshooting/testing/) запрещены. Даже прямой HTTPS требует доступности виджета `challenges.cloudflare.com` у участников и серверной проверки Turnstile.
+- Для туннеля на доверенном компьютере выполнить `cloudflared tunnel login`, затем `cloudflared tunnel create trippocket-pilot`. Передать только файл `<UUID>.json` в `deploy/secrets/cloudflared/`, права 0600. Оставить сертификат аккаунта на компьютере оператора. Конфигурация создаётся из шаблона с единственным маршрутом на `http://caddy:8080`. Настроить [редирект HTTP → HTTPS](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/always-use-https/) для хоста. Не включать принудительное кэширование API, входа, HTML или service worker.
+- Для отдельного внешнего restic задать `RESTIC_REPOSITORY=s3:https://хост/бакет` с `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, при необходимости регионом, либо `rest:https://хост/путь` с `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD`. Хранить пароль `secrets/restic_password` и доступ к хранилищу также вне сервера. Не передавать реквизиты в URL.
+- Создать **новый** [ключ v1](financial-encryption.md) из 32 случайных байт на доверенной машине командой `(umask 077; set -C; openssl rand 32 > v1.bin)`. Сохранить независимую проверенную резервную копию отдельно от restic. Перенести по защищённому каналу в закрытый каталог на сервере и установить командами ниже. Удалить промежуточную копию после сверки.
+
+```sh
+install -d -m 700 /etc/trippocket-pilot/keys
+test ! -e /etc/trippocket-pilot/keys/v1.bin && \
+  install -m 400 -o 10001 -g 10001 /защищённый/путь/v1.bin /etc/trippocket-pilot/keys/v1.bin
+```
+
+## Первый запуск и восстановление для проверки
+
+Из `/opt/trippocket/deploy`. Команда `check` локально проверяет параметры и экспорт, генерирует служебные файлы. Реальную доставку и доступность провайдеров она не подтверждает. `init` поднимает PostgreSQL, применяет миграции, включает v1 в пустой БД с пробным проходом и лишь затем запускает API и PWA. Публичный вход пока закрыт.
+
+```sh
+./scripts/pilot.py check
+./scripts/pilot.py init
+./scripts/backup-once.sh
+./scripts/ops-check.sh
+target=trippocket_restore_$(date -u +%Y%m%d%H%M%S)
+COMPOSE_PROJECT_NAME=trippocket-pilot TRIPPOCKET_KEY_PATH=/etc/trippocket-pilot/keys/v1.bin \
+  ./scripts/restore-from-backup.sh --target "$target" --confirm "RESTORE_$target" --start-api
+```
+
+Требуется успешная проверка истории и готовности восстановленного API. Сверить время и идентификатор снимка. Повторить с тестовыми записями владельца и резервным экземпляром ключа до приглашения друзей. Учитывать оставшиеся проверочные БД и срок их хранения.
+
+Включить четыре задания обслуживания. Автозапуск уже созданных контейнеров обеспечивает Docker с `unless-stopped`. Для запуска использовать `pilot.py`, чтобы проверять режим БД и доступность копий перед открытием входа. [Панели HomeServer](home-server-monitor.md) проверяют LAN. Для пилота настроить отдельные уведомления о сбоях таймеров, недоступности внешнего HTTPS и старом снимке.
+
+```sh
+install -m 644 systemd/trippocket-{backup,prune-backups,prune-auth,ops-check}.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now trippocket-{backup,prune-backups,prune-auth,ops-check}.timer
+systemctl list-timers 'trippocket-*'
+```
+
+## Публикация и приёмка
+
+Для туннеля привязать DNS с доверенного компьютера командой `cloudflared tunnel route dns trippocket-pilot <имя-сайта>`. В режиме direct заранее проверить DNS и доступность портов. **Только команда publish запускает внешний вход**. Она требует доступной v1-БД, совпадения сборки, активного Turnstile в конфигурации и успешного ops-check, включая снимок не старше 36 часов. После выпуска сертификата и обновления DNS проверить HTTPS.
+
+```sh
+./scripts/pilot.py publish
+./scripts/pilot.py verify
+./scripts/invite.sh add "$OWNER_EMAIL"
+```
+
+- Задать `OWNER_EMAIL` заранее. Получить код по почте и войти с мобильного интернета. Проверить Turnstile, HTTPS, защищённую HttpOnly cookie и отказ в доступе неприглашённому аккаунту. Без согласования не отправлять коды на чужие адреса.
+- Установить PWA с Safari и Chrome, дождаться готовности офлайн-кэша. Проверить запись в авиарежиме, синхронизацию после возврата сети и на втором устройстве, разделение двух аккаунтов, экспорт и повторный вход. Проверить доступ после перезапуска хоста и первую плановую копию.
+- Объяснить участникам, что сервер обрабатывает данные и защита v1 не является сквозной. Начать с тестовых сумм. По одному добавлять адреса через `./scripts/invite.sh add "$EMAIL"`. Команда `remove` вместо `add` отзывает сессии и коды, сохраняя записи на сервере и локальные копии на устройствах.
+
+## Обновление, откат и перенос
+
+1. Для немедленного отключения выполнить `./scripts/pilot.py close`. Контейнеры БД и API остаются доступны изнутри. Сделать и проверить свежий снимок, сохранить текущий релиз и закрытые настройки. Не применять `down -v`.
+2. Распаковать следующий архив в **новый каталог** под `/opt`. Перенести туда `deploy/.env` и `deploy/secrets/` через `cp -a`. Переименовать предыдущий каталог в резервный и новый в `/opt/trippocket`. В новом `deploy/` выполнить `./scripts/pilot.py start`, затем `publish` и `verify`. На время замены исключить пересечение с таймерами. Имя проекта и тома остаются прежними.
+3. Для отката одной PWA восстановить каталог `dist-web-pilot` из предыдущего совместимого пакета целиком, повторить `start`, `publish`, `verify`, закрыть и заново открыть все окна PWA. Не очищать данные сайта с неотправленными записями. После миграции БД оставлять совместимый API и исправлять с сохранением новых записей.
+4. Для переезда остановить внешний вход на старом хосте, снять финальную копию и проверить [восстановление](self-hosting.md#8-restore-runbook). На новом хосте установить совместимый релиз, сгенерировать служебные секреты и вернуть настройки, прежний `secrets/restic_password` и соответствующий ключ v1. В режиме туннеля перенести и его JSON. Выполнить `check`, пропустить `init`. Выполнить команды ниже **только на новой пустой машине**. Подставить проверенный идентификатор снимка в `SNAPSHOT_ID`. Сверить результаты, выполнить `start`, сменить маршрут и повторить приёмку. Не держать два пишущих сервера одновременно.
+
+```sh
+docker compose --env-file compose.env --profile maintenance build migrate backup
+docker compose --env-file compose.env up -d --wait postgres
+docker compose --env-file compose.env run --rm --no-deps db-setup
+COMPOSE_PROJECT_NAME=trippocket-pilot TRIPPOCKET_KEY_PATH=/etc/trippocket-pilot/keys/v1.bin \
+  RESTORE_ALLOW_PRODUCTION=YES_I_HAVE_A_VERIFIED_BACKUP \
+  ./scripts/restore-from-backup.sh --target trippocket --confirm RESTORE_trippocket \
+    --snapshot "${SNAPSHOT_ID:?}" --start-api
+```

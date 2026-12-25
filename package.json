@@ -45,6 +45,8 @@
     "web": "expo start --web",
     "build:web:pilot": "node scripts/build-web-pilot.mjs",
     "typecheck": "tsc --noEmit && tsc -p tests/client-sync/tsconfig.json",
+    "backup:check": "tsx scripts/backup-check.ts",
+    "test:security": "node scripts/check-security.mjs",
     "test:sync": "node --import tsx --test tests/client-sync/*.test.ts",
     "test:sync:e2e": "node --import tsx --test tests/client-sync/e2e/*.test.ts",
     "test:web:e2e": "tsx tests/browser/pwa-smoke.ts",
@@ -53,5 +55,12 @@
     "test:phone:smoke": "tsx tests/manual/phone-smoke.ts",
     "typecheck:phone": "tsc -p tests/manual/tsconfig.json"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "react-native-svg": {
+      "css-select": "7.0.0"
+    },
+    "glob": "14.0.9",
+    "minimatch": "11.0.23"
+  }
 }

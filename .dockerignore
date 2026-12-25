@@ -12,6 +12,10 @@
 claude.md
 CLAUDE.md
 trippocket-import.json
+**/trippocket-import*.json
+**/trippocket-backup*.json
+**/trippocket-*.csv
+**/trippocket-metrics*.html
 **/*.sqlite
 **/*.sqlite3
 **/*.db

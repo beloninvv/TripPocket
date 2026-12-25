@@ -18,6 +18,7 @@ import { assertTrustedBrowserOrigin } from './http/csrf.js';
 import { HttpError } from './http/errors.js';
 import { registerAuthConfigRoute } from './routes/auth-config.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { registerMetricsRoutes } from './routes/metrics.js';
 import { registerOtpRoutes } from './routes/otp.js';
 import { registerSessionRoutes } from './routes/sessions.js';
 import { registerSyncRoutes } from './routes/sync.js';
@@ -207,6 +208,7 @@ export async function buildApp(options: BuildAppOptions): Promise<BuildAppResult
   registerHealthRoutes(app, ctx, key);
   registerOtpRoutes(app, ctx);
   registerSessionRoutes(app, ctx);
+  registerMetricsRoutes(app, ctx);
   registerSyncRoutes(app, ctx, key);
 
   // Deny-by-default for the rest of the Better Auth HTTP surface. Only

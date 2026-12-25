@@ -9,7 +9,8 @@ DO $$
 DECLARE
   expected text[] := ARRAY[
     '001_auth.sql', '002_security.sql', '003_business.sql',
-    '004_runtime_grants.sql', '005_retention.sql', '006_sync.sql', '007_sync_protection.sql', '008_fund_entry_personal.sql'
+    '004_runtime_grants.sql', '005_retention.sql', '006_sync.sql', '007_sync_protection.sql', '008_fund_entry_personal.sql',
+    '009_transaction_payment_method.sql', '010_fund_archive.sql', '011_product_metrics.sql'
   ];
   missing text[];
 BEGIN
@@ -45,7 +46,8 @@ DECLARE
   expected text[] := ARRAY[
     'spheres','categories','trips','transactions','templates','rates',
     'funds','fund_entries','settings','sync_state','sync_records',
-    'sync_journal','sync_operations','sync_owner_keys','sync_edges'
+    'sync_journal','sync_operations','sync_owner_keys','sync_edges',
+    'product_metrics_consent','product_metrics_days'
   ];
   bad text[];
 BEGIN
@@ -112,6 +114,12 @@ BEGIN
   END IF;
   IF has_table_privilege('trippocket_app', 'allowed_emails', 'SELECT') THEN
     RAISE EXCEPTION 'trippocket_app can read allowed_emails';
+  END IF;
+  IF has_table_privilege('trippocket_backup', 'product_metrics_consent', 'SELECT')
+      OR has_table_privilege('trippocket_backup', 'product_metrics_days', 'SELECT')
+      OR has_function_privilege('trippocket_app', 'trippocket_metrics_report()', 'EXECUTE')
+      OR has_function_privilege('trippocket_backup', 'trippocket_metrics_report()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'metrics are accessible outside their intended roles';
   END IF;
   IF NOT has_table_privilege('trippocket_backup', 'spheres', 'SELECT') THEN
     RAISE EXCEPTION 'trippocket_backup cannot read business tables';
