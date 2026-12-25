@@ -50,6 +50,12 @@
   "add": {
     "title": "New entry",
     "amountPlaceholder": "0",
+    "linkTrip": "Add to trip",
+    "incomeNote": "Where did it come from?",
+    "backspace": "Delete last digit",
+    "closeDate": "Close calendar",
+    "totals": "Expenses",
+    "editTemplates": "Manage templates",
     "notePlaceholder": "What did you buy?",
     "pickCategory": "Pick a category",
     "saved": "Saved",

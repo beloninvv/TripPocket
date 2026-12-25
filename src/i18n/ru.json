@@ -50,6 +50,12 @@
   "add": {
     "title": "Новая запись",
     "amountPlaceholder": "0",
+    "linkTrip": "Добавить в поездку",
+    "incomeNote": "Откуда доход?",
+    "backspace": "Удалить последнюю цифру",
+    "closeDate": "Закрыть календарь",
+    "totals": "Расходы",
+    "editTemplates": "Настроить шаблоны",
     "notePlaceholder": "На что потратил?",
     "pickCategory": "Выбери категорию",
     "saved": "Записано",

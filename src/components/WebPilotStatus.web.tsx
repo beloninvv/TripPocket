@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { usePathname } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { fontSize, spacing } from '../theme';
@@ -25,6 +26,7 @@ function checkOfflineCache(worker: ServiceWorker): Promise<boolean> {
 
 export function WebPilotStatus() {
   const { t } = useTranslation();
+  const pathname = usePathname();
   const { colors } = useTheme();
   const [status, setStatus] = useState<OfflineStatus>(__DEV__ ? 'development' : 'loading');
 
@@ -64,6 +66,8 @@ export function WebPilotStatus() {
     return () => { cancelled = true; };
   }, []);
 
+  // Keep the offline readiness message in settings. Failures stay visible everywhere.
+  if (status !== 'error' && pathname !== '/settings') return null;
   return (
     <View style={[styles.banner, { backgroundColor: colors.primaryMuted }]}>
       <Text style={[styles.text, { color: colors.text }]}>{t('webPilot.label')}</Text>
