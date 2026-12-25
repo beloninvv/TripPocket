@@ -1209,6 +1209,23 @@ describe('sync protocol integration', { skip }, () => {
     );
     assert.equal(sphereRows.rows[0]?.count, '0');
   });
+  it('roundtrips fund personal fields in the business mirror and clears them for legacy replacements', async () => {
+    const { ownerId, cookie } = await newOwner('fund-personal');
+    assert.equal((await push(cookie, fixture())).statusCode, 200);
+    const data = { fund_id: 'fund_1', type: 'expense', amount: '100.00', source: null,
+      personal_amount: '40.250', rate_home: '1.500', home_currency: 'RUB', note: null,
+      spent_at: 1700000000000, created_at: 1700000000000 };
+    const edit = put('share-edit', 'fund_entries', 'fe_1', '1', data);
+    assert.equal((await push(cookie, [edit])).statusCode, 200);
+    assert.equal(pushBody(await push(cookie, [edit])).results[0]?.replayed, true);
+    assert.deepEqual(pullBody(await pull(cookie)).changes.at(-1)?.data, data);
+    const stored = await tenantQuery(ownerId, 'SELECT personal_amount::text, rate_home::text, home_currency, is_return FROM fund_entries');
+    assert.deepEqual(stored.rows[0], { personal_amount: '40.250', rate_home: '1.500', home_currency: 'RUB', is_return: false });
+    const { personal_amount, rate_home, home_currency, ...legacy } = data;
+    assert.equal((await push(cookie, [put('share-clear', 'fund_entries', 'fe_1', '2', legacy)])).statusCode, 200);
+    const cleared = await tenantQuery(ownerId, 'SELECT personal_amount, rate_home, home_currency, is_return FROM fund_entries');
+    assert.deepEqual(cleared.rows[0], { personal_amount: null, rate_home: null, home_currency: null, is_return: false });
+  });
   it('converts legacy history, protects two accounts and rotates without changing sync', async () => {
     await admin.query(`TRUNCATE TABLE ${TABLES} RESTART IDENTITY CASCADE`);
     const a = await newOwner('protected-a');
@@ -1307,14 +1324,29 @@ describe('sync protocol integration', { skip }, () => {
       assert.ok(firstPushes.every((response) => response.statusCode === 200));
       assert.equal(firstPushes.filter((response) => pushBody(response).results[0]?.replayed).length, 1);
       assert.deepEqual(pullBody(await pull(fresh.cookie)), pullBody(await pull(b.cookie)));
+      const personal = put('protected-share', 'fund_entries', 'fe_1', '1', {
+        fund_id: 'fund_1', type: 'expense', amount: '100', source: null,
+        personal_amount: '40.25', rate_home: '2', home_currency: 'RUB', note: null,
+        spent_at: 1700000000000, created_at: 1700000000000,
+      });
+      assert.equal((await push(fresh.cookie, [personal])).statusCode, 200);
+      assert.equal(pushBody(await push(fresh.cookie, [personal])).results[0]?.replayed, true);
+      assert.deepEqual(pullBody(await pull(fresh.cookie)).changes.at(-1)?.data, personal.data);
+      assert.equal((await tenantQuery(fresh.ownerId, 'SELECT * FROM fund_entries')).rowCount, 0);
+      const returned = put('protected-return', 'fund_entries', 'fe_1', '2', {
+        fund_id: 'fund_1', type: 'expense', amount: '100', source: 'me', is_return: true,
+        note: null, spent_at: 1700000000000, created_at: 1700000000000,
+      });
+      assert.equal((await push(fresh.cookie, [returned])).statusCode, 200);
+      assert.deepEqual(pullBody(await pull(fresh.cookie)).changes.at(-1)?.data, returned.data);
       const verify = () => verifyStorage(runtime, next, db);
-      assert.deepEqual(await verify(), { accounts: 3, changes: 30n });
+      assert.deepEqual(await verify(), { accounts: 3, changes: 32n });
       await tenantQuery(b.ownerId, "DELETE FROM sync_edges WHERE child_entity = 'categories'");
       await assert.rejects(verify(), /mismatch/);
       await tenantQuery(b.ownerId,
         "INSERT INTO sync_edges VALUES ($1,'categories','default_food','spheres','sphere_travel',false)",
         [b.ownerId]);
-      assert.deepEqual(await verify(), { accounts: 3, changes: 30n });
+      assert.deepEqual(await verify(), { accounts: 3, changes: 32n });
       await withTenant(admin, a.ownerId, (client) => client.query(
         'UPDATE sync_journal SET data = to_jsonb($1::text) WHERE seq = 1', [encrypted[1]?.data]));
       assert.equal((await pull(a.cookie)).statusCode, 500);

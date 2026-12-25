@@ -3,8 +3,9 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { SphereRow, TripRow } from '../db/types';
+import type { FundEntryRow, SphereRow, TripRow } from '../db/types';
 import { useActiveTrip, useOwnDeposits, useSpheres, useTransactions } from '../hooks/data';
+import { entryRoute, MAJOR_SPHERE_ID } from '../lib/fund';
 import { categoryLabel } from '../lib/category';
 import { formatAmount } from '../lib/currencies';
 import { addMonths, formatDay, formatMonth, formatTime, startOfDay, startOfMonth } from '../lib/date';
@@ -27,7 +28,7 @@ export function WebOverview() {
   const router = useRouter();
   const { tripId } = useLocalSearchParams<{ tripId?: string }>();
   const { trip } = useActiveTrip();
-  const { transactions, loading } = useTransactions();
+  const { transactions, loading, unresolved = [] } = useTransactions();
   const active = trip && trip.id === tripId ? trip : null;
   const root = useRef<HTMLElement>(null);
 
@@ -49,12 +50,12 @@ export function WebOverview() {
       </header>
       {loading && transactions.length === 0 ? <p>{t('common.loading')}</p> : active
         ? <TravelReport key={active.id} trip={active} rows={transactions} />
-        : <WalletReport rows={transactions} toTop={() => root.current?.scrollTo({ top: 0 })} />}
+        : <WalletReport rows={transactions} unresolved={unresolved} toTop={() => root.current?.scrollTo({ top: 0 })} />}
     </div>
   </section>;
 }
 
-function WalletReport({ rows, toTop }: { rows: Entry[]; toTop: () => void }) {
+function WalletReport({ rows, unresolved, toTop }: { rows: Entry[]; unresolved: FundEntryRow[]; toTop: () => void }) {
   const { t, i18n } = useTranslation();
   const router = useRouter();
   const { spheres } = useSpheres();
@@ -85,9 +86,11 @@ function WalletReport({ rows, toTop }: { rows: Entry[]; toTop: () => void }) {
     { sphere: sphere?.id ?? null, skipTrips }), [rows, spheres, home, period, selected, today, calendar, sphere, skipTrips]);
   const date = (d: number) => formatDay(d, i18n.language);
   const cash = (n: number) => formatAmount(n, home);
-  const prev = data.percent;
+  const pending = unresolved.filter(entry => entry.spent_at >= data.from && entry.spent_at < data.to && (!sphere || sphere.id === MAJOR_SPHERE_ID));
+  const incompleteComparison = pending.length > 0 || unresolved.some(entry => entry.spent_at >= data.before && entry.spent_at < data.from && (!sphere || sphere.id === MAJOR_SPHERE_ID));
+  const prev = incompleteComparison ? null : data.percent;
   const filtered = skipTrips || !!sphere;
-  const largest = data.biggest;
+  const largest = pending.length ? null : data.biggest;
 
   return <>
     <div className="report-tabs">
@@ -112,10 +115,17 @@ function WalletReport({ rows, toTop }: { rows: Entry[]; toTop: () => void }) {
         {spheres.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
       </select>
     </div>}
+    {pending.length > 0 && <section className="report-section" role="status">
+      <h2>{t('fundReport.unresolvedTitle')} · {pending.length}</h2>
+      <p>{t('fundReport.overviewUnresolved')}</p>
+      {pending.map(entry => <button key={entry.id} className="report-line" onClick={() => router.push({ pathname: '/fund/entry', params: { fundId: entry.fund_id, entryId: entry.id } })}>
+        <span>{entry.note || t('funds.spend')}<small>{date(entry.spent_at)}</small></span><b>{t('fundReport.indicateShare')} ›</b>
+      </button>)}
+    </section>}
     <div className="report-summary">
       <p><span>{t('overview.expense')}</span>{skipTrips && ' · ' + t('report.noTrips')}{sphere && ' · ' + sphere.name}</p>
       <div className="report-amount" data-testid="report-total">{cash(data.total)}</div>
-      {!calendar && <p>{prev == null ? t('report.noComparison') : <>
+      {!calendar && !incompleteComparison && <p>{prev == null ? t('report.noComparison') : <>
         <b className={prev > 0 ? 'up' : prev < 0 ? 'down' : ''}>
           {prev ? (prev > 0 ? '↑ ' : '↓ ') + Math.abs(prev) + '%' : t('report.flat')}
         </b>{' '}{t('report.vs')} {date(data.before)}{period !== 1 && ' — ' + date(data.from - 1)}
@@ -129,10 +139,11 @@ function WalletReport({ rows, toTop }: { rows: Entry[]; toTop: () => void }) {
         <strong>{period === 1 ? data.current.length : cash(data.average)}</strong></div>
       <div>{t('analytics.avgCheck')}<strong>{data.count ? cash(data.total / data.count) : '—'}</strong></div>
     </div>
-    {calendar && <SpendingInsights key={selected} month={selected} today={today} rows={rows}
+    {calendar && !incompleteComparison && <SpendingInsights key={selected} month={selected} today={today} rows={rows}
+      unresolved={!sphere || sphere.id === MAJOR_SPHERE_ID ? unresolved : []}
       home={home} filter={{ sphere: sphere?.id ?? null, skipTrips }} />}
     <Breakdown categories={data.categories} spheres={data.spheres} rows={data.current} currency={home} />
-    {data.changes.length > 0 && <section className="report-section">
+    {!incompleteComparison && data.changes.length > 0 && <section className="report-section">
       <h2>{t('report.changes')}</h2>
       <p>{t('report.vs')} {date(data.before)}{period !== 1 && ' — ' + date(data.from - 1)}</p>
       {data.changes.map(({ category: c, amount }) =>
@@ -149,8 +160,8 @@ function WalletReport({ rows, toTop }: { rows: Entry[]; toTop: () => void }) {
     {data.current.length > 0 && <section className="report-section">
       <h2>{t('report.activity')}</h2>
       <div className="report-line"><span>{t('report.count')}</span><b>{data.current.length}</b></div>
-      {!calendar && period !== 1 && <div className="report-line"><span>{t('report.free')}</span><b>{data.freeDays}</b></div>}
-      {largest && <button className="report-line" onClick={() => router.push(`/transaction/${largest.row.id}`)}>
+      {!pending.length && !calendar && period !== 1 && <div className="report-line"><span>{t('report.free')}</span><b>{data.freeDays}</b></div>}
+      {largest && <button className="report-line" onClick={() => router.push(entryRoute(largest.row))}>
         <span>{t('report.biggest')}<small>{date(largest.row.spent_at)} · {categoryLabel({
           name: largest.row.category_name, is_default: largest.row.category_is_default,
         }, t)}</small></span>
@@ -158,7 +169,7 @@ function WalletReport({ rows, toTop }: { rows: Entry[]; toTop: () => void }) {
       </button>}
     </section>}
     {calendar && !filtered && selected === startOfMonth(today) && <RecurringPayments rows={rows} today={today} />}
-    <Statement month={calendar ? selected : null} from={data.from} to={data.to} rows={rows} spheres={spheres} home={home}
+    <Statement unresolved={unresolved} month={calendar ? selected : null} from={data.from} to={data.to} rows={rows} spheres={spheres} home={home}
       pick={value => { setMonth(value); toTop(); }} />
   </>;
 }
@@ -234,7 +245,7 @@ function Entries({ rows }: { rows: Entry[] }) {
   return <div className="report-entries">
     {!rows.length && <p>{t('expenses.empty')}</p>}
     {rows.slice(0, limit).map(row =>
-      <button className="report-line" key={row.id} onClick={() => router.push(`/transaction/${row.id}`)}>
+      <button className="report-line" key={row.id} onClick={() => router.push(entryRoute(row))}>
         <span>{row.note || categoryLabel({ name: row.category_name, is_default: row.category_is_default }, t)}
           <small>{formatDay(row.spent_at, i18n.language)} · {formatTime(row.spent_at, i18n.language)}</small>
         </span>
@@ -303,7 +314,8 @@ function Weekdays({ totals, currency }: { totals: number[]; currency: string }) 
   </section>;
 }
 
-function Statement({ rows, spheres, home, month, from, to, pick }: {
+function Statement({ rows, unresolved, spheres, home, month, from, to, pick }: {
+  unresolved: FundEntryRow[];
   rows: Entry[]; spheres: SphereRow[]; home: string; month: number | null; from: number; to: number; pick: (month: number) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -319,10 +331,12 @@ function Statement({ rows, spheres, home, month, from, to, pick }: {
   const history = useMemo(() => showMonths ? computeMonthlyHistory(rows, home, saved).slice(-12) : [],
     [rows, home, saved, showMonths]);
   const selected = metric.startsWith('s:') && !spheres.some(s => s.id === metric.slice(2)) ? 'expense' : metric;
-  const values = history.map(h => selected === 'expense' || selected === 'income' || selected === 'delta'
+  const values = history.map(h => selected === 'expense' || selected === 'income' || selected === 'saved'
     ? h[selected] : h.bySphere.get(selected.slice(2)) ?? 0);
   const index = history.findIndex(h => h.month === month);
-  const diff = index > 0 && addMonths(history[index - 1].month, 1) === month
+  const incompleteTrend = selected !== 'income' && selected !== 'saved' && unresolved.some(entry =>
+    index > 0 && entry.spent_at >= history[index - 1].month && entry.spent_at < addMonths(history[index].month, 1));
+  const diff = !incompleteTrend && index > 0 && addMonths(history[index - 1].month, 1) === month
     ? values[index] - values[index - 1] : null;
   const max = Math.max(1, ...values.map(Math.abs));
   const cash = (n: number) => formatAmount(n, home);
@@ -333,10 +347,10 @@ function Statement({ rows, spheres, home, month, from, to, pick }: {
       <p>{month != null ? formatMonth(month, i18n.language) :
         formatDay(from, i18n.language) + (startOfDay(to - 1) === from ? '' : ' — ' + formatDay(to - 1, i18n.language))}
         {' · '}{t('report.unfiltered')}</p>
-      {(['income', 'expense', 'saved', 'delta'] as const).map(key =>
+      {(['income', 'expense', 'saved'] as const).map(key =>
         <div className="report-line" key={key}><span>
-          {key === 'delta' ? t('report.difference') : t('overview.' + key)}
-          {key === 'saved' && <small>{t('report.saving', { currency: home })}</small>}
+          {t('overview.' + key)}
+          {key === 'saved' && <small>{t('fundReport.savingBasis', { currency: home })}</small>}
         </span><b>{cash(m[key])}</b></div>)}
       {m.savingsRate !== null && <div className="report-line">
         <span>{t('overview.savingsRate')}</span><b>{Math.round(m.savingsRate * 100)}%</b>
@@ -359,7 +373,7 @@ function Statement({ rows, spheres, home, month, from, to, pick }: {
     {history.length > 1 && <section className="report-section">
       <h2>{t('overview.trends')}</h2>
       <select aria-label={t('overview.trends')} value={selected} onChange={e => setMetric(e.target.value)}>
-        {['expense', 'income', 'delta'].map(k => <option key={k} value={k}>{t('overview.' + k)}</option>)}
+        {['expense', 'income', 'saved'].map(k => <option key={k} value={k}>{t('overview.' + k)}</option>)}
         {spheres.map(s => <option key={s.id} value={'s:' + s.id}>{s.name}</option>)}
       </select>
       {diff != null && <p>{diff > 0 && '+'}{cash(diff)} · {t('report.vsMonth')}</p>}

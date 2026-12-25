@@ -1,7 +1,7 @@
 import type { FundEntryRow, FundRow, FundSource, SphereRow, TripRow } from '../db/types';
 import type { TransactionWithCategory } from '../repositories/transactionsRepo';
 import { dayCount, daysInMonth, startOfDay, startOfMonth } from '../lib/date';
-import { FUND_SOURCES } from '../lib/fund';
+import { FUND_SOURCES, personalShare } from '../lib/fund';
 
 export type CategoryStat = {
   categoryId: string;
@@ -193,9 +193,8 @@ export type MonthlyOverview = {
   month: number; // startOfMonth
   income: number;
   expense: number;
-  saved: number; // отложено в копилки — не расход, но и не свободные деньги
-  delta: number; // income - expense - saved
-  savingsRate: number | null; // delta / income
+  saved: number; // мои пополнения копилок минус возвраты себе
+  savingsRate: number | null; // saved / income
   bySphere: SphereStat[];
   byCategory: CategoryStat[]; // только расходы
   byIncomeCategory: CategoryStat[];
@@ -208,7 +207,7 @@ export type MonthlyOverview = {
 };
 
 /**
- * Месячный обзор кошелька: доходы, расходы по сферам/категориям, дельта,
+ * Месячный обзор кошелька: доходы, расходы по сферам/категориям, накопления,
  * % накоплений, лимиты. Всё в домашней валюте; записи без курса пропускаются
  * и помечаются hasUnconverted.
  */
@@ -302,8 +301,7 @@ export function computeMonthlyOverview(
     income,
     expense,
     saved,
-    delta: income - expense - saved,
-    savingsRate: income > 0 ? (income - expense - saved) / income : null,
+    savingsRate: income > 0 ? saved / income : null,
     bySphere,
     byCategory: finalizeCategories(catMap, expense),
     byIncomeCategory: finalizeCategories(incomeCatMap, income),
@@ -318,9 +316,9 @@ export function computeMonthlyOverview(
 
 export type MonthHistoryRow = {
   month: number;
+  saved: number;
   expense: number;
   income: number;
-  delta: number;
   savingsRate: number | null;
   bySphere: Map<string | null, number>;
 };
@@ -335,7 +333,7 @@ export function computeMonthlyHistory(
   const rowOf = (month: number): MonthHistoryRow => {
     let row = map.get(month);
     if (!row) {
-      row = { month, expense: 0, income: 0, delta: 0, savingsRate: null, bySphere: new Map() };
+      row = { month, expense: 0, income: 0, saved: 0, savingsRate: null, bySphere: new Map() };
       map.set(month, row);
     }
     return row;
@@ -354,8 +352,8 @@ export function computeMonthlyHistory(
   }
   const rows = [...map.values()].sort((a, b) => a.month - b.month);
   for (const row of rows) {
-    row.delta = row.income - row.expense - (saved.get(row.month) ?? 0);
-    row.savingsRate = row.income > 0 ? row.delta / row.income : null;
+    row.saved = saved.get(row.month) ?? 0;
+    row.savingsRate = row.income > 0 ? row.saved / row.income : null;
   }
   return rows;
 }
@@ -366,13 +364,17 @@ export type FundSourceStat = {
   source: FundSource | null; // null — траты из общей копилки
   deposited: number;
   spent: number;
+  returned: number;
 };
 
 export type FundStats = {
   deposited: number; // пополнения от всех
+  returned: number;
+  personalSpent: number;
+  unresolvedCount: number;
   spent: number;
   balance: number;
-  own: number; // мои пополнения — прогресс к личной цели
+  own: number; // мои пополнения минус возвраты себе — прогресс к личной цели
   goalLeft: number | null;
   daysLeft: number | null; // null — даты нет или она прошла
   monthlyNeeded: number | null; // сколько откладывать в месяц, чтобы успеть
@@ -388,18 +390,32 @@ export function computeFundStats(
 ): FundStats {
   let deposited = 0;
   let spent = 0;
+  let returned = 0;
+  let personalSpent = 0;
+  let unresolvedCount = 0;
   const sources = new Map<FundSource | null, FundSourceStat>();
 
   for (const e of entries) {
-    if (e.type === 'deposit') deposited += e.amount;
-    else spent += e.amount;
-    const stat = sources.get(e.source) ?? { source: e.source, deposited: 0, spent: 0 };
-    if (e.type === 'deposit') stat.deposited += e.amount;
-    else stat.spent += e.amount;
+    if (e.fund_id !== fund.id || e.user_id !== fund.user_id) continue;
+    const isReturn = e.type === 'expense' && e.is_return === 1;
+    const stat = sources.get(e.source) ?? { source: e.source, deposited: 0, spent: 0, returned: 0 };
+    if (e.type === 'deposit') {
+      deposited += e.amount;
+      stat.deposited += e.amount;
+    } else if (isReturn) {
+      returned += e.amount;
+      stat.returned += e.amount;
+    } else {
+      spent += e.amount;
+      stat.spent += e.amount;
+      const share = personalShare(e);
+      if (share == null) unresolvedCount += 1;
+      else personalSpent += share;
+    }
     sources.set(e.source, stat);
   }
 
-  const own = sources.get('me')?.deposited ?? 0;
+  const own = (sources.get('me')?.deposited ?? 0) - (sources.get('me')?.returned ?? 0);
   const goalLeft = fund.goal != null ? Math.max(0, fund.goal - own) : null;
 
   let daysLeft: number | null = null;
@@ -416,7 +432,10 @@ export function computeFundStats(
   return {
     deposited,
     spent,
-    balance: deposited - spent,
+    returned,
+    personalSpent,
+    unresolvedCount,
+    balance: deposited - spent - returned,
     own,
     goalLeft,
     daysLeft,

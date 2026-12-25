@@ -13,6 +13,9 @@ import {
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { FundPersonalShare } from '../../src/components/FundPersonalShare';
+import { parsePersonalShare } from '../../src/lib/fund';
+import { addFundEntry } from '../../src/repositories/fundsRepo';
 import { WebEntryForm } from '../../src/components/WebEntryForm';
 import { Button } from '../../src/components/Button';
 import { CategoryPicker } from '../../src/components/CategoryPicker';
@@ -23,6 +26,7 @@ import { TextField } from '../../src/components/TextField';
 import { ToggleRow } from '../../src/components/ToggleRow';
 import {
   useActiveTrip,
+  useFunds,
   useCategories,
   useSpheres,
   useTemplates,
@@ -55,8 +59,12 @@ export default function AddTransactionScreen() {
   const { categories } = useCategories();
   const { spheres } = useSpheres();
   const { templates } = useTemplates();
+  const { funds } = useFunds();
+  const [paymentFundId, setPaymentFundId] = useState('');
+  const [personalAmount, setPersonalAmount] = useState('');
 
   const [type, setType] = useState<TransactionType>('expense');
+  const paymentFund = Platform.OS === 'web' && type === 'expense' ? funds.find((f) => f.id === paymentFundId) : undefined;
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('');
   const [home, setHome] = useState('RUB');
@@ -73,6 +81,7 @@ export default function AddTransactionScreen() {
   const [spentAt, setSpentAt] = useState<number | null>(null); // null = «Сейчас»
   const [saving, setSaving] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
+  const saveLock = useRef(false);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currencyTouched = useRef(false);
   const sphereTouched = useRef(false);
@@ -150,6 +159,7 @@ export default function AddTransactionScreen() {
   }
 
   function applyTemplate(tpl: TemplateRow) {
+    if (paymentFund) return;
     if (tpl.amount != null) setAmount(String(tpl.amount));
     if (tpl.currency) {
       currencyTouched.current = true;
@@ -215,13 +225,14 @@ export default function AddTransactionScreen() {
   const computed = evalExpression(amount);
   const amountValue = computed != null && computed > 0 ? computed : null;
   const showPreview = looksLikeExpression(amount) && amountValue != null;
-  const canSave = amountValue != null && !!categoryId && !saving;
+  const share = amountValue == null ? null : parsePersonalShare(personalAmount, amountValue);
+  const canSave = amountValue != null && (paymentFund ? share != null : !!categoryId && !paymentFundId) && !saving;
 
   // Живой пересчёт в домашнюю валюту (учитывает ручной курс)
   const [homePreview, setHomePreview] = useState<number | null>(null);
   useEffect(() => {
     let cancelled = false;
-    if (amountValue == null || !currency || currency === home) {
+    if (paymentFund || amountValue == null || !currency || currency === home) {
       setHomePreview(null);
       return;
     }
@@ -231,15 +242,35 @@ export default function AddTransactionScreen() {
     return () => {
       cancelled = true;
     };
-  }, [amountValue, currency, home]);
+  }, [amountValue, currency, home, paymentFund]);
 
   async function onSave() {
-    if (amountValue == null || !categoryId) return;
+    if (saveLock.current || !canSave || amountValue == null) return;
+    saveLock.current = true;
     // Capture before the first network/currency await. A logout or account
     // switch during conversion must not retarget this save to another wallet.
     const identity = captureWriteIdentity();
     setSaving(true);
     try {
+      if (paymentFund) {
+        assertWriteIdentity(identity);
+        await addFundEntry({ fundId: paymentFund.id, type: 'expense', amount: amountValue,
+          personalAmount: share!, source: share === amountValue ? 'me' : null,
+          note: note.trim() || null, spentAt: spentAt ?? Date.now() });
+        assertWriteIdentity(identity);
+        setPaymentFundId('');
+        setPersonalAmount('');
+        setAmount('');
+        setNote('');
+        setSpentAt(null);
+        setLinked(null);
+        reloadMonth();
+        setSavedFlash(true);
+        if (flashTimer.current) clearTimeout(flashTimer.current);
+        flashTimer.current = setTimeout(() => setSavedFlash(false), 1800);
+        return;
+      }
+      if (!categoryId) return;
       const homeConv = await convertToBase(amountValue, currency, home);
       const isExpense = type === 'expense';
       const useTrip = isExpense && inTrip && !!trip;
@@ -289,6 +320,7 @@ export default function AddTransactionScreen() {
         notify(t('common.error'), error instanceof Error ? error.message : String(error));
       }
     } finally {
+      saveLock.current = false;
       setSaving(false);
     }
   }
@@ -298,15 +330,15 @@ export default function AddTransactionScreen() {
       <WebEntryForm
         type={type}
         onType={(next) => {
-          if (next === 'income') setLinked(null);
+          if (next === 'income') { setLinked(null); setPaymentFundId(''); setPersonalAmount(''); }
           setType(next);
         }}
         amount={amount}
         onAmount={setAmount}
-        currency={currency}
+        currency={paymentFund?.currency ?? currency}
         onCurrency={pickCurrency}
-        calculation={showPreview ? formatAmount(amountValue!, currency) : null}
-        conversion={homePreview != null ? formatAmount(homePreview, home) : null}
+        calculation={showPreview ? formatAmount(amountValue!, paymentFund?.currency ?? currency) : null}
+        conversion={!paymentFund && homePreview != null ? formatAmount(homePreview, home) : null}
         today={formatAmount(todaySpent, home)}
         month={formatAmount(monthSpent, home)}
         spheres={spheres}
@@ -318,6 +350,10 @@ export default function AddTransactionScreen() {
           id: trip.id,
           sphere: spheres.find((s) => s.id === TRAVEL_SPHERE_ID)?.id ?? sphereId,
         } : null)}
+        funds={funds}
+        paymentFundId={paymentFundId}
+        onPaymentFund={(id) => { setPaymentFundId(id); setPersonalAmount(''); setLinked(null); }}
+        personalShare={paymentFund ? <FundPersonalShare amount={amountValue} currency={paymentFund.currency} value={personalAmount} onChange={setPersonalAmount} disabled={saving} /> : null}
         templates={templates}
         onTemplate={applyTemplate}
         note={note}
@@ -325,8 +361,8 @@ export default function AddTransactionScreen() {
         spentAt={spentAt}
         onDate={setSpentAt}
         saving={saving}
-        canSave={canSave && !!currency && !(webTrip && loadingTrip)
-          && visibleCategories.some((c) => c.id === categoryId)}
+        canSave={canSave && (paymentFund ? true : !!currency && !(webTrip && loadingTrip)
+          && visibleCategories.some((c) => c.id === categoryId))}
         saved={savedFlash}
         onSave={onSave}
       >

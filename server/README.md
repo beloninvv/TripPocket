@@ -258,8 +258,15 @@ Put payloads:
 | `templates` | `name`, `amount`, `currency`, `category_id`, `note`, `sort_order` |
 | `rates` | `rate`, `updated_at`, `manual` |
 | `funds` | `name`, `currency`, `budget`, `goal`, `target_date`, `created_at` |
-| `fund_entries` | `fund_id`, `type` (`deposit`/`expense`), `amount`, `source` (`me`/`my_parents`/`partner_parents`/null), `note`, `spent_at`, `created_at` |
+| `fund_entries` | `fund_id`, `type` (`deposit`/`expense`), `amount`, `source` (`me`/`my_parents`/`partner_parents`/null), `note`, `spent_at`, `created_at`, optional `personal_amount`, `is_return`, `rate_home`, `home_currency` |
 | `settings` | `{ "value": "<string>" }` |
+
+Apply `008_fund_entry_personal.sql` and update the API before publishing clients
+that write the new fund fields. Older records remain valid. Purchases can carry
+a personal amount from zero through the full amount. Returns are expenses with
+`is_return` set, source `me` and no personal amount. The conversion rate and
+home currency are stored as a pair. Journal rows are derived on the client.
+Update older clients before editing or syncing these records.
 
 Allowed settings keys and values are the real account/UI settings only:
 `language` (`ru`/`en`), `base_currency` (ISO code), `active_trip_id` (id or

@@ -9,6 +9,8 @@ import { Screen } from '../../src/components/Screen';
 import { TextField } from '../../src/components/TextField';
 import { useSpheres, useTransactions } from '../../src/hooks/data';
 import type { TransactionType } from '../../src/db/types';
+import { entryRoute } from '../../src/lib/fund';
+import { deleteFundEntry } from '../../src/repositories/fundsRepo';
 import { categoryLabel } from '../../src/lib/category';
 import { formatAmount } from '../../src/lib/currencies';
 import {
@@ -49,6 +51,7 @@ export default function JournalScreen() {
   const [query, setQuery] = useState('');
 
   const { transactions, reload, loading } = useTransactions({
+    journal: true,
     from: month,
     to: endOfMonth(month),
     type: typeFilter ?? undefined,
@@ -72,7 +75,7 @@ export default function JournalScreen() {
   async function confirmDelete(tx: TransactionWithCategory) {
     const identity = captureWriteIdentity();
     const ok = await confirmAction({
-      message: t('expenses.deleteConfirm'),
+      message: t(tx.fund_entry_id ? 'payment.delete' : 'expenses.deleteConfirm'),
       confirmLabel: t('common.delete'),
       cancelLabel: t('common.cancel'),
       destructive: true,
@@ -80,7 +83,8 @@ export default function JournalScreen() {
     if (!ok) return;
     try {
       assertWriteIdentity(identity);
-      await deleteTransaction(tx.id);
+      if (tx.fund_entry_id) await deleteFundEntry(tx.fund_entry_id);
+      else await deleteTransaction(tx.id);
       await reload();
     } catch (error) {
       notify(t('common.error'), error instanceof Error ? error.message : String(error));
@@ -101,7 +105,7 @@ export default function JournalScreen() {
     onTypeFilter={(type) => { setTypeFilter(type); setSphereFilter(null); }}
     onSphereFilter={(sphere) => { setSphereFilter(sphere); setTypeFilter(sphere ? 'expense' : null); }}
     onReset={() => { setTypeFilter(null); setSphereFilter(null); setQuery(''); }}
-    onEdit={(id) => router.push(`/transaction/${id}`)}
+    onEdit={(row) => router.push(entryRoute(row))}
     onDelete={confirmDelete}
     onAdd={() => router.push('/')}
   />;
@@ -183,7 +187,7 @@ export default function JournalScreen() {
           return (
             <Pressable
               style={styles.item}
-              onPress={() => router.push(`/transaction/${item.id}`)}
+              onPress={() => router.push(entryRoute(item))}
               onLongPress={() => confirmDelete(item)}
             >
               <View style={[styles.icon, income && styles.iconIncome]}>
@@ -204,6 +208,8 @@ export default function JournalScreen() {
                   {formatDayLabel(item.spent_at, i18n.language, t('common.today'))}
                   {' '}
                   {formatTime(item.spent_at, i18n.language)}
+                  {item.fund_operation && ' · ' + t(item.fund_operation === 'purchase' ? 'payment.fund'
+                    : item.fund_operation === 'deposit' ? 'payment.toFund' : 'payment.fromFund')}
                   {item.sphere_name ? ` · ${item.sphere_name}` : ''}
                   {item.trip_id ? ' · ✈' : ''}
                   {item.note ? ` · ${item.note}` : ''}
@@ -214,7 +220,10 @@ export default function JournalScreen() {
                   {income ? '+' : ''}
                   {formatAmount(item.amount, item.currency)}
                 </Text>
-                {item.amount_home != null && item.currency !== home ? (
+                {item.fund_operation === 'purchase' ? (
+                  <Text style={styles.amountBase}>{item.fund_share == null ? t('fundReport.indicateShare')
+                    : t('fundReport.personalShare', { amount: formatAmount(item.fund_share, item.currency) })}</Text>
+                ) : item.amount_home != null && item.currency !== home ? (
                   <Text style={styles.amountBase}>
                     ≈ {formatAmount(item.amount_home, home)}
                   </Text>

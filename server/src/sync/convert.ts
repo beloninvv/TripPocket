@@ -18,7 +18,9 @@ async function checkProjections(client: PoolClient, owner: string): Promise<void
       : table === 'spheres' || table === 'categories' ? 'is_default' : null;
     const data = flag
       ? `r.data || jsonb_build_object('${flag}', (r.data->>'${flag}')::boolean::int)`
-      : 'r.data';
+      : table === 'fund_entries'
+        ? "jsonb_build_object('is_return', false) || r.data"
+        : 'r.data';
     const mismatch = await client.query(
       `SELECT 1 FROM (SELECT * FROM ${table} WHERE owner_id = $1) b
        FULL JOIN (SELECT * FROM sync_records WHERE owner_id = $1 AND entity = $2 AND NOT deleted) r

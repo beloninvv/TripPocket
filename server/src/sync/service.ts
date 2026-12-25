@@ -316,8 +316,8 @@ async function applyPut(
       const data = operation.data;
       await client.query(
         `INSERT INTO fund_entries
-           (owner_id, id, fund_id, type, amount, source, note, spent_at, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+           (owner_id, id, fund_id, type, amount, source, note, spent_at, created_at, personal_amount, is_return, rate_home, home_currency)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          ON CONFLICT (owner_id, id) DO UPDATE
            SET fund_id = EXCLUDED.fund_id,
                type = EXCLUDED.type,
@@ -325,7 +325,11 @@ async function applyPut(
                source = EXCLUDED.source,
                note = EXCLUDED.note,
                spent_at = EXCLUDED.spent_at,
-               created_at = EXCLUDED.created_at`,
+               created_at = EXCLUDED.created_at,
+               personal_amount = EXCLUDED.personal_amount,
+               is_return = EXCLUDED.is_return,
+               rate_home = EXCLUDED.rate_home,
+               home_currency = EXCLUDED.home_currency`,
         [
           ownerId,
           operation.key,
@@ -336,6 +340,10 @@ async function applyPut(
           data.note,
           data.spent_at,
           data.created_at,
+          data.personal_amount ?? null,
+          data.is_return ?? false,
+          data.rate_home ?? null,
+          data.home_currency ?? null,
         ]
       );
       return;

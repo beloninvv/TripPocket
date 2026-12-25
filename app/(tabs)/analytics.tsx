@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BarChart, LineChart, PieChart } from 'react-native-gifted-charts';
+import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { WebOverview } from '../../src/components/WebOverview';
@@ -83,12 +84,13 @@ function WalletAnalytics({ home }: { home: string }) {
   const { spheres } = useSpheres();
 
   const [month, setMonth] = useState(() => startOfMonth(Date.now()));
-  const { transactions: monthTx } = useTransactions({
+  const router = useRouter();
+  const { transactions: monthTx, unresolved = [] } = useTransactions({
     from: month,
     to: endOfMonth(month),
   });
   // Вся история для таблицы месяцев
-  const { transactions: allTx } = useTransactions();
+  const { transactions: allTx, unresolved: allUnresolved = [] } = useTransactions();
   const ownDeposits = useOwnDeposits(home);
   const saved = useMemo(() => savedByMonth(ownDeposits), [ownDeposits]);
 
@@ -154,6 +156,14 @@ function WalletAnalytics({ home }: { home: string }) {
         </Pressable>
       </View>
 
+      {unresolved.length > 0 && <View style={styles.card}>
+        <Text style={styles.sectionTitle}>{t('fundReport.unresolvedTitle')} · {unresolved.length}</Text>
+        <Text style={styles.muted}>{t('fundReport.overviewUnresolved')}</Text>
+        {unresolved.map(entry => <Pressable key={entry.id} onPress={() => router.push({ pathname: '/fund/entry', params: { fundId: entry.fund_id, entryId: entry.id } })}>
+          <Text style={styles.muted}>{entry.note || t('funds.spend')} · {t('fundReport.indicateShare')} ›</Text>
+        </Pressable>)}
+      </View>}
+
       {/* Сводка месяца */}
       <View style={styles.card}>
         <View style={styles.statRow}>
@@ -166,17 +176,10 @@ function WalletAnalytics({ home }: { home: string }) {
             value={formatAmount(overview.income, home)}
             valueColor={colors.success}
           />
-          {overview.saved > 0 ? (
-            <Stat label={t('overview.saved')} value={formatAmount(overview.saved, home)} />
-          ) : null}
+          <Stat label={t('overview.saved')} value={formatAmount(overview.saved, home)} />
         </View>
         <View style={styles.divider} />
         <View style={styles.statRow}>
-          <Stat
-            label={t('overview.delta')}
-            value={`${overview.delta >= 0 ? '+' : ''}${formatAmount(overview.delta, home)}`}
-            valueColor={overview.delta >= 0 ? colors.success : colors.danger}
-          />
           {overview.savingsRate != null ? (
             <Stat
               label={t('overview.savingsRate')}
@@ -355,7 +358,7 @@ function WalletAnalytics({ home }: { home: string }) {
       ) : null}
 
       {/* Сравнение по месяцам */}
-      {history.length > 1 ? (
+      {history.length > 1 && !allUnresolved.length ? (
         <MonthTrends
           history={history}
           spheres={spheres}
@@ -398,21 +401,21 @@ function MonthTrends({
 
   // Если выбранная сфера исчезла из данных — вернуться к расходу
   const validKeys = useMemo(
-    () => new Set(['expense', 'income', 'delta', ...sphereChips.map((s) => s.id)]),
+    () => new Set(['expense', 'income', 'saved', ...sphereChips.map((s) => s.id)]),
     [sphereChips]
   );
   useEffect(() => {
     if (!validKeys.has(metric)) setMetric('expense');
   }, [validKeys, metric]);
 
-  const isDelta = metric === 'delta';
+  const isSavings = metric === 'saved';
   const valueOf = (h: MonthHistoryRow): number =>
     metric === 'expense'
       ? h.expense
       : metric === 'income'
         ? h.income
-        : metric === 'delta'
-          ? h.delta
+        : metric === 'saved'
+          ? h.saved
           : h.bySphere.get(metric) ?? 0;
 
   const monthShort = (m: number) =>
@@ -430,7 +433,7 @@ function MonthTrends({
       label: monthShort(h.month),
       frontColor: selected
         ? colors.primary
-        : isDelta
+        : isSavings
           ? v >= 0
             ? colors.success
             : colors.danger
@@ -449,7 +452,7 @@ function MonthTrends({
     if (Math.round(diff) !== 0) {
       const prevLabel = monthShort(history[idx - 1].month);
       const text =
-        isDelta || prev === 0
+        isSavings || prev === 0
           ? `${diff > 0 ? '+' : ''}${formatShort(diff)} · ${prevLabel}`
           : `${diff > 0 ? '+' : ''}${Math.round((diff / Math.abs(prev)) * 100)}% · ${prevLabel}`;
       mom = { text, up: diff > 0 };
@@ -459,7 +462,7 @@ function MonthTrends({
   const metricChips = [
     { key: 'expense', label: t('overview.expense') },
     { key: 'income', label: t('overview.income') },
-    { key: 'delta', label: 'Δ' },
+    { key: 'saved', label: t('overview.saved') },
     ...sphereChips.map((s) => ({ key: s.id, label: s.name })),
   ];
 

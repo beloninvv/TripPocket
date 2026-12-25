@@ -173,17 +173,47 @@ const fundsSchema = z
   })
   .strict();
 
+/** Exact comparison without losing fractional precision to SQLite/JS doubles. */
+function comparePlainDecimals(a: string, b: string): number {
+  const scale = Math.max(a.split('.')[1]?.length ?? 0, b.split('.')[1]?.length ?? 0);
+  const scaled = (value: string): bigint => {
+    const [integer, fraction = ''] = value.split('.');
+    const negative = integer!.startsWith('-');
+    const digits = integer!.replace('-', '') + fraction.padEnd(scale, '0');
+    return BigInt((negative ? '-' : '') + digits);
+  };
+  const left = scaled(a);
+  const right = scaled(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 const fundEntriesSchema = z
   .object({
     fund_id: idString,
     type: z.enum(['deposit', 'expense']),
     amount: decimalString,
     source: z.enum(['me', 'my_parents', 'partner_parents']).nullable(),
+    personal_amount: decimalString.nullable().optional(),
+    is_return: z.boolean().optional(),
+    rate_home: decimalString.nullable().optional(),
+    home_currency: currencyString.nullable().optional(),
     note: noteString,
     spent_at: timestamp,
     created_at: timestamp,
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    const invalid = (message: string) => ctx.addIssue({ code: 'custom', message });
+    // String refinements can fail while object refinements still run.
+    for (const value of [data.amount, data.personal_amount, data.rate_home]) {
+      if (value != null && !decimalString.safeParse(value).success) return;
+    }
+    if (data.personal_amount != null && (data.type !== 'expense' ||
+        comparePlainDecimals(data.personal_amount, '0') < 0 || comparePlainDecimals(data.personal_amount, data.amount) > 0)) invalid('Invalid fund personal amount');
+    if (data.is_return === true && (data.type !== 'expense' || data.source !== 'me' || data.personal_amount != null)) invalid('Invalid fund return');
+    if ((data.rate_home != null) !== (data.home_currency != null)) invalid('Incomplete fund home conversion');
+    if (data.rate_home != null && comparePlainDecimals(data.rate_home, '0') <= 0) invalid('Invalid fund home rate');
+  });
 
 const settingsSchema = z
   .object({

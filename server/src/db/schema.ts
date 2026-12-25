@@ -6,6 +6,7 @@ export const EXPECTED_MIGRATIONS = [
   '005_retention.sql',
   '006_sync.sql',
   '007_sync_protection.sql',
+  '008_fund_entry_personal.sql',
 ] as const;
 
 export const BUSINESS_TABLES = [

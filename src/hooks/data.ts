@@ -4,7 +4,7 @@ import { useFocusEffect } from 'expo-router';
 import { listCategories } from '../repositories/categoriesRepo';
 import { listSpheres } from '../repositories/spheresRepo';
 import {
-  listTransactions,
+  loadTransactions,
   TransactionFilter,
   TransactionWithCategory,
 } from '../repositories/transactionsRepo';
@@ -108,8 +108,9 @@ export function useOwnDeposits(home: string) {
 
 export function useTransactions(filter?: TransactionFilter) {
   const loader = useCallback(
-    () => listTransactions(filter),
+    () => loadTransactions(filter),
     [
+      filter?.journal,
       filter?.type,
       filter?.sphereId,
       filter?.tripId,
@@ -118,6 +119,8 @@ export function useTransactions(filter?: TransactionFilter) {
       filter?.to,
     ]
   );
-  const { data, loading, reload } = useFocusLoader<TransactionWithCategory[]>(loader, []);
-  return { transactions: data, loading, reload };
+  const { data, loading, reload } = useFocusLoader<{
+    transactions: TransactionWithCategory[]; unresolved: FundEntryRow[];
+  }>(loader, { transactions: [], unresolved: [] });
+  return { ...data, loading, reload };
 }

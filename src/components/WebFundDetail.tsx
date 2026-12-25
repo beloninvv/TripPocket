@@ -1,4 +1,3 @@
-import { FundPreview } from './FundPreview';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useId, useMemo, useState } from 'react';
@@ -6,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { FundEntryRow, FundRow } from '../db/types';
 import { formatAmount } from '../lib/currencies';
+import { personalShare } from '../lib/fund';
 import { formatDayLabel } from '../lib/date';
 import type { FundStats } from '../services/analytics';
 
@@ -61,10 +61,18 @@ export function WebFundDetail({ fund, entries, stats, loading }: {
           <div className="fd-totals">
             <div><span><i className="fd-dot" />{t('funds.contributions')}</span><b>{money(stats.deposited)}</b></div>
             <div><span><i className="fd-dot out" />{t('funds.spent')}</span><b>{money(stats.spent)}</b></div>
+            {stats.returned > 0 && <div><span>{t('fundReport.returned')}</span><b>{money(stats.returned)}</b></div>}
+            {stats.spent > 0 && <div><span>{t('payment.totals')}</span><b>{stats.unresolvedCount ? '—' : money(stats.personalSpent)}</b></div>}
           </div>
         </section>
 
         <BalanceHistory key={fund.id} entries={entries} currency={fund.currency} createdAt={fund.created_at} />
+
+        {fund.goal == null && <section className="fd-goal fd-card">
+          <div className="fd-section-head"><h2>{t('fundReport.personalProgress')}</h2></div>
+          <div className="fd-goal-numbers"><b>{money(stats.own)}</b></div>
+          <p className="fd-goal-basis">{t('fundReport.goalBasis')}</p>
+        </section>}
 
         {fund.goal != null && <section className="fd-goal fd-card">
           <div className="fd-section-head"><h2>{t('funds.myGoal')}</h2>
@@ -76,7 +84,7 @@ export function WebFundDetail({ fund, entries, stats, loading }: {
             aria-valuetext={`${money(stats.own)} / ${money(fund.goal)}`}>
             <span style={{ width: `${progress * 100}%` }} />
           </div>
-          <p className="fd-goal-basis">{t('funds.goalBasis')}</p>
+          <p className="fd-goal-basis">{t('fundReport.goalBasis')}</p>
           {stats.goalLeft === 0 ? <p className="fd-achieved"><Ionicons name="checkmark-circle-outline" size={18} color="currentColor" />{t('funds.goalDone')}</p> :
             <div className="fd-goal-left"><span>{t('funds.goalRemaining')}</span><b>{money(stats.goalLeft ?? 0)}</b></div>}
           {fund.target_date != null && <div className="fd-target"><Ionicons name="calendar-outline" size={15} color="currentColor" />
@@ -109,24 +117,31 @@ export function WebFundDetail({ fund, entries, stats, loading }: {
             <div className="fd-source-money">
               {item.deposited > 0 && <span className="positive">+{money(item.deposited)}</span>}
               {item.spent > 0 && <span>−{money(item.spent)}</span>}
+              {item.returned > 0 && <span>{t('fundReport.returned')}: −{money(item.returned)}</span>}
             </div>
           </div>)}
         </section>}
 
-        <FundPreview key={fund.id} fund={fund} entries={entries} />
+        {stats.unresolvedCount > 0 && <section className="fd-card" role="status">
+          <div className="fd-section-head"><h2>{t('fundReport.unresolvedTitle')}</h2><span className="fd-count">{stats.unresolvedCount}</span></div>
+          <p className="fd-goal-basis">{t('fundReport.unresolvedHint')}</p>
+        </section>}
         <section className="fd-history" aria-label={t('funds.history')}>
           <div className="fd-section-head"><h2>{t('funds.history')}</h2><span className="fd-count">{entries.length}</span></div>
           {entries.length === 0 ? <div className="fd-history-empty">
             <Ionicons name="receipt-outline" size={26} color="currentColor" /><p>{t('funds.noEntries')}</p>
           </div> : <div className="fd-entry-list">{entries.map(entry => {
             const deposit = entry.type === 'deposit';
+            const returned = entry.is_return === 1;
+            const share = !deposit && !returned ? personalShare(entry) : null;
             return <button type="button" className="fd-entry" key={entry.id}
               onClick={() => router.push({ pathname: '/fund/entry', params: { fundId: fund.id, entryId: entry.id } })}>
               <span className={`fd-entry-icon${deposit ? ' deposit' : ''}`} aria-hidden="true">
                 <Ionicons name={deposit ? 'arrow-down' : 'arrow-up'} size={18} color="currentColor" />
               </span>
-              <span className="fd-entry-copy"><b>{entry.note || t(deposit ? 'funds.deposit' : 'funds.spend')}</b>
-                <span>{formatDayLabel(entry.spent_at, i18n.language, t('common.today'))} · {source(entry.source)}</span>
+              <span className="fd-entry-copy"><b>{entry.note || t(deposit ? 'funds.deposit' : returned ? 'fundReport.returned' : 'funds.spend')}</b>
+                <span>{formatDayLabel(entry.spent_at, i18n.language, t('common.today'))} · {returned ? t('fundReport.returned') : source(entry.source)}</span>
+                {!deposit && !returned && <span>{share == null ? t('fundReport.indicateShare') : t('fundReport.personalShare', { amount: money(share) })}</span>}
               </span>
               <span className={`fd-entry-amount${deposit ? ' positive' : ''}`}>{deposit ? '+' : '−'}{money(entry.amount)}</span>
             </button>;
@@ -206,26 +221,12 @@ function BalanceHistory({ entries, currency, createdAt }: {
         onChange={event => setSelectedId(points[Number(event.target.value)].entry.id)} />}
       <div className="fd-chart-operation"><span className={selected.entry.type === 'deposit' ? 'positive' : ''}>
         {selected.entry.type === 'deposit' ? '+' : '−'}{money(selected.entry.amount)}
-      </span><span>{selected.entry.note || t(selected.entry.type === 'deposit' ? 'funds.deposit' : 'funds.spend')}</span></div>
+      </span><span>{selected.entry.note || t(selected.entry.type === 'deposit' ? 'funds.deposit' : selected.entry.is_return === 1 ? 'fundReport.returned' : 'funds.spend')}</span></div>
     </>}
   </section>;
 }
 
 const styles = `
-.fd-preview summary { font-size:15px; color:var(--accent); font-weight:550 }
-.fd-preview p { margin:12px 0 0; color:var(--sub); font-size:13px; line-height:1.55 }
-.fd-preview label { display:grid; gap:5px; font-size:13px; color:var(--sub); margin-top:12px }
-.fd-preview input,.fd-preview select { width:100%; min-height:42px; border-radius:12px; background:var(--wash); color:var(--ink); padding:8px; font-size:16px }
-.fd-preview h3 { margin:16px 0 8px; overflow-wrap:anywhere; font-size:16px }
-.fd-preview > div { display:flex; gap:6px; justify-content:space-between; margin:6px 0; font-size:14px; flex-wrap:wrap }
-.fd-preview .fd-personal { color:var(--accent); margin:10px 0 16px }
-.fd-shares { margin:12px 0 16px }
-.fd-share { margin-top:12px; padding:14px; background:var(--paper); border-radius:16px; font-size:14px; overflow-wrap:anywhere }
-.fd-share small,.fd-month small { display:block; width:100%; font-size:12px; color:var(--sub); margin-top:4px }
-.fd-share button { border-radius:18px; min-height:38px; padding:6px 12px; background:var(--soft); color:var(--accent); margin:8px 6px 0 0; font-size:13px }
-.fd-share small[role=alert] { color:var(--negative) }
-.fd-preview .fd-month { padding:10px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line) }
-
 .fund-detail .fd-nav { min-height:66px; display:flex; align-items:center; justify-content:space-between; gap:12px }
 .fund-detail .fd-back { color:var(--accent); display:flex; align-items:center; gap:3px; font-size:14px; min-height:44px; margin-left:-5px }
 .fund-detail .fd-close { width:38px; height:38px; border-radius:50%; display:grid; place-items:center; color:var(--sub); background:var(--wash) }

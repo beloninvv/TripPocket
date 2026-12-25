@@ -3,7 +3,7 @@ import { useRouter } from 'expo-router';
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { SphereRow, TemplateRow, TransactionType, TripRow } from '../db/types';
+import type { FundRow, SphereRow, TemplateRow, TransactionType, TripRow } from '../db/types';
 import { CURRENCIES, getCurrency } from '../lib/currencies';
 import { formatDay, formatTime } from '../lib/date';
 import { useTheme } from '../theme/ThemeProvider';
@@ -26,6 +26,10 @@ type Props = {
   trip: TripRow | null;
   inTrip: boolean;
   onTrip: () => void;
+  funds: FundRow[];
+  paymentFundId: string;
+  onPaymentFund: (id: string) => void;
+  personalShare: ReactNode;
   templates: TemplateRow[];
   onTemplate: (template: TemplateRow) => void;
   note: string;
@@ -47,6 +51,7 @@ export function WebEntryForm(p: Props) {
   const [calendar, setCalendar] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const expense = p.type === 'expense';
+  const fund = expense ? p.funds.find((f) => f.id === p.paymentFundId) : undefined;
   const sphere = p.spheres.find((s) => s.id === p.sphereId);
   const date = p.spentAt == null ? t('common.today') :
     formatDay(p.spentAt, i18n.language) + ' · ' + formatTime(p.spentAt, i18n.language);
@@ -80,12 +85,12 @@ export function WebEntryForm(p: Props) {
               <button key={type} onClick={() => p.onType(type)} aria-pressed={p.type === type}>
                 {t('common.' + type)}
               </button>)}
-            {expense && <button className="entry-templates" aria-expanded={templatesOpen}
+            {expense && !fund && <button className="entry-templates" aria-expanded={templatesOpen}
               onClick={() => p.templates.length ? setTemplatesOpen(!templatesOpen) : router.push('/templates')}>
               {icon('copy-outline', colors.primary, 16)}{t('templates.pick')}
             </button>}
           </div>
-          {expense && templatesOpen && <div className="entry-options">
+          {expense && !fund && templatesOpen && <div className="entry-options">
             {p.templates.map((tpl) => <button key={tpl.id} onClick={() => {
               p.onTemplate(tpl);
               setTemplatesOpen(false);
@@ -93,17 +98,25 @@ export function WebEntryForm(p: Props) {
             <button onClick={() => router.push('/templates')}>{t('add.editTemplates')}</button>
           </div>}
 
+          {expense && <label className="entry-line entry-payment">
+            {icon('wallet-outline', colors.primary)}{t('payment.source')}
+            <strong>{fund?.name ?? t('payment.ordinary')}</strong>{icon('chevron-down', colors.primary, 15)}
+            <select aria-label={t('payment.source')} value={p.paymentFundId} onChange={(e) => { p.onPaymentFund(e.target.value); setTemplatesOpen(false); }}>
+              <option value="">{t('payment.ordinary')}</option>
+              {p.funds.map((f) => <option key={f.id} value={f.id}>{f.name} · {f.currency}</option>)}
+            </select>
+          </label>}
           <div className="entry-amount">
             <input aria-label={t('common.amount')} inputMode="decimal" autoComplete="off" spellCheck={false}
               value={p.amount} placeholder={t('add.amountPlaceholder')} onChange={(e) => p.onAmount(e.target.value)}
               style={{ width: Math.max(1.05, p.amount.length * 0.57 + 0.35) + 'em',
                 fontSize: p.amount.length > 10 ? 28 : p.amount.length > 6 ? 38 : undefined }} />
             <label>
-              {p.currency} {icon('chevron-down', colors.primary, 15)}
-              <select aria-label={t('common.currency')} value={p.currency} onChange={(e) => p.onCurrency(e.target.value)}>
+              {p.currency} {!fund && icon('chevron-down', colors.primary, 15)}
+              {!fund && <select aria-label={t('common.currency')} value={p.currency} onChange={(e) => p.onCurrency(e.target.value)}>
                 {!getCurrency(p.currency) && <option value={p.currency}>{p.currency}</option>}
                 {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} {c.symbol}</option>)}
-              </select>
+              </select>}
             </label>
           </div>
           {(p.calculation || p.conversion) && <div className="entry-preview" aria-live="polite">
@@ -120,8 +133,11 @@ export function WebEntryForm(p: Props) {
             </button>
           </div>
 
-          <div className="entry-categories" role="group" aria-label={t('add.pickCategory')}>{p.children}</div>
-          {expense && <label className="entry-line">
+          {fund ? <div className="entry-fund-share">
+            <div className="entry-fund-context">{icon('leaf-outline', colors.primary)} {t('payment.major')} <span>→</span> <strong>{fund.name}</strong></div>
+            {p.personalShare}
+          </div> : <div className="entry-categories" role="group" aria-label={t('add.pickCategory')}>{p.children}</div>}
+          {expense && !fund && <label className="entry-line">
             {icon('layers-outline')}{t('add.sphere')}
             <strong>{sphere?.name}</strong>{icon('chevron-down', colors.primary, 15)}
             <select aria-label={t('add.sphere')} value={p.sphereId ?? ''} onChange={(e) => p.onSphere(e.target.value)}>
@@ -134,7 +150,7 @@ export function WebEntryForm(p: Props) {
             <input aria-label={t('common.note')} value={p.note} onChange={(e) => p.onNote(e.target.value)}
               placeholder={t(expense ? 'add.notePlaceholder' : 'add.incomeNote')} />
           </label>
-          {expense && p.trip && <button className="entry-line entry-trip" role="switch" aria-checked={p.inTrip}
+          {expense && !fund && p.trip && <button className="entry-line entry-trip" role="switch" aria-checked={p.inTrip}
             onClick={p.onTrip}>
             {icon('airplane-outline')}
             <span>{t('add.linkTrip')}<small>{p.trip.name}</small></span>
@@ -201,6 +217,16 @@ const entryStyles = `
 .tp-entry .entry-math { justify-content:center; gap:6px; margin:4px 0 15px }
 .tp-entry .entry-math button { justify-content:center; height:40px; width:44px; color:var(--sub); font-size:21px; border-radius:14px }
 .tp-entry .entry-math button:active { background:var(--wash) }
+.tp-entry .entry-line.entry-payment { margin-top:10px; border-top:0; border-radius:17px; background:var(--wash); padding:0 12px }
+.tp-entry .entry-fund-share { margin:0 0 20px }
+.tp-entry .entry-fund-context { display:flex; align-items:center; gap:8px; padding:0 0 14px; font-size:14px; color:var(--sub); overflow-wrap:anywhere }
+.tp-entry .entry-fund-share [role=button], .tp-entry .entry-fund-share button {
+  min-height:42px; padding:9px 16px; border:1px solid var(--line); border-radius:24px;
+  background:var(--paper); display:flex; align-items:center; justify-content:center;
+}
+.tp-entry .entry-fund-share input { padding:0 12px; min-height:46px; background:var(--paper); border:1px solid var(--line); border-radius:14px; font-size:16px }
+.tp-entry .entry-fund-share input:focus { border-color:var(--accent) }
+.tp-entry .entry-fund-context strong { color:var(--accent); font-weight:500 }
 .tp-entry .entry-categories { margin:0 0 20px; overflow-wrap:anywhere }
 .tp-entry .entry-categories > div > div { max-width:100% }
 .tp-entry .entry-line { box-sizing:border-box; width:100%; min-height:51px; gap:10px; border-top:1px solid var(--line); font-size:15px }

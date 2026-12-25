@@ -1,3 +1,4 @@
+import { readFundLedger, type FundOperation } from './fundLedger';
 import { getDb } from '../db';
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { TransactionRow, TransactionType } from '../db/types';
@@ -10,6 +11,12 @@ export type TransactionWithCategory = TransactionRow & {
   category_icon: string | null;
   category_is_default: number;
   sphere_name: string | null;
+  fund_id?: string;
+  fund_entry_id?: string;
+  fund_operation?: FundOperation;
+  fund_total?: number;
+  fund_share?: number | null;
+  trip_name?: string | null;
 };
 
 export type NewTransaction = {
@@ -33,13 +40,15 @@ const SELECT_FULL = `
          c.name AS category_name,
          c.icon AS category_icon,
          c.is_default AS category_is_default,
-         s.name AS sphere_name
+         s.name AS sphere_name, t.name AS trip_name
   FROM transactions tx
   JOIN categories c ON c.id = tx.category_id
   LEFT JOIN spheres s ON s.id = tx.sphere_id
+  LEFT JOIN trips t ON t.id = tx.trip_id
 `;
 
 export type TransactionFilter = {
+  journal?: boolean;
   type?: TransactionType;
   sphereId?: string;
   tripId?: string;
@@ -48,9 +57,7 @@ export type TransactionFilter = {
   to?: number;
 };
 
-export async function listTransactions(
-  filter?: TransactionFilter
-): Promise<TransactionWithCategory[]> {
+export async function loadTransactions(filter?: TransactionFilter) {
   const where: string[] = ['1=1'];
   const params: (string | number)[] = [];
   if (filter?.type) { where.push('tx.type = ?'); params.push(filter.type); }
@@ -60,10 +67,22 @@ export async function listTransactions(
   if (filter?.from != null) { where.push('tx.spent_at >= ?'); params.push(filter.from); }
   if (filter?.to != null) { where.push('tx.spent_at <= ?'); params.push(filter.to); }
 
-  return getDb().getAllAsync<TransactionWithCategory>(
-    `${SELECT_FULL} WHERE ${where.join(' AND ')} ORDER BY tx.spent_at DESC`,
-    params
-  );
+  const db = getDb();
+  const [transactions, { rows, unresolved }] = await Promise.all([
+    db.getAllAsync<TransactionWithCategory>(
+      `${SELECT_FULL} WHERE ${where.join(' AND ')} ORDER BY tx.spent_at DESC`, params
+    ),
+    readFundLedger(db, filter),
+  ]);
+  if (rows.length) {
+    transactions.push(...rows);
+    transactions.sort((a, b) => b.spent_at - a.spent_at || b.created_at - a.created_at);
+  }
+  return { transactions, unresolved };
+}
+
+export async function listTransactions(filter?: TransactionFilter) {
+  return (await loadTransactions(filter)).transactions;
 }
 
 export async function getTransaction(id: string): Promise<TransactionWithCategory | null> {
@@ -173,7 +192,11 @@ export async function repriceTransactions(
          WHERE currency = ?`,
         [rate, rate, currency]
       );
-      changed = Math.max(changed, home.changes);
+      const funds = await db.runAsync(
+        `UPDATE fund_entries SET rate_home = ?, home_currency = ?
+         WHERE fund_id IN (SELECT id FROM funds WHERE currency = ?)`, [rate, base, currency]
+      );
+      changed = Math.max(changed, home.changes) + funds.changes;
     }
     return changed;
   });

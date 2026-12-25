@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { categoryLabel } from '../lib/category';
 import { formatAmount } from '../lib/currencies';
-import { formatDay } from '../lib/date';
+import { formatDay, startOfDay } from '../lib/date';
 import type { TransactionWithCategory } from '../repositories/transactionsRepo';
 import { compareSpending, monthProjection, monthRanges, recurringCandidates, type DateRange } from '../services/spendingInsights';
 import type { SpendingFilter } from '../services/spendingReport';
@@ -15,10 +15,10 @@ function isoDate(timestamp: number) {
 }
 
 type Props = {
-  rows: TransactionWithCategory[]; home: string; filter: SpendingFilter; today: number; month: number;
+  unresolved: { spent_at: number }[]; rows: TransactionWithCategory[]; home: string; filter: SpendingFilter; today: number; month: number;
 };
 
-export function SpendingInsights({ rows, home, filter, today, month }: Props) {
+export function SpendingInsights({ rows, unresolved, home, filter, today, month }: Props) {
   const { t, i18n } = useTranslation();
   const cash = (n: number) => formatAmount(n, home);
   const localMonth = new Date(today).setDate(1) === month;
@@ -26,8 +26,10 @@ export function SpendingInsights({ rows, home, filter, today, month }: Props) {
   const defaults = useMemo(() => monthRanges(month, today), [month, today]);
   const ranges = custom ?? defaults;
   const comparable = ranges.every(range => range.from <= range.through && range.through <= today);
-  const result = useMemo(() => comparable ? compareSpending(rows, home, filter, ranges) : null,
-    [rows, home, filter.sphere, filter.skipTrips, ranges, comparable]);
+  const missingShare = unresolved.some(row => ranges.some(range =>
+    row.spent_at >= range.from && startOfDay(row.spent_at) <= range.through));
+  const result = useMemo(() => comparable && !missingShare ? compareSpending(rows, home, filter, ranges) : null,
+    [rows, home, filter.sphere, filter.skipTrips, ranges, comparable, missingShare]);
   const forecast = useMemo(() => localMonth && !custom ? monthProjection(
     rows.filter(row => (!filter.skipTrips || !row.trip_id) && (!filter.sphere || filter.sphere === row.sphere_id)),
     home, today) : null, [rows, home, today, localMonth, filter.sphere, filter.skipTrips, custom]);
@@ -59,7 +61,7 @@ export function SpendingInsights({ rows, home, filter, today, month }: Props) {
           }} />
       </label>)}
     </fieldset>)}
-    {!result ? <p role="status">{t('insights.invalid')}</p> : result.status === 'ok' ? <>
+    {missingShare ? <p role="status">{t('payment.missing')}</p> : !result ? <p role="status">{t('insights.invalid')}</p> : result.status === 'ok' ? <>
       <div className="insight-totals">
         {ranges.map((range, i) => <div key={i}>
           <small>{rangeLabel(range)}</small>

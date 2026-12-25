@@ -44,13 +44,17 @@ export default function FundsScreen() {
               </View>
               {item.goal != null ? (
                 <>
-                  <ProgressBar progress={stats.own / item.goal} />
+                  <ProgressBar progress={item.goal > 0 ? stats.own / item.goal : 0} />
                   <Text style={styles.meta}>
                     {t('funds.myGoal')}: {formatAmount(stats.own, item.currency)} /{' '}
                     {formatAmount(item.goal, item.currency)}
                   </Text>
                 </>
-              ) : null}
+              ) : <Text style={styles.meta}>{t('fundReport.personalProgress')}: {formatAmount(stats.own, item.currency)}</Text>}
+              <Text style={styles.meta}>{t('funds.contributions')}: {formatAmount(stats.deposited, item.currency)}</Text>
+              <Text style={styles.meta}>{t('funds.spent')}: {formatAmount(stats.spent, item.currency)}</Text>
+              <Text style={styles.meta}>{t('fundReport.returned')}: {formatAmount(stats.returned, item.currency)}</Text>
+              {stats.unresolvedCount > 0 && <Text style={styles.meta}>{t('fundReport.unresolvedTitle')} · {stats.unresolvedCount}</Text>}
             </Pressable>
           );
         }}

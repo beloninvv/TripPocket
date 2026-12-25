@@ -1,3 +1,4 @@
+import { listTransactions } from '../repositories/transactionsRepo';
 import { getDb } from '../db';
 import i18n from '../i18n';
 import { categoryLabel } from '../lib/category';
@@ -22,29 +23,11 @@ function csvCell(value: string | number | null): string {
   return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-type CsvRow = TransactionRow & {
-  category_name: string;
-  category_is_default: number;
-  sphere_name: string | null;
-  trip_name: string | null;
-};
-
 export async function buildCsv(): Promise<string> {
-  const rows = await getDb().getAllAsync<CsvRow>(`
-    SELECT tx.*,
-           c.name AS category_name, c.is_default AS category_is_default,
-           s.name AS sphere_name,
-           t.name AS trip_name
-    FROM transactions tx
-    JOIN categories c ON c.id = tx.category_id
-    LEFT JOIN spheres s ON s.id = tx.sphere_id
-    LEFT JOIN trips t ON t.id = tx.trip_id
-    ORDER BY tx.spent_at DESC
-  `);
-
+  const rows = await listTransactions({ journal: true });
   const header = [
     'date', 'type', 'sphere', 'trip', 'category', 'amount', 'currency',
-    'amount_home', 'note', 'one_time',
+    'amount_home', 'note', 'one_time', 'fund', 'fund_operation', 'personal_amount', 'personal_amount_home',
   ].join(',');
 
   const lines = rows.map((r) => {
@@ -54,15 +37,20 @@ export async function buildCsv(): Promise<string> {
     );
     return [
       csvCell(new Date(r.spent_at).toISOString()),
-      csvCell(r.type),
+      csvCell(r.fund_operation && r.fund_operation !== 'purchase' ? 'transfer' : r.type),
       csvCell(r.sphere_name),
-      csvCell(r.trip_name),
+      csvCell(r.trip_name ?? null),
       csvCell(category),
       csvCell(r.amount),
       csvCell(r.currency),
       csvCell(r.amount_home),
       csvCell(r.note),
       csvCell(r.one_time),
+      csvCell(r.fund_id ? category : null),
+      csvCell(r.fund_operation ?? null),
+      csvCell(r.fund_operation ? r.fund_share ?? null : r.amount),
+      csvCell(!r.fund_operation ? r.amount_home : r.fund_share != null && r.rate_home != null
+        ? r.fund_share * r.rate_home : null),
     ].join(',');
   });
 

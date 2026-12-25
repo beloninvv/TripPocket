@@ -16,6 +16,7 @@ type Field = {
   kind: FieldKind;
   /** Currency-like fields are normalized to uppercase ISO codes. */
   currency?: boolean;
+  optional?: boolean;
   /** Allows an empty string (settings may legitimately store `''`). */
   allowEmpty?: boolean;
 };
@@ -137,6 +138,10 @@ export const ENTITY_MAPPINGS: Record<SyncEntity, EntityMapping> = {
       { column: 'type', wire: 'type', kind: 'string' },
       { column: 'amount', wire: 'amount', kind: 'decimal' },
       { column: 'source', wire: 'source', kind: 'nullable-string' },
+      { column: 'personal_amount', wire: 'personal_amount', kind: 'nullable-decimal', optional: true },
+      { column: 'is_return', wire: 'is_return', kind: 'flag', optional: true },
+      { column: 'rate_home', wire: 'rate_home', kind: 'nullable-decimal', optional: true },
+      { column: 'home_currency', wire: 'home_currency', kind: 'nullable-string', currency: true, optional: true },
       { column: 'note', wire: 'note', kind: 'nullable-string' },
       { column: 'spent_at', wire: 'spent_at', kind: 'timestamp' },
       { column: 'created_at', wire: 'created_at', kind: 'timestamp' },
@@ -235,6 +240,10 @@ export function rowToWireData(
   const data: JsonObject = {};
   for (const field of mapping.fields) {
     const local = row[field.column];
+    if (field.optional && field.kind === 'flag' && local != null && local !== 0 && local !== 1) {
+      throw new Error(`${entity}.${field.wire} must be 0 or 1`);
+    }
+    if (field.optional && (local == null || (field.kind === 'flag' && local === 0))) continue;
     switch (field.kind) {
       case 'string': {
         if (local === null || local === undefined) throw new Error(`${entity}.${field.wire} is required`);
@@ -303,6 +312,7 @@ export function rowToWireData(
 
 function wireFieldValue(field: Field, data: JsonObject): SqlValue {
   const value = data[field.wire];
+  if (field.optional && value === undefined) return field.kind === 'flag' ? 0 : null;
   switch (field.kind) {
     case 'string':
       if (typeof value !== 'string' || (value.length === 0 && !field.allowEmpty)) {

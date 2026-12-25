@@ -326,6 +326,21 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 9,
+    up: async (db) => {
+      await db.execAsync(`
+        ALTER TABLE fund_entries ADD COLUMN personal_amount REAL
+          CHECK (personal_amount IS NULL OR (type = 'expense' AND personal_amount >= 0 AND personal_amount <= amount));
+        ALTER TABLE fund_entries ADD COLUMN is_return INTEGER NOT NULL DEFAULT 0
+          CHECK (is_return IN (0, 1) AND (is_return = 0 OR (type = 'expense' AND source IS NOT NULL AND source = 'me' AND personal_amount IS NULL)));
+        ALTER TABLE fund_entries ADD COLUMN rate_home REAL CHECK (rate_home IS NULL OR rate_home > 0);
+        ALTER TABLE fund_entries ADD COLUMN home_currency TEXT
+          CHECK ((home_currency IS NULL AND rate_home IS NULL) OR
+                 (home_currency IS NOT NULL AND home_currency GLOB '[A-Z][A-Z][A-Z]' AND length(home_currency) = 3 AND rate_home IS NOT NULL));
+      `);
+    },
+  },
 ];
 
 /** Категории сферы «Путешествия» (сеются и мигацией, и конвертером эксельки). */

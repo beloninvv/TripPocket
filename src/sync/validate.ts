@@ -1,4 +1,4 @@
-import { isPlainDecimal } from './decimal';
+import { comparePlainDecimals, isPlainDecimal } from './decimal';
 import { SyncProtocolError } from './errors';
 import { SETTINGS_KEYS, SYNC_ENTITIES, type JsonObject, type SettingKey, type SyncEntity } from './types';
 
@@ -34,9 +34,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function assertExactKeys(
   data: Record<string, unknown>,
   keys: readonly string[],
-  label: string
+  label: string,
+  optional: readonly string[] = []
 ): void {
-  const expected = new Set(keys);
+  const expected = new Set([...keys, ...optional]);
   for (const key of Object.keys(data)) {
     if (!expected.has(key)) fail(`${label} contains an unknown field: ${key}`);
   }
@@ -346,7 +347,8 @@ export function validateEntityData(
       assertExactKeys(
         data,
         ['fund_id', 'type', 'amount', 'source', 'note', 'spent_at', 'created_at'],
-        'fund_entries'
+        'fund_entries',
+        ['personal_amount', 'is_return', 'rate_home', 'home_currency']
       );
       assertId(data.fund_id, 'fund_entries.fund_id');
       assertEnum(data.type, 'fund_entries.type', ['deposit', 'expense'] as const);
@@ -365,6 +367,22 @@ export function validateEntityData(
       });
       assertTimestamp(data.spent_at, 'fund_entries.spent_at');
       assertTimestamp(data.created_at, 'fund_entries.created_at');
+      if (data.personal_amount != null) {
+        assertDecimal(data.personal_amount, 'fund_entries.personal_amount');
+        if (data.type !== 'expense' || comparePlainDecimals(data.personal_amount as string, '0') < 0 ||
+            comparePlainDecimals(data.personal_amount as string, data.amount as string) > 0) fail('Invalid fund personal amount');
+      }
+      if (data.is_return !== undefined) assertFlag(data.is_return, 'fund_entries.is_return');
+      if (data.is_return === true && (data.type !== 'expense' || data.source !== 'me' || data.personal_amount != null)) {
+        fail('Invalid fund return');
+      }
+      if ((data.rate_home != null) !== (data.home_currency != null)) fail('Incomplete fund home conversion');
+      if (data.rate_home != null) {
+        assertDecimal(data.rate_home, 'fund_entries.rate_home');
+        if (comparePlainDecimals(data.rate_home as string, '0') <= 0) fail('Invalid fund home rate');
+        assertCurrency(data.home_currency, 'fund_entries.home_currency');
+      }
+
       break;
     case 'settings': {
       assertExactKeys(data, ['value'], 'settings');
