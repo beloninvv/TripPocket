@@ -6,7 +6,7 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { useColorScheme } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
 
 import { Colors, darkColors, lightColors } from './index';
 import { getSetting, setSetting } from '../repositories/settingsRepo';
@@ -14,6 +14,18 @@ import {
   assertWriteIdentity,
   captureWriteIdentity,
 } from '../services/accountGuard';
+
+const webLight: Colors = {
+  ...lightColors, background: '#FBFAF8', surface: '#F6F4F7', surfaceAlt: '#EFEDF2',
+  border: '#E4E0E8', text: '#1F1D29', textMuted: '#656371', textFaint: '#767180',
+  primary: '#674AB1', primaryMuted: '#EBE5F8', success: '#146A4E',
+};
+
+const webDark: Colors = {
+  ...darkColors, background: '#16171E', surface: '#20212B', surfaceAlt: '#24252F',
+  border: '#343540', text: '#F4F3FA', textMuted: '#AAAAB8', textFaint: '#9695A5',
+  primary: '#C5B5FF', primaryMuted: '#352F49', onPrimary: '#201E2C', success: '#99DFBF',
+};
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -60,7 +72,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }
 
   const isDark = mode === 'system' ? system === 'dark' : mode === 'dark';
-  const colors = isDark ? darkColors : lightColors;
+  const colors = Platform.OS === 'web'
+    ? (isDark ? webDark : webLight)
+    : (isDark ? darkColors : lightColors);
 
   const value = useMemo(
     () => ({ colors, mode, isDark, setMode }),

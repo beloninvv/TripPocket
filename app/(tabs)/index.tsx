@@ -13,6 +13,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { WebEntryForm } from '../../src/components/WebEntryForm';
 import { Button } from '../../src/components/Button';
 import { CategoryPicker } from '../../src/components/CategoryPicker';
 import { CurrencyPicker } from '../../src/components/CurrencyPicker';
@@ -50,7 +51,7 @@ export default function AddTransactionScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { trip } = useActiveTrip();
+  const { trip, loading: loadingTrip } = useActiveTrip();
   const { categories } = useCategories();
   const { spheres } = useSpheres();
   const { templates } = useTemplates();
@@ -61,7 +62,13 @@ export default function AddTransactionScreen() {
   const [home, setHome] = useState('RUB');
   const [sphereId, setSphereId] = useState<string | null>(null);
   const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [inTrip, setInTrip] = useState(false);
+  const [nativeInTrip, setInTrip] = useState(false);
+  // A web draft can only opt into the specific trip that was shown to the user.
+  const [linked, setLinked] = useState<{ id: string; sphere: string | null } | null>(null);
+  const webTrip = type === 'expense' && linked && linked.id === trip?.id ? linked : null;
+  const inTrip = Platform.OS === 'web' ? !!webTrip : nativeInTrip;
+  const selectedSphere = webTrip ? webTrip.sphere : sphereId;
+  useEffect(() => { setLinked(null); }, [trip?.id]);
   const [note, setNote] = useState('');
   const [spentAt, setSpentAt] = useState<number | null>(null); // null = «Сейчас»
   const [saving, setSaving] = useState(false);
@@ -96,7 +103,7 @@ export default function AddTransactionScreen() {
   // Стартовая сфера: в поездке — «Путешествия», иначе последняя использованная
   useEffect(() => {
     if (sphereTouched.current || spheres.length === 0) return;
-    if (inTrip) {
+    if (nativeInTrip) {
       const travel = spheres.find((s) => s.id === TRAVEL_SPHERE_ID);
       if (travel) {
         setSphereId(travel.id);
@@ -108,12 +115,12 @@ export default function AddTransactionScreen() {
       const found = spheres.find((s) => s.id === last);
       setSphereId(found?.id ?? spheres[0].id);
     });
-  }, [spheres, inTrip]);
+  }, [spheres, nativeInTrip]);
 
   // Тумблер поездки: последний выбор пользователя, иначе — включён,
   // если сегодня внутри дат поездки
   useEffect(() => {
-    if (tripTouched.current) return;
+    if (Platform.OS === 'web' || tripTouched.current) return;
     if (!trip) {
       setInTrip(false);
       return;
@@ -158,9 +165,9 @@ export default function AddTransactionScreen() {
   const visibleCategories = useMemo(() => {
     if (type === 'income') return categories.filter((c) => c.kind === 'income');
     return categories.filter(
-      (c) => c.kind === 'expense' && (c.sphere_id == null || c.sphere_id === sphereId)
+      (c) => c.kind === 'expense' && (c.sphere_id == null || c.sphere_id === selectedSphere)
     );
-  }, [categories, type, sphereId]);
+  }, [categories, type, selectedSphere]);
 
   // Выбранная категория могла пропасть при смене типа/сферы
   useEffect(() => {
@@ -249,7 +256,7 @@ export default function AddTransactionScreen() {
         amount: amountValue,
         currency,
         categoryId,
-        sphereId: isExpense ? sphereId : null,
+        sphereId: isExpense ? selectedSphere : null,
         tripId: useTrip && trip ? trip.id : null,
         amountHome: homeConv.amountBase,
         rateHome: homeConv.rate,
@@ -262,13 +269,16 @@ export default function AddTransactionScreen() {
       setSetting('last_currency', currency).catch(() => {});
       if (isExpense) {
         setSetting('last_category', categoryId).catch(() => {});
-        if (trip) setSetting('last_in_trip', useTrip ? '1' : '0').catch(() => {});
+        if (trip && Platform.OS !== 'web') {
+          setSetting('last_in_trip', useTrip ? '1' : '0').catch(() => {});
+        }
       }
       reloadMonth();
-      // Сброс для следующей записи; категорию/валюту/сферу/поездку сохраняем
+      // Привязка в PWA действует на одну покупку. В Expo Go сохраняем прошлый выбор.
       setAmount('');
       setNote('');
       setSpentAt(null);
+      setLinked(null);
       setSavedFlash(true);
       if (flashTimer.current) clearTimeout(flashTimer.current);
       flashTimer.current = setTimeout(() => setSavedFlash(false), 1800);
@@ -281,6 +291,48 @@ export default function AddTransactionScreen() {
     } finally {
       setSaving(false);
     }
+  }
+
+  if (Platform.OS === 'web') {
+    return (
+      <WebEntryForm
+        type={type}
+        onType={(next) => {
+          if (next === 'income') setLinked(null);
+          setType(next);
+        }}
+        amount={amount}
+        onAmount={setAmount}
+        currency={currency}
+        onCurrency={pickCurrency}
+        calculation={showPreview ? formatAmount(amountValue!, currency) : null}
+        conversion={homePreview != null ? formatAmount(homePreview, home) : null}
+        today={formatAmount(todaySpent, home)}
+        month={formatAmount(monthSpent, home)}
+        spheres={spheres}
+        sphereId={selectedSphere}
+        onSphere={(id) => webTrip ? setLinked({ ...webTrip, sphere: id }) : pickSphere(id)}
+        trip={trip}
+        inTrip={inTrip}
+        onTrip={() => setLinked(trip && !webTrip ? {
+          id: trip.id,
+          sphere: spheres.find((s) => s.id === TRAVEL_SPHERE_ID)?.id ?? sphereId,
+        } : null)}
+        templates={templates}
+        onTemplate={applyTemplate}
+        note={note}
+        onNote={setNote}
+        spentAt={spentAt}
+        onDate={setSpentAt}
+        saving={saving}
+        canSave={canSave && !!currency && !(webTrip && loadingTrip)
+          && visibleCategories.some((c) => c.id === categoryId)}
+        saved={savedFlash}
+        onSave={onSave}
+      >
+        <CategoryPicker categories={visibleCategories} value={categoryId} onChange={pickCategory} />
+      </WebEntryForm>
+    );
   }
 
   return (
