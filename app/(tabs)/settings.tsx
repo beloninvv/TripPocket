@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -236,7 +236,7 @@ export default function SettingsScreen() {
             {importMessage}
           </Text>
         ) : null}
-        <Text style={styles.footer}>TripPocket · сборка 20</Text>
+        {Platform.OS !== 'web' && <Text style={styles.footer}>TripPocket · сборка 20</Text>}
       </ScrollView>
     </Screen>
   );
@@ -298,10 +298,13 @@ function ActionRow({
 }
 
 const makeStyles = (colors: Colors) => StyleSheet.create({
-  body: { padding: spacing.lg, gap: spacing.xl },
+  body: {
+    padding: spacing.lg, gap: spacing.xl,
+    ...(Platform.OS === 'web' ? { maxWidth: 560, width: '100%', alignSelf: 'center' } as const : {}),
+  },
   section: { gap: spacing.sm },
   label: { fontSize: fontSize.sm, color: colors.textMuted },
-  chipRow: { flexDirection: 'row', gap: spacing.sm },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   chip: {
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,

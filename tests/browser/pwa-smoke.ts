@@ -8,6 +8,7 @@
  *
  * Run `npm run build:web:pilot` first, then `npm run test:web:e2e`.
  */
+import type { BackupV2 } from '../../src/services/backupImport';
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -411,6 +412,11 @@ async function main(): Promise<void> {
     await tab(page, 'Журнал').click();
     await page.getByText('Browser smoke').waitFor({ timeout: 30_000 });
     await page.screenshot({ path: path.join(ARTIFACTS, '02-journal.png') });
+    const journal = page.locator('.tp-journal');
+    await journal.getByRole('searchbox').fill('missing text');
+    await journal.getByText('Ничего не найдено').waitFor();
+    await journal.getByRole('button', { name: 'Очистить поиск' }).click();
+    await journal.getByText('Browser smoke').waitFor();
 
     console.log('2b. editing the transaction and checking the other tabs render');
     await page.getByText('Browser smoke').click();
@@ -422,7 +428,25 @@ async function main(): Promise<void> {
     await tab(page, 'Журнал').click();
     await page.getByText(/130/).first().waitFor({ timeout: 30_000 });
     await tab(page, 'Обзор').click();
-    await page.getByText('Расходы', { exact: true }).waitFor({ timeout: 30_000 });
+    const report = page.locator('.report');
+    const total = page.getByTestId('report-total');
+    await total.filter({ hasText: '130 ₽' }).waitFor({ timeout: 30_000 });
+    await report.getByRole('button', { name: '7 дней' }).click();
+    assert.equal(await report.locator('.report-bars').first().getByRole('button').count(), 7);
+    await report.locator('.report-bars').first().getByRole('button').last().click();
+    await report.locator('.report-entries').getByText(/Browser smoke/).waitFor();
+    const barArea = await report.locator('.report-bars').first().boundingBox();
+    assert.ok(barArea);
+    await page.mouse.move(barArea.x + 7, barArea.y + 24);
+    await page.mouse.down();
+    await page.mouse.move(barArea.x + barArea.width / 2, barArea.y + 24, { steps: 6 });
+    await page.mouse.up();
+    assert.equal(await report.locator('.report-bars').first().getByRole('button').nth(3).getAttribute('aria-pressed'), 'true');
+    await report.getByRole('button', { name: 'Сегодня' }).click();
+    assert.equal(await report.locator('.report-bars').count(), 0);
+    await report.getByRole('button', { name: 'Месяц' }).click();
+    await report.getByText('Итоги месяца').waitFor();
+    await report.getByRole('button', { name: '30 дней' }).click();
     await page.screenshot({ path: path.join(ARTIFACTS, '07-overview.png') });
     await tab(page, 'Поездки').click();
     await page.getByText('Поездок нет — создай первую', { exact: true }).waitFor({ timeout: 30_000 });
@@ -431,6 +455,7 @@ async function main(): Promise<void> {
 
     console.log('2b-extra. creating, editing and deleting a trip and a funded savings fund');
     await tab(page, 'Поездки').click();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'trips-empty.png') });
     await page.getByRole('button', { name: 'Новая поездка', exact: true }).click();
     await page.getByPlaceholder('Например, Аргентина 2026').fill('Browser trip');
     await page.getByText('Создать', { exact: true }).filter({ visible: true }).click();
@@ -452,6 +477,19 @@ async function main(): Promise<void> {
     assert.equal(await sphereSelect.inputValue(), ordinary);
     await tab(page, 'Журнал').click();
     await page.getByText(/✈.*Trip entry/).waitFor();
+    await tab(page, 'Поездки').click();
+    await page.locator('.tp-trip-numbers').getByText('85 ₽').waitFor();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'postcard.png') });
+    await page.getByRole('button', { name: 'Обзор поездки' }).click();
+    await report.locator('.report-amount').filter({ hasText: '85 ₽' }).waitFor();
+    await report.getByLabel('Кошелёк или поездка').selectOption('');
+    await total.filter({ hasText: '215 ₽' }).waitFor();
+    await report.getByRole('button', { name: 'Фильтры' }).click();
+    await report.getByText('Без поездок', { exact: true }).click();
+    await total.filter({ hasText: '130 ₽' }).waitFor();
+    await report.locator('.report-section').filter({ hasText: 'Движение денег' }).getByText('215 ₽', { exact: true }).waitFor();
+    await report.getByRole('checkbox').uncheck();
+    await total.filter({ hasText: '215 ₽' }).waitFor();
     await tab(page, 'Настройки').click();
     const tripExport = page.waitForEvent('download');
     await page.getByText('Экспорт данных (JSON)', { exact: true }).click();
@@ -476,9 +514,13 @@ async function main(): Promise<void> {
     await page.getByText('Поездок нет — создай первую', { exact: true }).waitFor();
 
     await tab(page, 'Копилки').click();
+    await page.getByRole('alert').waitFor({ state: 'hidden' });
+    await page.screenshot({ path: path.join(ARTIFACTS, 'funds-empty.png') });
     await page.getByRole('button', { name: 'Новая копилка', exact: true }).click();
     await page.getByPlaceholder('Например, Свадьба').fill('Browser fund');
     await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
+    await page.getByText('Browser fund', { exact: true }).waitFor();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'fund-card.png') });
     await page.getByText('Browser fund', { exact: true }).click();
     await page.getByText('Отложить', { exact: true }).click();
     await page.locator('input[placeholder="0"]:visible').fill('500');
@@ -755,6 +797,47 @@ async function main(): Promise<void> {
       throw new Error(`icon-only tabs lost their accessible names: ${JSON.stringify(ariaLabels)}`);
     }
     await page.screenshot({ path: path.join(ARTIFACTS, '06-narrow-320.png') });
+
+    if (!process.env.PWA_IMPORT_FILE) {
+      console.log('6b. testing reports, narrow layout and themes with synthetic wallet history');
+      const sample = backup as BackupV2;
+      const categories = sample.categories.filter(c => c.kind === 'expense').slice(0, 6);
+      const prices = [450, 870, 240, 1650, 3270, 280, 980, 710, 160, 2050, 1330, 410, 70];
+      const seed = sample.transactions[0];
+      sample.transactions = Array.from({ length: 60 }, (_, i) => {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        const price = prices[i % prices.length]!;
+        return { ...seed, id: crypto.randomUUID(), spent_at: d.getTime(), note: null,
+          category_id: categories[i % categories.length]!.id, amount_home: price, amount: price };
+      });
+      await tab(page, 'Настройки').click();
+      const choosing = page.waitForEvent('filechooser');
+      await page.getByText('Импорт из бэкапа', { exact: true }).click();
+      await (await choosing).setFiles({ name: 'history.json', mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(sample)) });
+      await page.getByTestId('backup-import-status').filter({ hasText: /Импортировано/ }).waitFor();
+      await tab(page, 'Обзор').click();
+      await report.getByText('Что изменилось').waitFor();
+      const sum = sample.transactions.slice(0, 30).reduce((n, tx) => n + tx.amount, 0);
+      assert.equal(Number((await total.innerText()).replace(/[^0-9]/g, '')), sum);
+      assert.ok(await report.evaluate(node => node.scrollWidth <= node.clientWidth));
+      await page.getByRole('alert').waitFor({ state: 'hidden' });
+      await page.screenshot({ path: path.join(ARTIFACTS, 'report-320.png') });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForFunction(() => document.querySelectorAll('[role=tab]')[0]?.getBoundingClientRect().top > 750);
+      await page.screenshot({ path: path.join(ARTIFACTS, 'report-light.png'), animations: 'disabled' });
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.report')!).colorScheme === 'dark');
+      await page.screenshot({ path: path.join(ARTIFACTS, 'report-dark.png'), animations: 'disabled' });
+      await report.getByRole('button', { name: 'По сферам' }).click();
+      await report.locator('.report-item').first().click();
+      await report.locator('.report-entries button').first().waitFor();
+      await tab(page, 'Журнал').click();
+      await journal.locator('.journal-record').first().waitFor({ state: 'visible' });
+      await page.screenshot({ path: path.join(ARTIFACTS, 'journal-dark.png'), animations: 'disabled' });
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
 
     // Optional private fixture, passed by path and never copied into public/
     // or committed. It touches only this disposable test account/database.

@@ -5,6 +5,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
 import '../src/i18n';
+import { WalletStyles } from '../src/components/WalletUI';
 import { WebPilotStatus } from '../src/components/WebPilotStatus';
 import { ToastHost } from '../src/components/ToastHost';
 import { DatabaseProvider } from '../src/providers/DatabaseProvider';
@@ -16,6 +17,7 @@ function ThemedApp() {
   return (
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
+      {Platform.OS === 'web' && <WalletStyles />}
       <WebPilotStatus />
       <ToastHost />
       <Stack

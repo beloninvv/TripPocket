@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { WebJournal } from '../../src/components/WebJournal';
 import { Screen } from '../../src/components/Screen';
 import { TextField } from '../../src/components/TextField';
 import { useSpheres, useTransactions } from '../../src/hooks/data';
@@ -38,14 +39,16 @@ export default function JournalScreen() {
 
   const [month, setMonth] = useState(() => startOfMonth(Date.now()));
   const [home, setHome] = useState('RUB');
-  useEffect(() => {
-    getSetting('base_currency').then((c) => c && setHome(c));
-  }, []);
+  useFocusEffect(useCallback(() => {
+    let open = true;
+    getSetting('base_currency').then(code => { if (open && code) setHome(code); });
+    return () => { open = false; };
+  }, []));
   const [typeFilter, setTypeFilter] = useState<TransactionType | null>(null);
   const [sphereFilter, setSphereFilter] = useState<string | null>(null);
   const [query, setQuery] = useState('');
 
-  const { transactions, reload } = useTransactions({
+  const { transactions, reload, loading } = useTransactions({
     from: month,
     to: endOfMonth(month),
     type: typeFilter ?? undefined,
@@ -67,6 +70,7 @@ export default function JournalScreen() {
   const isCurrentMonth = month === startOfMonth(Date.now());
 
   async function confirmDelete(tx: TransactionWithCategory) {
+    const identity = captureWriteIdentity();
     const ok = await confirmAction({
       message: t('expenses.deleteConfirm'),
       confirmLabel: t('common.delete'),
@@ -74,7 +78,6 @@ export default function JournalScreen() {
       destructive: true,
     });
     if (!ok) return;
-    const identity = captureWriteIdentity();
     try {
       assertWriteIdentity(identity);
       await deleteTransaction(tx.id);
@@ -83,6 +86,25 @@ export default function JournalScreen() {
       notify(t('common.error'), error instanceof Error ? error.message : String(error));
     }
   }
+
+  if (Platform.OS === 'web') return <WebJournal
+    month={month}
+    onMonth={setMonth}
+    home={home}
+    transactions={visible}
+    loading={loading}
+    spheres={spheres}
+    typeFilter={typeFilter}
+    sphereFilter={sphereFilter}
+    query={query}
+    onQuery={setQuery}
+    onTypeFilter={(type) => { setTypeFilter(type); setSphereFilter(null); }}
+    onSphereFilter={(sphere) => { setSphereFilter(sphere); setTypeFilter(sphere ? 'expense' : null); }}
+    onReset={() => { setTypeFilter(null); setSphereFilter(null); setQuery(''); }}
+    onEdit={(id) => router.push(`/transaction/${id}`)}
+    onDelete={confirmDelete}
+    onAdd={() => router.push('/')}
+  />;
 
   return (
     <Screen title={t('expenses.title')}>

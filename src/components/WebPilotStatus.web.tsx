@@ -70,7 +70,7 @@ export function WebPilotStatus() {
   if (status !== 'error' && pathname !== '/settings') return null;
   return (
     <View style={[styles.banner, { backgroundColor: colors.primaryMuted }]}>
-      <Text style={[styles.text, { color: colors.text }]}>{t('webPilot.label')}</Text>
+      {status !== 'ready' && <Text style={[styles.text, { color: colors.text }]}>{t('webPilot.label')}</Text>}
       <Text accessibilityLiveRegion="polite" style={[styles.text, { color: status === 'error' ? colors.danger : colors.textMuted }]}>
         {t(`webPilot.${status}`)}
       </Text>
