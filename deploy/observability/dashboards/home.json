@@ -3,7 +3,7 @@
   "uid": "home-server",
   "timezone": "Europe/Moscow",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {
     "from": "now-1h",
@@ -384,6 +384,10 @@
                 "1": {
                   "text": "OK",
                   "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ ДАННЫХ",
+                  "color": "orange"
                 }
               }
             }
@@ -424,7 +428,7 @@
           },
           "refId": "A",
           "legendFormat": "Сбор данных",
-          "expr": "(up{job=\"home\"}) and on() (up{job=\"home\"} == 1) or on() vector(0)",
+          "expr": "(up{job=\"home\"} and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
         }
@@ -463,6 +467,10 @@
                 "1": {
                   "text": "OK",
                   "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ ДАННЫХ",
+                  "color": "orange"
                 }
               }
             }
@@ -503,7 +511,7 @@
           },
           "refId": "A",
           "legendFormat": "Ubuntu",
-          "expr": "(home_monitor_fresh * on() home_check{name=\"filter\"} * on() home_check{name=\"time\"}) and on() (up{job=\"home\"} == 1) or on() vector(0)",
+          "expr": "((home_monitor_fresh * on() home_check{name=\"filter\"} * on() home_check{name=\"time\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
         }
@@ -542,6 +550,10 @@
                 "1": {
                   "text": "OK",
                   "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ ДАННЫХ",
+                  "color": "orange"
                 }
               }
             }
@@ -582,7 +594,7 @@
           },
           "refId": "A",
           "legendFormat": "API",
-          "expr": "(home_check{name=\"api\"}) and on() (up{job=\"home\"} == 1) or on() vector(0)",
+          "expr": "((home_check{name=\"api\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
         }
@@ -621,6 +633,10 @@
                 "1": {
                   "text": "OK",
                   "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ ДАННЫХ",
+                  "color": "orange"
                 }
               }
             }
@@ -661,7 +677,7 @@
           },
           "refId": "A",
           "legendFormat": "PostgreSQL",
-          "expr": "(home_check{name=\"postgres\"}) and on() (up{job=\"home\"} == 1) or on() vector(0)",
+          "expr": "((home_check{name=\"postgres\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
         }
@@ -700,6 +716,10 @@
                 "1": {
                   "text": "OK",
                   "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ ДАННЫХ",
+                  "color": "orange"
                 }
               }
             }
@@ -740,7 +760,7 @@
           },
           "refId": "A",
           "legendFormat": "PWA · HTTPS",
-          "expr": "(home_https_up) and on() (up{job=\"home\"} == 1) or on() vector(0)",
+          "expr": "((home_https_up) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
         }
@@ -779,6 +799,10 @@
                 "1": {
                   "text": "OK",
                   "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ ДАННЫХ",
+                  "color": "orange"
                 }
               }
             }
@@ -819,7 +843,7 @@
           },
           "refId": "A",
           "legendFormat": "Копирование",
-          "expr": "(home_check{name=\"timer\"} * on() home_check{name=\"backup\"}) and on() (up{job=\"home\"} == 1) or on() vector(0)",
+          "expr": "((home_check{name=\"timer\"} * on() home_check{name=\"backup\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
         }
