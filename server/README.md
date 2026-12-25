@@ -500,6 +500,15 @@ and does not replace, the PostgreSQL per-email and global delivery budgets.
   commit-ordered changes) and `sync_operations` (durable idempotency). All four
   use forced RLS and the same composite owner policy. The runtime role may
   insert and read journal/idempotency rows but cannot delete or rewrite them.
+- `007_sync_protection.sql` prepares optional encrypted storage. Applying SQL
+  alone leaves the current mode unchanged. After offline conversion, payloads
+  live only in encrypted sync records and journal entries. Tenant-scoped
+  edges enforce dependencies and a separate key file is required to start.
+  The restore script runs `dist/cli/verify-sync.js` on protected snapshots.
+  This read-only check validates the entire history, current payloads and
+  relationships before declaring the restore successful. The readiness check
+  alone does not read all wallets.
+  See the [migration and recovery procedure](../docs/financial-encryption.md).
 - Business tables use composite primary keys and composite foreign keys that
   include `owner_id`, preventing cross-owner links while allowing IDs such as
   `sphere_travel` to repeat per owner.
@@ -518,6 +527,7 @@ npm run typecheck          # strict TypeScript check
 npm test                   # unit tests, no database needed
 npm run build              # compile to dist/
 npm run test:integration   # PostgreSQL integration tests
+npm run test:protected-restore # isolated Docker check, key rotation and pg_restore
 npm run test:all           # unit + integration
 npm run db:migrate         # apply migrations with the migration role
 npm run admin -- invite list

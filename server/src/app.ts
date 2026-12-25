@@ -21,6 +21,7 @@ import { registerHealthRoutes } from './routes/health.js';
 import { registerOtpRoutes } from './routes/otp.js';
 import { registerSessionRoutes } from './routes/sessions.js';
 import { registerSyncRoutes } from './routes/sync.js';
+import { assertStorageMode, readWrappingKey } from './sync/protection.js';
 import { SyncGuard } from './sync/guard.js';
 
 export type BuildAppOptions = {
@@ -60,6 +61,8 @@ function notFoundBody(): { error: string } {
 
 export async function buildApp(options: BuildAppOptions): Promise<BuildAppResult> {
   const { env, pool } = options;
+  const key = env.sync.wrappingKeyFile ? readWrappingKey(env.sync.wrappingKeyFile) : null;
+  await assertStorageMode(pool, key);
 
   const mailer = options.mailer ?? (env.smtp ? new SmtpMailer(env.smtp) : null);
   if (!mailer) {
@@ -201,10 +204,10 @@ export async function buildApp(options: BuildAppOptions): Promise<BuildAppResult
   });
 
   registerAuthConfigRoute(app, ctx);
-  registerHealthRoutes(app, ctx);
+  registerHealthRoutes(app, ctx, key);
   registerOtpRoutes(app, ctx);
   registerSessionRoutes(app, ctx);
-  registerSyncRoutes(app, ctx);
+  registerSyncRoutes(app, ctx, key);
 
   // Deny-by-default for the rest of the Better Auth HTTP surface. Only
   // /api/auth/get-session is implemented above.

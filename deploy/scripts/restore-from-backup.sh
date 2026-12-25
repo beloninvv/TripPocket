@@ -57,6 +57,11 @@ if [ "$CONFIRM" != "RESTORE_$TARGET" ]; then
   exit 2
 fi
 
+# Keep psql, Compose and the API on the same plain database identifier.
+case "$TARGET" in
+  *[!a-z0-9_]*|trippocket_restore_) echo "invalid database name" >&2; exit 2 ;;
+esac
+[ "${#TARGET}" -le 63 ] || { echo "database name too long" >&2; exit 2; }
 case "$TARGET" in
   trippocket_restore_* ) ;;
   trippocket )
@@ -108,11 +113,37 @@ echo "step 4/4: verifying ownership, FORCE RLS and grants" >&2
 RESTORE_TARGET_DATABASE="$TARGET" dc --profile restore \
   run --rm restore-verify
 
+# A healthy HTTP process does not prove that historical entries are readable.
+# Apply the key mount only to the API jobs, preserving the LAN/test override.
+protected="$(dc exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d "$TARGET" -tAc \
+  'SELECT EXISTS (SELECT FROM sync_protection)')"
+COMPOSE_EXTRA_FILE="${COMPOSE_EXTRA_FILE:-}"
+restore_api() {
+  if [ "$protected" = t ] && [ "${COMPOSE_EXTRA_FILE##*/}" != compose.protected.yaml ]; then
+    dc -f "$DEPLOY_DIR/compose.protected.yaml" --profile restore run "$@"
+  else
+    dc --profile restore run "$@"
+  fi
+}
+case "$protected" in
+  t)
+    : "${TRIPPOCKET_KEY_PATH:?Protected snapshot requires a separate wrapping key file}"
+    RESTORE_TARGET_DATABASE="$TARGET" restore_api --rm --no-deps --entrypoint node \
+      restore-api dist/cli/verify-sync.js
+    ;;
+  f)
+    if [ -n "${TRIPPOCKET_KEY_PATH:-}" ]; then
+      echo "expected protected data but the snapshot is in legacy format" >&2
+      exit 4
+    fi
+    ;;
+  *) echo "could not determine storage mode" >&2; exit 4 ;;
+esac
+
 if [ "$START_API" -eq 1 ]; then
   container="${COMPOSE_PROJECT_NAME:-trippocket}-restore-api"
   echo "starting a temporary API against $TARGET" >&2
-  RESTORE_TARGET_DATABASE="$TARGET" dc --profile restore \
-    run -d --no-deps --name "$container" restore-api
+  RESTORE_TARGET_DATABASE="$TARGET" restore_api -d --no-deps --name "$container" restore-api
 
   ok=0
   i=0

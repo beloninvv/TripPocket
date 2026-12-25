@@ -1,0 +1,16 @@
+# Optional overlay for converted databases. No wrapping key is exposed to
+# postgres, pg_dump/restic, Caddy, the tunnel, or the ordinary migration job.
+x-protected-api: &protected-api
+  environment:
+    SYNC_WRAPPING_KEY_FILE: /run/trippocket/wrapping.key
+  volumes:
+    - type: bind
+      source: ${TRIPPOCKET_KEY_PATH:?Set an absolute host path to the separate wrapping key}
+      target: /run/trippocket/wrapping.key
+      read_only: true
+      bind:
+        create_host_path: false
+
+services:
+  api: *protected-api
+  restore-api: *protected-api

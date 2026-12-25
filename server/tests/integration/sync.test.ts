@@ -1,3 +1,10 @@
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { verifyStorage } from '../../src/sync/verify.js';
+import { convertStorage } from '../../src/sync/convert.js';
+import { assertStorageMode, StorageProtectionError } from '../../src/sync/protection.js';
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
@@ -117,6 +124,7 @@ const transaction = (categoryId: string, overrides: Record<string, unknown> = {}
 });
 
 const TABLES = [
+  'sync_protection',
   'sync_operations',
   'sync_journal',
   'sync_records',
@@ -299,9 +307,8 @@ describe('sync protocol integration', { skip }, () => {
     return response.json() as PullResult;
   }
 
-  it('roundtrips all nine entities and preserves decimals and timestamps', async () => {
-    const { ownerId, cookie } = await newOwner('roundtrip');
-    const operations = [
+  function fixture() {
+    return [
       put('rt-sphere', 'spheres', 'sphere_travel', '0', sphere('Travel', {
         icon: 'airplane-outline',
         daily_limit: '2000',
@@ -363,6 +370,11 @@ describe('sync protocol integration', { skip }, () => {
       }),
       put('rt-setting', 'settings', 'language', '0', { value: 'en' }),
     ];
+  }
+
+  it('roundtrips all nine entities and preserves decimals and timestamps', async () => {
+    const { ownerId, cookie } = await newOwner('roundtrip');
+    const operations = fixture();
 
     const pushed = await push(cookie, operations);
     assert.equal(pushed.statusCode, 200);
@@ -1196,5 +1208,121 @@ describe('sync protocol integration', { skip }, () => {
       [ownerId]
     );
     assert.equal(sphereRows.rows[0]?.count, '0');
+  });
+  it('converts legacy history, protects two accounts and rotates without changing sync', async () => {
+    await admin.query(`TRUNCATE TABLE ${TABLES} RESTART IDENTITY CASCADE`);
+    const a = await newOwner('protected-a');
+    const b = await newOwner('protected-b');
+    const ops = fixture();
+    const removed = del('remove', 'templates', 'tpl_1', '1');
+    assert.equal((await push(a.cookie, [...ops, removed])).statusCode, 200);
+    assert.equal((await push(b.cookie, ops)).statusCode, 200);
+    const original = pullBody(await pull(a.cookie));
+    const key = randomBytes(32);
+    const next = randomBytes(32);
+    const dir = mkdtempSync(join(tmpdir(), 'trippocket-protection-'));
+    const path = join(dir, 'key');
+    const restart = async (value: Buffer) => {
+      await app.close();
+      writeFileSync(path, value, { mode: 0o600 });
+      const config = { ...env, sync: { ...env.sync, wrappingKeyFile: path } };
+      app = (await buildApp({ env: config, pool: runtime, mailer, turnstile: null })).app;
+      await app.ready();
+    };
+    try {
+      const enable = { current: null, next: key, apply: true };
+      await tenantQuery(b.ownerId, "UPDATE transactions SET amount = 0");
+      await assert.rejects(convertStorage(admin, enable), /mismatch/);
+      await assertStorageMode(runtime, null);
+      await tenantQuery(b.ownerId, "UPDATE transactions SET amount = 12345678901234567890.123456789");
+      await tenantQuery(a.ownerId, "UPDATE sync_state SET next_cursor = 11");
+      await assert.rejects(convertStorage(admin, enable), /mismatch/);
+      await tenantQuery(a.ownerId, "UPDATE sync_state SET next_cursor = 10");
+      assert.equal(await convertStorage(admin, { ...enable, apply: false }), 2);
+      assert.deepEqual(pullBody(await pull(a.cookie)), original);
+      assert.equal(await convertStorage(admin, enable), 2);
+      await assert.rejects(assertStorageMode(runtime, null), StorageProtectionError);
+      await assert.rejects(assertStorageMode(runtime, next), StorageProtectionError);
+      await assert.rejects(buildApp({ env, pool: runtime, mailer, turnstile: null }), StorageProtectionError);
+      assert.equal((await pull(a.cookie)).statusCode, 500);
+      const db = new URL(runtimeUrl!).pathname.slice(1);
+      await assert.rejects(verifyStorage(runtime, key, db + '_other'), /mismatch/);
+      await assert.rejects(verifyStorage(runtime, next, db), StorageProtectionError);
+      assert.deepEqual(await verifyStorage(runtime, key, db), { accounts: 2, changes: 19n });
+      await restart(key);
+      assert.equal((await app.inject('/readyz')).statusCode, 200);
+      assert.deepEqual(pullBody(await pull(a.cookie)), original);
+      const replay = pushBody(await push(a.cookie, [...ops, removed]));
+      assert.equal(replay.results.length, 10);
+      assert.ok(replay.results.every((r) => r.replayed));
+      assert.equal((await push(a.cookie, [put('rt-sphere', 'spheres', 'sphere_travel', '0',
+        sphere('Changed'))])).json().error, 'IDEMPOTENCY_CONFLICT');
+
+      const snapshot = async () => (await tenantQuery(a.ownerId,
+        'SELECT data FROM sync_journal ORDER BY seq')).rows;
+      const before = await snapshot();
+      assert.equal(typeof before[3]?.data, 'string');
+      assert.ok(!JSON.stringify(before).includes('lunch'));
+      assert.equal((await tenantQuery(a.ownerId, 'SELECT * FROM transactions')).rowCount, 0);
+      const current = await tenantQuery(a.ownerId,
+        "SELECT data FROM sync_records WHERE entity = 'transactions'");
+      assert.equal(typeof current.rows[0]?.data, 'string');
+      assert.notEqual(current.rows[0]?.data, before[3]?.data);
+      assert.ok(!JSON.stringify(current.rows).includes('lunch'));
+      await assert.rejects(tenantQuery(a.ownerId,
+        "UPDATE sync_records SET data = '{}' WHERE entity = 'transactions'"), /Protected sync writer/);
+      await assert.rejects(tenantQuery(a.ownerId,
+        "INSERT INTO settings (owner_id, key, value) VALUES ($1,'language','en')", [a.ownerId]),
+        /Legacy sync projections disabled/);
+      assert.equal((await tenantQuery(a.ownerId, 'SELECT * FROM sync_owner_keys')).rowCount, 1);
+      assert.equal((await tenantQuery(a.ownerId, 'SELECT * FROM sync_edges')).rowCount, 5);
+      await assert.rejects(tenantQuery(a.ownerId, 'DELETE FROM sync_owner_keys'), /permission denied/);
+      await assert.rejects(tenantQuery(a.ownerId, 'DELETE FROM sync_protection'), /permission denied/);
+      const conflict = await push(a.cookie, [put('conflict', 'transactions', 'tx_1', '0',
+        transaction('default_food'))]);
+      assert.equal(conflict.statusCode, 409);
+      assert.deepEqual(conflict.json().data, original.changes[3]?.data);
+
+      const removeTrip = del('del-trip', 'trips', 'trip_1', '1');
+      assert.equal((await push(a.cookie, [removeTrip])).json().error, 'DEPENDENCY_CONFLICT');
+      const edit = put('edit', 'transactions', 'tx_1', '1', transaction('default_food',
+        { note: 'new confidential note', amount: '44.0030' }));
+      assert.equal((await push(a.cookie, [edit, removeTrip])).statusCode, 200);
+      assert.equal((await push(a.cookie, [put('orphan', 'transactions', 'tx_2', '0',
+        transaction('default_food', { trip_id: 'trip_1' }))])).json().error, 'DEPENDENCY_CONFLICT');
+      assert.equal(pullBody(await pull(b.cookie)).changes.length, 9);
+      const history = pullBody(await pull(a.cookie));
+      assert.equal(history.changes.length, 12);
+      assert.deepEqual(history.changes[10]?.data, edit.data);
+      const encrypted = await snapshot();
+      assert.ok(!JSON.stringify(encrypted).includes('confidential'));
+      await convertStorage(admin, { current: key, next, apply: true });
+      await assert.rejects(assertStorageMode(runtime, key), StorageProtectionError);
+      await restart(next);
+      assert.deepEqual(await snapshot(), encrypted);
+      assert.deepEqual(pullBody(await pull(a.cookie)), history);
+      assert.equal(pushBody(await push(a.cookie, [edit])).results[0]?.replayed, true);
+      const fresh = await newOwner('protected-fresh');
+      const firstPushes = await Promise.all([push(fresh.cookie, ops), push(fresh.cookie, ops)]);
+      assert.ok(firstPushes.every((response) => response.statusCode === 200));
+      assert.equal(firstPushes.filter((response) => pushBody(response).results[0]?.replayed).length, 1);
+      assert.deepEqual(pullBody(await pull(fresh.cookie)), pullBody(await pull(b.cookie)));
+      const verify = () => verifyStorage(runtime, next, db);
+      assert.deepEqual(await verify(), { accounts: 3, changes: 30n });
+      await tenantQuery(b.ownerId, "DELETE FROM sync_edges WHERE child_entity = 'categories'");
+      await assert.rejects(verify(), /mismatch/);
+      await tenantQuery(b.ownerId,
+        "INSERT INTO sync_edges VALUES ($1,'categories','default_food','spheres','sphere_travel',false)",
+        [b.ownerId]);
+      assert.deepEqual(await verify(), { accounts: 3, changes: 30n });
+      await withTenant(admin, a.ownerId, (client) => client.query(
+        'UPDATE sync_journal SET data = to_jsonb($1::text) WHERE seq = 1', [encrypted[1]?.data]));
+      assert.equal((await pull(a.cookie)).statusCode, 500);
+      assert.equal((await pull(b.cookie)).statusCode, 200);
+      await assert.rejects(verify(), StorageProtectionError);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      await admin.query(`TRUNCATE TABLE ${TABLES} RESTART IDENTITY CASCADE`);
+    }
   });
 });

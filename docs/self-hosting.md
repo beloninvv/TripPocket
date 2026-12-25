@@ -1,5 +1,9 @@
 # Self-hosting TripPocket
 
+For a converted database, follow the [financial encryption runbook](financial-encryption.md)
+before startup and restore. The base Compose file alone does not provide the
+wrapping key. Keep it separate from the restic repository and its credentials.
+
 This document describes a production-like, single-machine deployment of the
 TripPocket sync server and web build, reachable only through a named Cloudflare
 tunnel. It is written for a Linux host (Ubuntu/Debian is assumed) and an
@@ -408,7 +412,9 @@ only then repoint the runtime.
 ```bash
 cd /opt/trippocket/deploy
 
-TARGET=trippocket_restore_$(date -u +%Y%m%d)
+# For a protected snapshot only, export TRIPPOCKET_KEY_PATH with the absolute
+# host path to its separate wrapping key. Unset it for a legacy snapshot.
+TARGET=trippocket_restore_$(date -u +%Y%m%d%H%M%S)
 RESTORE_TARGET_DATABASE="$TARGET" \
 RESTORE_CONFIRM="RESTORE_$TARGET" \
   ./scripts/restore-from-backup.sh --snapshot latest --start-api
@@ -416,7 +422,7 @@ RESTORE_CONFIRM="RESTORE_$TARGET" \
 
 Guards:
 
-* The default target family is `trippocket_restore_*`.
+* The default target family is `trippocket_restore_*` with a nonempty lowercase alphanumeric or underscore suffix, up to 63 characters in total.
 * The live `trippocket` target additionally requires
   `RESTORE_ALLOW_PRODUCTION=YES_I_HAVE_A_VERIFIED_BACKUP`.
 * The target must be explicitly confirmed with `RESTORE_CONFIRM=RESTORE_<target>`.
@@ -431,7 +437,10 @@ The script:
 4. re-applies least-privilege grants (`backup-grants`);
 5. runs `sql/verify-restore.sql` to assert migrations, ownership, `FORCE RLS`,
    grant boundaries and row counts;
-6. optionally starts a temporary API against the target and requires `/readyz`
+6. for a protected snapshot, runs a read-only check of every historical
+   payload, fingerprint, current record and relationship with the recovered
+   key, even when the optional HTTP check is disabled.
+7. optionally starts a temporary API against the target and requires `/readyz`
    to pass.
 
 If all checks pass, schedule a short maintenance window, stop the API, point
@@ -554,7 +563,7 @@ loopback, so it makes no real email or Turnstile request. It asserts:
   `no-new-privileges`, memory/PID limits, no Docker socket;
 * SPA deep links, header/CSP/cache policy, WASM MIME, `/login/` split and
   `/readyz` returning 404;
-* six migrations, `FORCE RLS`, role boundaries and least-privilege grants;
+* seven migrations, `FORCE RLS`, role boundaries and least-privilege grants;
 * `verify-full` TLS works and unencrypted TCP is rejected;
 * forged forwarding headers do not become the resolved client IP;
 * an encrypted backup contains no plaintext marker or schema;
