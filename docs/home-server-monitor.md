@@ -16,6 +16,16 @@
 [open.command](../deploy/observability/open.command) подключает туннель и открывает
 обе панели. Для подключения без браузера использовать ключ `--connect`.
 
+С 25 декабря туннель на этом Mac поддерживает пользовательская служба
+`~/Library/LaunchAgents/local.homeserver.panels.plist`. Она запускает
+`ssh -NT` с установленным ssh_config, псевдонимом home-panels и сокетом
+control при входе в macOS. При разрыве соединения launchd повторяет запуск
+с ограничением частоты до одного старта в минуту. Пока служба активна,
+открывать ссылки выше напрямую. При смене сети дождаться таймаута SSH и
+перезапуска. Проверка доступности панелей не требует запуска Docker на Mac.
+Проверить службу можно через `launchctl print gui/$(id -u)/local.homeserver.panels`.
+Уведомления и проверку локального HTTPS выполняет отдельная служба watch.
+
 На Ubuntu стек живёт в /opt/home-observability. Для проверки выполнить там
 `sudo docker compose ps`, `systemctl list-timers home-observability.timer`
 и `sudo systemctl status home-observability.service`. Compose отдельно от
@@ -69,9 +79,11 @@ Kuma проверяет /api, /postgres, /https, /ubuntu и /backup каждую
   При выключенном Mac или вне домашней сети локальных предупреждений нет.
   При необходимости разрешить локальную сеть и уведомления HomeServer Watch.
   Для проверки выполнить `launchctl kickstart gui/$(id -u)/local.homeserver.watch`
-  и проверить поле checked в watch.json. Для остановки отключить LaunchAgent,
-  затем выполнить из корня проекта
-  `ssh -F deploy/observability/ssh_config -S "$HOME/Library/Application Support/HomeServer/control" -O exit home-panels`.
+  и проверить поле checked в watch.json. Для остановки до следующего входа
+  в macOS выгрузить сначала наблюдатель, затем туннель через
+  `launchctl bootout gui/$(id -u)/local.homeserver.watch` и
+  `launchctl bootout gui/$(id -u)/local.homeserver.panels`. Закрытие только
+  SSH при активной службе приведёт к автоматическому переподключению.
 - Тесты без сети запускаются через `python3 -B deploy/observability/test_panels.py`.
 
 ### Проверка уведомлений без остановки стенда
