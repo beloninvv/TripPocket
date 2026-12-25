@@ -2,12 +2,14 @@ import { config as loadDotenv } from 'dotenv';
 import { EnvValidationError, parseAdminEnv } from '../config/env.js';
 import { createPool } from '../db/pool.js';
 import { isValidEmail, normalizeEmail } from '../lib/email.js';
+import { eraseUsage } from '../metrics/service.js';
 import { buildMetricsReport, renderMetricsHtml } from '../metrics/report.js';
 
 type Command = 'add' | 'remove' | 'list';
 
 export type ParsedArgs =
   | { kind: 'metrics' }
+  | { kind: 'erase'; email: string }
   | {
       kind: 'invite';
       command: Command;
@@ -34,6 +36,7 @@ function usage(): never {
       '  npm run admin -- invite remove <email>',
       '  npm run admin -- invite list',
       '  npm run --silent admin -- metrics report',
+      '  npm run admin -- metrics erase <email>',
       '  npm run admin -- maintenance prune [--batch <n>] [--send-days <n>]',
       '      [--verify-days <n>] [--session-grace-hours <n>]',
     ].join('\n')
@@ -83,6 +86,11 @@ function parsePruneArgs(argv: string[]): ParsedArgs {
 
 function parseArgs(argv: string[]): ParsedArgs {
   if (argv[0] === 'metrics' && argv[1] === 'report' && argv.length === 2) return { kind: 'metrics' };
+  if (argv[0] === 'metrics' && argv[1] === 'erase' && argv.length === 3) {
+    const email = normalizeEmail(argv[2]!);
+    if (!isValidEmail(email)) usage();
+    return { kind: 'erase', email };
+  }
   if (argv[0] === 'maintenance') {
     if (argv[1] !== 'prune') usage();
     return parsePruneArgs(argv.slice(2));
@@ -135,6 +143,16 @@ async function main(): Promise<void> {
   });
 
   try {
+    if (parsedArgs.kind === 'erase') {
+      const erased = await eraseUsage(pool, parsedArgs.email);
+      if (!erased) {
+        console.error('Participant not found.');
+        process.exitCode = 1;
+      } else {
+        console.log('Usage erased. Account excluded from future collection.');
+      }
+      return;
+    }
     if (parsedArgs.kind === 'metrics') {
       // One database statement fixes the report's date and activity window
       // even when a run crosses Moscow midnight. No per-person output.
@@ -143,7 +161,7 @@ async function main(): Promise<void> {
         activity: Parameters<typeof buildMetricsReport>[0];
       }>(`SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Moscow', 'YYYY-MM-DD') AS today,
                  coalesce(json_agg(r), '[]'::json) AS activity
-            FROM public.trippocket_metrics_report() r`);
+            FROM public.trippocket_pilot_report() r`);
       process.stdout.write(renderMetricsHtml(buildMetricsReport(rows[0]!.activity, rows[0]!.today)));
       return;
     }
@@ -155,12 +173,14 @@ async function main(): Promise<void> {
         send_events_deleted: string;
         verify_events_deleted: string;
         metrics_days_deleted: string;
+        metrics_events_deleted: string;
       }>(
         `SELECT verification_deleted::text,
                 sessions_deleted::text,
                 send_events_deleted::text,
                 verify_events_deleted::text,
-                public.trippocket_prune_metrics($4)::text AS metrics_days_deleted
+                public.trippocket_prune_metrics($4)::text AS metrics_days_deleted,
+                public.trippocket_prune_events($4)::text AS metrics_events_deleted
            FROM app_prune_auth_state($1, $2, $3, $4)`,
         [
           parsedArgs.sendRetentionDays * 86_400,
@@ -177,6 +197,7 @@ async function main(): Promise<void> {
           `OTP send events removed: ${row?.send_events_deleted ?? '0'}.`,
           `OTP verify events removed: ${row?.verify_events_deleted ?? '0'}.`,
           `Expired activity days removed: ${row?.metrics_days_deleted ?? '0'}.`,
+          `Expired usage events removed: ${row?.metrics_events_deleted ?? '0'}.`,
           `Batch limit: ${parsedArgs.batch} row(s) per table per run.`,
         ].join(' ')
       );

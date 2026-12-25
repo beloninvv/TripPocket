@@ -261,11 +261,24 @@ Put payloads:
 | `fund_entries` | `fund_id`, `type` (`deposit`/`expense`), `amount`, `source` (`me`/`my_parents`/`partner_parents`/null), `note`, `spent_at`, `created_at`, optional `personal_amount`, `is_return`, `rate_home`, `home_currency` |
 | `settings` | `{ "value": "<string>" }` |
 
-Apply `011_product_metrics.sql` and the matching backup image and grants before
-enabling this release. Consent and days are excluded from wallet dumps. The
-daily maintenance job removes expired activity days. The admin CLI renders
-only aggregate HTML via `npm run --silent admin -- metrics report`. Redirect it
-to a private file outside any web root. See the [operator guide](../docs/personal-pilot.md).
+Apply `012_pilot_usage.sql` with the matching restore image and backup grants
+before updating the PWA. The private pilot counts participants including the
+owner. The synthetic health-check identity is excluded. Usage is disclosed
+before login. The new client has no user toggle or mutable consent endpoint.
+`POST /api/metrics/start` accepts only an empty object and returns an
+owner-bound delivery generation. `POST /api/metrics/events` accepts up to 50
+strictly typed actions with random delivery IDs per request. An accepted
+manual entry creates its day exactly once. Legacy read-only enrollment and
+pending daily uploads remain compatible. The legacy database field
+`consent_id` is an opaque generation, not evidence of consent.
+
+The admin CLI renders an aggregate HTML report via
+`npm run --silent admin -- metrics report`. Redirect it outside all web roots.
+`npm run admin -- metrics erase <email>` removes the history and persists
+an operator exclusion. Raw events, enrollment and days are excluded from
+wallet dumps. Check the daily prune job for a full batch or backlog.
+See the [operator guide](../docs/personal-pilot.md) for calculation rules,
+limits of privacy, roll-out and restore instructions.
 
 Apply `010_fund_archive.sql` and update the API before publishing clients
 that archive funds. An omitted `is_archived` flag means active, including on

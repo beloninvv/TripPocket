@@ -5,8 +5,8 @@
 BEGIN;
 GRANT USAGE ON SCHEMA public TO trippocket_backup;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO trippocket_backup;
--- Consent and activity are deliberately non-recoverable after a restore.
-REVOKE ALL ON product_metrics_consent, product_metrics_days FROM trippocket_backup;
+-- Only the operator exclusion after erasure survives a restore, never activity or enrollment.
+REVOKE ALL ON product_metrics_consent, product_metrics_days, product_metrics_events FROM trippocket_backup;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO trippocket_backup;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE trippocket_migrator IN SCHEMA public

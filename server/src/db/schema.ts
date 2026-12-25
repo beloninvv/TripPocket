@@ -10,10 +10,16 @@ export const EXPECTED_MIGRATIONS = [
   '009_transaction_payment_method.sql',
   '010_fund_archive.sql',
   '011_product_metrics.sql',
+  '012_pilot_usage.sql',
 ] as const;
 
 // Never include these tables in the wallet sync projections.
-export const METRICS_TABLES = ['product_metrics_consent', 'product_metrics_days'] as const;
+export const METRICS_TABLES = [
+  'product_metrics_consent',
+  'product_metrics_days',
+  'product_metrics_events',
+  'account_metrics_exclusions',
+] as const;
 
 export const BUSINESS_TABLES = [
   'spheres',

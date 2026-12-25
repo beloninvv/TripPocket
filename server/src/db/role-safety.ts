@@ -58,7 +58,7 @@ export async function assertRuntimeRoleSafe(pool: Pool): Promise<void> {
     `SELECT has_function_privilege(current_user, p.oid, 'EXECUTE') AS unsafe
        FROM pg_proc p
        WHERE p.pronamespace = 'public'::regnamespace
-         AND p.proname IN ('trippocket_metrics_report', 'trippocket_prune_metrics')`
+         AND p.proname IN ('trippocket_metrics_report', 'trippocket_prune_metrics', 'trippocket_pilot_report', 'trippocket_prune_events')`
   );
   if (metrics.rows.some(row => row.unsafe)) {
     throw new DatabaseSafetyError('Runtime role must not have administrative metrics access');

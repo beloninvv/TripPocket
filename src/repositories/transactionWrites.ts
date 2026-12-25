@@ -1,7 +1,7 @@
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { PaymentMethod, TransactionType } from '../db/types';
 import { runSerialized, type SyncDatabase } from '../sync/db';
-import { prepareManualActivity } from '../services/productActivity';
+import { prepareUsage } from '../services/productActivity';
 
 export type NewTransaction = {
   type: TransactionType;
@@ -23,7 +23,8 @@ export type NewTransaction = {
 /** Ordinary transactions only; fund entries have their own ledger. */
 export async function insertTransactionRow(db: SyncDatabase, id: string, data: NewTransaction): Promise<void> {
   const now = Date.now();
-  const recordActivity = prepareManualActivity(db);
+  const recordActivity = prepareUsage(db,
+    data.type === 'income' ? 'income' : data.tripId ? 'trip_expense' : 'expense');
   await runSerialized(db,
     `INSERT INTO transactions
        (id, user_id, type, amount, currency, amount_home, rate_home, amount_base,

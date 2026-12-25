@@ -1,4 +1,6 @@
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { usePathname } from 'expo-router';
+import { screenKind } from '../../services/usage';
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getDb } from '../../db';
 import { ProductActivity } from '../../services/productActivity';
 import { metricsApi } from './authApi';
@@ -37,4 +39,29 @@ export function MetricsProvider({ owner, onError, children }: {
   const lastSync = account?.status?.lastSuccessAt;
   useEffect(() => { if (lastSync) metrics.retryPending(); }, [lastSync, metrics]);
   return <Context.Provider value={metrics}>{children}</Context.Provider>;
+}
+
+// Mounted inside the PIN gate. Only count actual screen transitions, never
+// balance reloads, a sync tick or a private route containing a record ID.
+export function MetricsNavigation() {
+  const metrics = useProductActivity();
+  return metrics ? <ScreenVisits metrics={metrics} /> : null;
+}
+
+function ScreenVisits({ metrics }: { metrics: ProductActivity }) {
+  const path = usePathname();
+  const state = useSyncExternalStore(metrics.subscribe, metrics.snapshot, metrics.snapshot);
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    const visit = () => {
+      if (state !== 'on' || document.hidden || last.current === path) return;
+      last.current = path;
+      const kind = screenKind(path);
+      if (kind) void metrics.prepare(kind)?.();
+    };
+    visit();
+    document.addEventListener('visibilitychange', visit);
+    return () => document.removeEventListener('visibilitychange', visit);
+  }, [metrics, path, state]);
+  return null;
 }

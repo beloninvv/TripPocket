@@ -401,9 +401,14 @@ async function main(): Promise<void> {
     await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
     await page.waitForURL('**/login/**', { timeout: 60_000 });
     await page.locator('#email').waitFor({ timeout: 60_000 });
+    await page.locator('#metrics-notice').filter({ hasText: 'В пилоте' }).waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png'), animations: 'disabled' });
     if (responsive) return await runResponsiveSuite(page, path.join(ARTIFACTS, 'responsive'), () => login(page, mailer, emailA));
     await login(page, mailer, emailA);
+    await page.getByTestId('metrics-notice').waitFor();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'metrics-notice.png'), animations: 'disabled' });
+    await page.getByTestId('metrics-notice-dismiss').click();
+    await page.getByTestId('metrics-notice').waitFor({ state: 'detached' });
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
     assert.equal(await form.getByRole('switch').count(), 0);
@@ -786,15 +791,27 @@ async function main(): Promise<void> {
       throw new Error(`unexpected synced rows: ${JSON.stringify(rowsA.rows)}`);
     }
 
-    console.log('3a. checking consent is off by default and has no historical backfill');
+    console.log('3a. checking pilot defaults, tab usage and personal entries');
     const activity = async () => (await admin.query<{ days: string[] }>(
-      'SELECT days FROM public.trippocket_metrics_report()')).rows;
-    await page.getByTestId('metrics-state').filter({ hasText: 'Выключена' }).waitFor();
-    assert.deepEqual(await activity(), []);
-    await page.getByTestId('metrics-details').click();
-    await page.getByTestId('metrics-action').click();
+      'SELECT days FROM public.trippocket_pilot_report()')).rows;
+    const eventCounts = async () => Object.fromEntries((await admin.query<{ kind: string; n: number }>(
+      'SELECT kind, count(*)::int AS n FROM product_metrics_events WHERE owner_id=$1 GROUP BY kind', [me.user.id]
+    )).rows.map(row => [row.kind, row.n]));
     await page.getByTestId('metrics-state').filter({ hasText: 'Включена' }).waitFor();
-    assert.deepEqual(await activity(), [{ days: [] }]);
+    for (let n = 0; n < 60 && !(await eventCounts()).profile; n++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const counts = await eventCounts();
+    for (const kind of ['tab_add', 'tab_journal', 'tab_trips', 'tab_funds', 'tab_overview', 'profile',
+      'expense', 'create_fund', 'create_trip', 'fund_expense', 'fund_deposit']) {
+      assert.ok(counts[kind]! > 0, 'missing pilot action ' + kind);
+    }
+    assert.equal((await activity())[0]?.days.length, 1);
+    const manualCount = (values: Record<string, number>) =>
+      ['income', 'expense', 'trip_expense', 'fund_expense'].reduce((n, k) => n + (values[k] ?? 0), 0);
+    await page.getByTestId('metrics-details').click();
+    await page.getByTestId('metrics-privacy').filter({ hasText: '90 дней' }).waitFor();
+    assert.equal(await page.getByTestId('metrics-action').count(), 0);
     await page.getByTestId('metrics-details').click();
 
     console.log('3a. checking manual sync after a previous success');
@@ -980,7 +997,7 @@ async function main(): Promise<void> {
     await enterPin('0123');
     await tab(page, 'Добавить').waitFor();
     console.log('4. writing offline, reloading offline, then pushing online');
-    assert.deepEqual(await activity(), [{ days: [] }], 'import and edits do not count as activity');
+    assert.equal(manualCount(await eventCounts()), manualCount(counts), 'import and edits do not count as activity');
     await context.setOffline(true);
     await addTransaction(page, '77', 'Offline smoke');
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -1015,6 +1032,8 @@ async function main(): Promise<void> {
     await page.getByText('Забыл PIN', { exact: true }).click();
     await page.waitForURL('**/login/?reason=pin');
     await login(page, mailer, emailB);
+    await page.getByTestId('metrics-notice-dismiss').click();
+    await page.getByTestId('metrics-notice').waitFor({ state: 'detached' });
     await tab(page, 'Журнал').click();
     await page.getByText('Записей нет', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Настройки', exact: true }).click();
@@ -1029,16 +1048,14 @@ async function main(): Promise<void> {
     await page.getByRole('button', { name: 'Настройки', exact: true }).click();
     await page.getByText('Синхронизировать', { exact: true }).click();
     await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 60_000 });
-    console.log('4c. confirming the offline creation reached the consenting account and withdrawal erases it');
+    console.log('4c. confirming offline delivery exactly once and separate participant counts');
     await page.getByTestId('metrics-state').filter({ hasText: 'Включена' }).waitFor();
-    for (let n = 0; n < 60 && !(await activity())[0]?.days.length; n++) {
+    for (let n = 0; n < 60 && manualCount(await eventCounts()) === manualCount(counts); n++) {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    assert.equal((await activity())[0]?.days.length, 1);
-    await page.getByTestId('metrics-details').click();
-    await page.getByTestId('metrics-action').click();
-    await page.getByTestId('metrics-state').filter({ hasText: 'Выключена' }).waitFor();
-    assert.deepEqual(await activity(), []);
+    const afterOffline = await eventCounts();
+    assert.equal(manualCount(afterOffline), manualCount(counts) + 1, 'offline expense counted exactly once');
+    assert.deepEqual((await activity()).map(a => a.days.length).sort(), [0, 1]);
     const rowsA2 = await withTenant(runtime, me.user.id, (client) =>
       client.query<{ amount: string }>(
         'SELECT amount FROM transactions WHERE owner_id = $1 ORDER BY amount',
@@ -1070,6 +1087,8 @@ async function main(): Promise<void> {
     if (rowsB.rows.length !== 0) {
       throw new Error('a new account could see another account data');
     }
+    assert.equal((await activity()).length, 2, 'sign-in must not create another participant');
+    assert.equal(await page.getByTestId('metrics-notice').count(), 0);
     await page.screenshot({ path: path.join(ARTIFACTS, '04-new-account-empty.png') });
 
     console.log('6. logging back in and verifying the first wallet was preserved');

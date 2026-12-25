@@ -7,11 +7,11 @@ import { join } from 'node:path';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const groups = [
   ['server', 'Sign-in, request limits, origin, sessions, privacy and protected storage', [
-    'abuse-guard', 'auth-config', 'csrf', 'email', 'env', 'ip', 'metrics',
+    'abuse-guard', 'auth-config', 'csrf', 'email', 'env', 'ip', 'metrics', 'metrics-report',
     'otp-admission', 'otp-timing', 'protection', 'session-owner-guard', 'sign-out',
     'sync-guard', 'test-database-guard', 'turnstile',
   ].map(name => 'tests/unit/' + name + '.test.ts')],
-  ['.', 'Offline accounts, identity, PIN and consent', [
+  ['.', 'Offline accounts, identity, PIN and private pilot data', [
     'account', 'accountGuard', 'auth-api', 'device-pin', 'productActivity',
   ].map(name => 'tests/client-sync/' + name + '.test.ts')],
   ['.', 'LAN test scope and release privacy', [

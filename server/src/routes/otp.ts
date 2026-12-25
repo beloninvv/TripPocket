@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../context.js';
+import { enrollment, serviceAccount } from '../metrics/service.js';
 import { isValidEmail, normalizeEmail } from '../lib/email.js';
 import { ensureMinimumDuration } from '../lib/time.js';
 import type { AdmissionRejected } from '../http/abuse-guard.js';
@@ -284,6 +285,7 @@ export function registerOtpRoutes(app: FastifyInstance, ctx: AppContext): void {
       return REJECTED_OUTCOME;
     }
 
+    const signingInAt = Date.now();
     let response: Response;
     try {
       response = await ctx.auth.api.signInEmailOTP({
@@ -314,6 +316,15 @@ export function registerOtpRoutes(app: FastifyInstance, ctx: AppContext): void {
     // The code has been consumed and the session cookie is in the response.
     const user = await loadUserByEmail(ctx, email).catch(() => null);
     await response.text().catch(() => undefined);
+
+    // Registration happens inside this OTP exchange. Include signups that
+    // never reach the wallet. Existing accounts, including restored ones,
+    // start a new observation window on first opening the updated client.
+    if (user && email !== serviceAccount && new Date(user.createdAt).getTime() >= signingInAt) {
+      await enrollment(ctx.pool, user.id, 'signup').catch(() => {
+        request.log.warn({ event: 'metrics_registration_unavailable' }, 'Metrics enrollment skipped');
+      });
+    }
 
     return {
       status: 200,

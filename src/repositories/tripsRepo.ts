@@ -1,3 +1,4 @@
+import { prepareUsage } from '../services/productActivity';
 import { getDb } from '../db';
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { TripRow } from '../db/types';
@@ -29,6 +30,7 @@ export async function getTrip(id: string): Promise<TripRow | null> {
 export async function createTrip(data: NewTrip): Promise<string> {
   const id = uuid();
   const db = getDb();
+  const record = prepareUsage(db, 'create_trip');
   await serializedTransaction(db, async (tx) => {
     const db = tx;
     await db.runAsync(
@@ -58,6 +60,7 @@ export async function createTrip(data: NewTrip): Promise<string> {
       );
     }
   });
+  await record?.();
   return id;
 }
 

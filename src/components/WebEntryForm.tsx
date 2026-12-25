@@ -1,14 +1,32 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { PaymentMethod, FundRow, SphereRow, TransactionType, TripRow } from '../db/types';
 import { CURRENCIES, getCurrency } from '../lib/currencies';
 import { formatDay, startOfDay } from '../lib/date';
 import { useTheme } from '../theme/ThemeProvider';
+import { useProductActivity } from '../providers/auth/MetricsProvider';
+import type { ProductActivity } from '../services/productActivity';
 import { ProfileButton } from './WalletUI';
 import { DateField } from './DateField';
+
+function PilotNotice({ metrics }: { metrics: ProductActivity }) {
+  const { t } = useTranslation();
+  const shown = useSyncExternalStore(metrics.subscribe, metrics.notice, metrics.notice);
+  if (!shown) return null;
+  return (
+    <aside className="entry-notice" data-testid="metrics-notice" aria-label={t('metrics.title')}>
+      <strong>{t('metrics.notice')}</strong>
+      <p>{t('metrics.summary')}</p>
+      <div>
+        <button type="button" data-testid="metrics-notice-dismiss"
+          onClick={() => metrics.dismissNotice()}>{t('metrics.dismiss')}</button>
+      </div>
+    </aside>
+  );
+}
 
 type Props = {
   type: TransactionType;
@@ -46,6 +64,7 @@ type Props = {
 export function WebEntryForm(p: Props) {
   const { t, i18n } = useTranslation();
   const router = useRouter();
+  const metrics = useProductActivity();
   const { colors, isDark } = useTheme();
   const [calendar, setCalendar] = useState(false);
   const amountInput = useRef<HTMLInputElement>(null);
@@ -85,6 +104,7 @@ export function WebEntryForm(p: Props) {
             </button>
             <ProfileButton />
           </header>
+          {metrics && <PilotNotice metrics={metrics} />}
           {calendar && <div className="entry-calendar">
             <div className="entry-days">
               <button aria-pressed={currentDay} onClick={() => { p.onDate(null); setCalendar(false); }}>
@@ -232,6 +252,10 @@ const entryStyles = `
 .tp-entry .entry-choice { display:flex; align-items:center; gap:8px }
 .tp-entry header { padding:15px 0 14px; flex-wrap:wrap }
 .tp-entry h1 { font-size:clamp(24px,7.8vw,32px); font-weight:680; letter-spacing:-.05em; margin:0 auto 0 0 }
+.tp-entry .entry-notice { margin-bottom:14px; padding:16px 16px 5px; background:var(--surface); border-radius:20px; box-shadow:var(--depth); font-size:16px; line-height:1.35 }
+.tp-entry .entry-notice p { margin:5px 0 2px; font-size:15px; line-height:1.4 }
+.tp-entry .entry-notice div { display:flex; justify-content:flex-end }
+.tp-entry .entry-notice button { min-height:44px; color:var(--accent); font-size:16px; font-weight:600 }
 .tp-entry .entry-calendar { padding:14px 16px 4px; background:var(--surface); margin-bottom:12px; border-radius:22px; box-shadow:var(--depth) }
 .tp-entry .entry-calendar button { justify-content:center; min-height:44px; font-size:16px }
 .tp-entry .entry-days { display:flex; background:var(--wash); padding:3px; border-radius:24px; margin-bottom:14px }

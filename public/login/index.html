@@ -135,6 +135,7 @@
         line-height: 1.45;
       }
       .error.show { display: block; }
+      #metrics-notice { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 0 2px; }
       .hint { font-size: 12px; color: var(--faint); line-height: 1.5; }
       .email-line { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
       .turnstile { min-height: 0; }
@@ -250,6 +251,9 @@
         </div>
       </section>
 
+      <p id="metrics-notice" data-i18n="metricsHint">
+        В пилоте ведём статистику использования приложения без сумм и заметок. События связаны с аккаунтом до 90 дней.
+      </p>
       <p class="hint" data-i18n="installHint">
         Приложение можно установить на главный экран. Вход и синхронизация требуют интернета.
       </p>

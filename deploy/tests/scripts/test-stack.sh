@@ -171,9 +171,9 @@ done
 assert_not_contains "$(inspect_field api '{{json .Mounts}}')" "docker.sock" "api has no Docker socket"
 
 info "database roles, migrations, FORCE RLS and grants"
-assert_eq "$(psql_admin trippocket -tAc 'SELECT count(*) FROM schema_migrations')" "11" "eleven migrations applied"
-assert_eq "$(psql_admin trippocket -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relforcerowsecurity")" "17" "FORCE RLS on all tenant tables"
-assert_eq "$(psql_admin trippocket -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND NOT c.relforcerowsecurity AND c.relname IN ('spheres','categories','trips','transactions','templates','rates','funds','fund_entries','settings','sync_state','sync_records','sync_journal','sync_operations','sync_owner_keys','sync_edges','product_metrics_consent','product_metrics_days')")" "0" "no tenant table without FORCE RLS"
+assert_eq "$(psql_admin trippocket -tAc 'SELECT count(*) FROM schema_migrations')" "12" "twelve migrations applied"
+assert_eq "$(psql_admin trippocket -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relforcerowsecurity")" "19" "FORCE RLS on all tenant tables"
+assert_eq "$(psql_admin trippocket -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND NOT c.relforcerowsecurity AND c.relname IN ('spheres','categories','trips','transactions','templates','rates','funds','fund_entries','settings','sync_state','sync_records','sync_journal','sync_operations','sync_owner_keys','sync_edges','product_metrics_consent','product_metrics_days','product_metrics_events','account_metrics_exclusions')")" "0" "no tenant table without FORCE RLS"
 ROLES="$(psql_admin trippocket -tAc "SELECT rolname || ':' || rolsuper || ':' || rolbypassrls || ':' || rolcreatedb || ':' || rolcreaterole FROM pg_roles WHERE rolname LIKE 'trippocket%' ORDER BY 1")"
 assert_contains "$ROLES" "trippocket_app:false:false:false:false" "app role is least privilege"
 assert_contains "$ROLES" "trippocket_backup:false:true:false:false" "backup role is read-only BYPASSRLS"
@@ -230,12 +230,18 @@ docker run --rm --network "${PROJECT}_db" --env-file "$SECRETS/admin.env" \
 echo "ok: seed row with deploy-test-marker inserted"
 
 psql_admin trippocket -c "INSERT INTO product_metrics_consent(owner_id) VALUES ('owner-deploy-test');
-  INSERT INTO product_metrics_days(owner_id, day) VALUES ('owner-deploy-test', (now() AT TIME ZONE 'Europe/Moscow')::date)" >/dev/null
+  INSERT INTO product_metrics_events(owner_id, delivery, day, platform, kind)
+    VALUES ('owner-deploy-test', gen_random_uuid(), (now() AT TIME ZONE 'Europe/Moscow')::date, 'ios', 'expense');
+  INSERT INTO \"user\"(id,name,email) VALUES ('removed-test','fixture','removed@trippocket.test');
+  INSERT INTO product_metrics_consent(owner_id) VALUES ('removed-test')" >/dev/null
+dc run --rm --no-deps -T migrate dist/cli/admin.js metrics erase removed@trippocket.test
 report="$(COMPOSE_ENV_FILE="$STACK_ENV" COMPOSE_FILE="$COMPOSE_FILE" \
   COMPOSE_EXTRA_FILE="$TEST_OVERRIDE" COMPOSE_PROJECT_NAME="$PROJECT" \
   "$DEPLOY_DIR/scripts/metrics-report.sh")"
 assert_contains "$report" '<!doctype html>' 'standalone metrics report'
 assert_contains "$report" 'DAU</span><strong>1</strong>' 'activity count from the report role'
+assert_contains "$report" 'Доходы и личные расходы · 1' 'counts an individual entry'
+assert_not_contains "$report" 'removed@trippocket.test' 'no erased account in report'
 assert_not_contains "$report" 'owner-deploy-test' 'no account identifiers in report'
 assert_not_contains "$report" 'deploy-test-marker' 'no wallet information in report'
 assert_not_contains "$report" '<script' 'report uses no scripts'
@@ -262,11 +268,13 @@ RESTORE_CONFIRM="RESTORE_$TARGET" \
   "$DEPLOY_DIR/scripts/restore-from-backup.sh" --start-api
 
 assert_eq "$(psql_admin "$TARGET" -tAc "SELECT note FROM transactions WHERE id = 'transaction-deploy-test'")" "deploy-test-marker" "business row restored"
+assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM product_metrics_events')" "0" "usage excluded from backup"
+assert_eq "$(psql_admin "$TARGET" -tAc "SELECT count(*) FROM account_metrics_exclusions WHERE owner_id='removed-test'")" "1" "operator erasure survives restore"
 assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM product_metrics_days')" "0" "activity excluded from backup"
 assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM product_metrics_consent')" "0" "consent excluded from backup"
 assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM "session"')" "1" "session metadata restored"
 assert_eq "$(psql_admin "$TARGET" -tAc "SELECT count(*) FROM sync_state WHERE owner_id = 'owner-deploy-test'")" "1" "sync state restored"
-assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM schema_migrations')" "11" "target has reviewed migrations"
+assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM schema_migrations')" "12" "target has reviewed migrations"
 assert_eq "$(psql_app "$TARGET" -tAc 'SELECT count(*) FROM spheres')" "0" "RLS hides rows without app.owner_id"
 assert_eq "$(psql_app "$TARGET" -tAc "SET app.owner_id = 'owner-deploy-test'; SELECT count(*) FROM spheres" | tail -n 1)" "1" "RLS exposes only the owner's rows"
 

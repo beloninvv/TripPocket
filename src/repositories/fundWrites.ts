@@ -1,7 +1,7 @@
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { FundEntryRow, FundEntryType, FundSource } from '../db/types';
 import { runSerialized, serializedTransaction, type SyncDatabase } from '../sync/db';
-import { prepareManualActivity } from '../services/productActivity';
+import { prepareUsage } from '../services/productActivity';
 
 export class FundUnavailableError extends Error {
   constructor() {
@@ -48,7 +48,9 @@ export type NewFundEntry = {
 export async function writeFundEntry(db: SyncDatabase, id: string, data: NewFundEntry, edit: boolean) {
   const purchase = data.type === 'expense' && !data.isReturn;
   const share = data.personalAmount ?? null;
-  const recordActivity = !edit && purchase && share != null && share > 0 ? prepareManualActivity(db) : undefined;
+  const recordActivity = edit ? undefined : prepareUsage(db,
+    data.isReturn ? 'fund_return' : !purchase ? 'fund_deposit'
+      : share != null && share > 0 ? 'fund_expense' : 'fund_other');
   if (!Number.isFinite(data.amount) || data.amount <= 0 ||
       (purchase ? share == null || !Number.isFinite(share) || share < 0 || share > data.amount : share != null) ||
       (data.isReturn && (data.type !== 'expense' || data.source !== 'me')) ||

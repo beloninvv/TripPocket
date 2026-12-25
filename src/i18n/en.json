@@ -222,15 +222,12 @@
     "loading": "Checking…",
     "on": "On",
     "off": "Off",
-    "pending-off": "Waiting for network",
     "unavailable": "Unavailable",
-    "explain": "Participation is optional. With your consent we record the Moscow calendar days when you manually add income or personal expenses, including your share of fund purchases. Imports, edits and transfers do not count.",
-    "privacy": "Active days are linked to your account for up to 90 days. The operator sees an aggregate report without amounts, emails or names. In a small group activity may be identifiable. Withdrawing deletes your activity and leaves your wallet intact.",
-    "enable": "I agree to participate",
-    "disable": "Stop and delete my activity",
-    "retry": "Try again",
-    "withdrawing": "Collection on this device is off. Reopen the app online to finish removing your activity from the server.",
-    "network": "Could not check your participation. Check your connection and try again."
+    "explain": "We count first sign-in, screen visits, feature use and platform. For new participants we measure the time until their first entry and expense. An active day requires manual income or a personal expense, including your share of a fund purchase.",
+    "privacy": "Events are linked to your account for up to 90 days. They contain no amounts, notes, email or names. The operator sees an aggregate report. In a small group activity may be identifiable. Contact the pilot organizer about erasing usage data.",
+    "notice": "Pilot statistics",
+    "summary": "We count screen visits and actions by platform. No amounts or notes. See your profile for details.",
+    "dismiss": "Got it"
   },
   "backupPreview": {
     "title": "Review import",

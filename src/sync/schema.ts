@@ -160,7 +160,7 @@ export async function ensureSyncSchema(db: SyncDatabase): Promise<void> {
       reason TEXT NOT NULL
     );
 
-    -- Private to this account file. Neither table has a sync trigger.
+    -- Private to this account file. These tables have no sync triggers.
     CREATE TABLE IF NOT EXISTS metrics_local (
       id INTEGER PRIMARY KEY CHECK (id=1),
       consent TEXT,
@@ -169,6 +169,21 @@ export async function ensureSyncSchema(db: SyncDatabase): Promise<void> {
       CHECK ((revoke=0 AND consent IS NOT NULL AND since IS NOT NULL)
           OR (revoke=1 AND consent IS NULL AND since IS NULL))
     );
+    CREATE TABLE IF NOT EXISTS metrics_preferences (
+      id INTEGER PRIMARY KEY CHECK (id=1),
+      dismissed INTEGER NOT NULL DEFAULT 0,
+      excluded INTEGER NOT NULL DEFAULT 0,
+      registered_at INTEGER
+    );
+    INSERT OR IGNORE INTO metrics_preferences(id) VALUES(1);
+    CREATE TABLE IF NOT EXISTS metrics_events (
+      delivery TEXT NOT NULL PRIMARY KEY,
+      day TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      lag INTEGER
+    );
+    -- Drain any unsent pre-upgrade days without inventing operation counts.
     CREATE TABLE IF NOT EXISTS metrics_queue (
       day TEXT PRIMARY KEY NOT NULL,
       sent INTEGER NOT NULL DEFAULT 0 CHECK (sent IN (0,1))

@@ -1,6 +1,6 @@
 export { renderMetricsHtml } from './report-html.js';
 
-type Activity = { days: string[]; previously_active: boolean };
+import { buildUsage, type Activity } from './usage-report.js';
 
 const DAY = 86_400_000;
 const iso = (day: number) => new Date(day * DAY).toISOString().slice(0, 10);
@@ -13,7 +13,7 @@ function ordinal(value: string) {
   return day;
 }
 
-/** One row for every consenting account, including those without a recorded day. */
+/** One row for every participating account, including those without a recorded day. */
 export function buildMetricsReport(rows: Activity[], today: string) {
   const end = ordinal(today);
   const trend = Array.from({ length: 30 }, (_, i) => ({ date: iso(end - 29 + i), active: 0 }));
@@ -28,6 +28,9 @@ export function buildMetricsReport(rows: Activity[], today: string) {
 
   for (const row of rows) {
     if (typeof row.previously_active !== 'boolean') throw new TypeError('Invalid metrics activity flag');
+    if (row.measured_since) ordinal(row.measured_since);
+    if (row.registration) ordinal(row.registration);
+    for (const event of row.events ?? []) ordinal(event.day);
     const days = new Set(row.days.map(ordinal));
     let week = 0;
     let month = false;
@@ -61,8 +64,10 @@ export function buildMetricsReport(rows: Activity[], today: string) {
     }
   }
 
+  const start = iso(end - 89);
+  const usage = buildUsage(rows, trend.map(point => point.date), start, today);
   return {
-    today, start: iso(end - 89), consented: rows.length, activated, repeated, previouslyActive, priorOnly,
+    today, start, usage, participants: rows.length, activated, repeated, previouslyActive, priorOnly,
     dau: trend[29]!.active, wau, mau, trend, frequency, retention,
   };
 }

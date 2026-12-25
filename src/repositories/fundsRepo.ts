@@ -1,3 +1,4 @@
+import { prepareUsage } from '../services/productActivity';
 import { getDb } from '../db';
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { FundEntryRow, FundRow } from '../db/types';
@@ -32,6 +33,7 @@ export async function getFund(id: string): Promise<FundRow | null> {
 export async function createFund(data: NewFund): Promise<string> {
   const id = uuid();
   const db = getDb();
+  const record = prepareUsage(db, 'create_fund');
   await serializedTransaction(db, async (tx) => {
     const db = tx;
     const row = await db.getFirstAsync<{ value: string }>(
@@ -54,6 +56,7 @@ export async function createFund(data: NewFund): Promise<string> {
       ]
     );
   });
+  await record?.();
   return id;
 }
 

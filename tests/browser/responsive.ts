@@ -125,6 +125,8 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
 
   await check('login', page.locator('#email'));
   await signIn();
+  await check('metrics-notice', page.getByTestId('metrics-notice-dismiss'), 'action');
+  await page.getByTestId('metrics-notice-dismiss').tap();
   const entry = page.locator('.tp-entry');
   const chips = entry.locator('.entry-chips');
   await chips.getByText('Еда', { exact: true }).tap();
@@ -142,7 +144,7 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await entry.locator('.tp-profile').tap();
   await check('settings', visible('Категории'));
   await page.getByTestId('metrics-details').tap();
-  await check('metrics', page.getByTestId('metrics-action'), 'action');
+  await check('metrics', page.getByTestId('metrics-privacy'));
   await page.getByTestId('metrics-details').tap();
   await visible('Категории').tap();
   const tools = page.locator('.tp-tools');
@@ -273,7 +275,7 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await check('en-funds', page.locator('.fund-card'));
   await page.locator('.tp-funds .tp-profile').tap();
   await page.getByTestId('metrics-details').tap();
-  await check('en-metrics', page.getByTestId('metrics-action'), 'action');
+  await check('en-metrics', page.getByTestId('metrics-privacy'));
   await page.getByTestId('metrics-details').tap();
   await visible('Categories').tap();
   await check('en-categories', tools.locator('.new-sphere'));

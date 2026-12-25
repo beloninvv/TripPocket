@@ -56,34 +56,29 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-describe('voluntary metrics transport', () => {
+describe('pilot metrics transport', () => {
   const consentId = 'c3e19c4b-ad25-41de-90d4-071b1691244e';
 
-  it('binds every request to the wallet owner and sends only consent and calendar days', async () => {
+  it('sends legacy days bound to the owner, with no mutable consent endpoint', async () => {
     const api = metricsApi('owner', () => assert.fail('Unexpected error'));
-    const calls = mockFetch((url, init) => url.endsWith('/activity')
-      ? new Response(null, { status: 204 })
-      : init?.method === 'GET' ? json({ consentId: null, since: null }) : json({ consentId, since: '2026-03-01' }));
-    assert.deepEqual(await api.consent(), { consentId: null, since: null });
-    assert.deepEqual(await api.consent(true), { consentId, since: '2026-03-01' });
+    const calls = mockFetch(() => new Response(null, { status: 204 }));
+    assert.equal('consent' in api, false);
     assert.equal(await api.send(consentId, ['2026-03-02']), 'ok');
-    assert.deepEqual(calls.map(c => c.init?.body), [
-      undefined, JSON.stringify({ enabled: true }), JSON.stringify({ consentId, days: ['2026-03-02'] }),
-    ]);
-    for (const call of calls) {
-      assert.equal(ownerHeader(call), 'owner');
-      assert.equal(call.init?.cache, 'no-store');
-      assert.equal(call.init?.credentials, 'same-origin');
-    }
+    assert.deepEqual(calls.map(c => c.init?.body), [JSON.stringify({ consentId, days: ['2026-03-02'] })]);
+    assert.ok(calls.every(c => ownerHeader(c) === 'owner' && c.init?.cache === 'no-store' &&
+      c.init?.credentials === 'same-origin'));
   });
 
-  it('rejects invalid consent, incomplete uploads and mixed accounts', async () => {
+  it('rejects invalid generations, incomplete uploads and mixed accounts', async () => {
     const errors: unknown[] = [];
     const api = metricsApi('owner', e => errors.push(e));
-    for (const invalid of [{}, { consentId, since: '2026-02-29' }, { consentId, since: null },
-      { consentId: 'invalid', since: '2026-01-01' }, { consentId: null, since: null, extra: true }]) {
+    const off = { generation: null, since: null, registeredAt: null };
+    mockFetch(() => json(off));
+    assert.deepEqual(await api.start(), off);
+    for (const invalid of [{}, { ...off, generation: consentId, since: '2026-02-29' },
+      { ...off, generation: 'invalid', since: '2026-01-01' }, { ...off, extra: true }]) {
       mockFetch(() => json(invalid));
-      await assert.rejects(api.consent(), AuthHttpError);
+      await assert.rejects(api.start(), AuthHttpError);
     }
     mockFetch(() => json({}));
     await assert.rejects(api.send(consentId, ['2026-03-02']), AuthHttpError);
@@ -228,4 +223,22 @@ describe('sessions client', () => {
     mockFetch(() => json({ error: 'UNAUTHORIZED' }, 401));
     await signOut('user_1');
   });
+});
+
+it('starts the owner default with an empty body and sends only bounded event fields', async () => {
+  const api = metricsApi('owner', () => undefined);
+  const consentId = 'c3e19c4b-ad25-41de-90d4-071b1691244e';
+  const registration = { generation: consentId, since: '2026-03-01', registeredAt: 1772310400000 };
+  const calls = mockFetch(url => url.endsWith('/start') ? json(registration) : new Response(null, { status: 204 }));
+  assert.deepEqual(await api.start(), registration);
+  const event = { delivery: consentId, day: '2026-03-01', kind: 'income' as const, lag: 0, platform: 'ios' as const };
+  const augmented = { ...event, amount: 1200, note: 'hidden', tripId: 'private' };
+  assert.equal(await api.sendEvents(consentId, [augmented]), 'ok');
+  assert.equal(calls[0]?.init?.body, '{}');
+  assert.deepEqual(JSON.parse(String(calls[1]?.init?.body)), { generation: consentId, events: [event] });
+  assert.ok(calls.every(c => ownerHeader(c) === 'owner' && c.init?.cache === 'no-store'));
+  for (const invalid of [{ ...registration, registeredAt: -1 }, { ...registration, extra: true }, { ...registration, registeredAt: 'x' }]) {
+    mockFetch(() => json(invalid));
+    await assert.rejects(api.start(), AuthHttpError);
+  }
 });

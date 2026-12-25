@@ -43,6 +43,8 @@ with tempfile.TemporaryDirectory() as work:
         assert isinstance(rows, list)
         consent = json.loads(call('/api/metrics/consent', 200, owner=owner))
         assert consent == {'consentId': None, 'since': None}
+        enrollment = json.loads(call('/api/metrics/start', 200, {}, owner=owner))
+        assert enrollment == {'generation': None, 'since': None, 'registeredAt': None}
         if args.write_smoke:
             call('/api/sync/pull', 409, owner='wrong-owner')
             previous = next((r for r in reversed(rows)

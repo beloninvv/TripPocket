@@ -1,7 +1,8 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { eraseUsage } from '../../src/metrics/service.js';
 import { verifyStorage } from '../../src/sync/verify.js';
 import { convertStorage } from '../../src/sync/convert.js';
 import { assertStorageMode, StorageProtectionError } from '../../src/sync/protection.js';
@@ -232,9 +233,9 @@ describe('sync protocol integration', { skip }, () => {
     throw new Error(`No OTP message for ${email}`);
   }
 
-  async function newOwner(label: string): Promise<{ ownerId: string; cookie: string }> {
+  async function newOwner(label: string, overrideEmail?: string): Promise<{ ownerId: string; cookie: string; email: string }> {
     ownerSequence += 1;
-    const email = `sync-${label}-${ownerSequence}@example.com`;
+    const email = overrideEmail ?? `sync-${label}-${ownerSequence}@example.com`;
     await admin.query(
       'INSERT INTO allowed_emails (email) VALUES ($1) ON CONFLICT (email) DO NOTHING',
       [email]
@@ -268,7 +269,7 @@ describe('sync protocol integration', { skip }, () => {
     assert.equal(me.statusCode, 200);
     const ownerId = me.json().user.id as string;
     ownerByCookie.set(cookie, ownerId);
-    return { ownerId, cookie };
+    return { ownerId, cookie, email };
   }
 
   function ownerHeader(cookie: string): string {
@@ -1209,13 +1210,102 @@ describe('sync protocol integration', { skip }, () => {
     );
     assert.equal(sphereRows.rows[0]?.count, '0');
   });
-  it('binds optional daily activity to the session, consent generation and Moscow retention window', async () => {
+  it('starts on first login, excludes the probe, de-duplicates offline events and honors operator erasure', async () => {
+    await admin.query('DELETE FROM product_metrics_consent');
+    const a = await newOwner('pilot-a');
+    const b = await newOwner('pilot-b');
+    const probe = await newOwner('probe', 'smoke@trippocket.test');
+    const headers = { origin: env.publicOrigin, cookie: a.cookie, 'x-trippocket-owner': a.ownerId };
+    const call = (path: string, payload: object, h = headers) => app.inject({
+      method: 'POST', url: '/api/metrics/' + path, headers: h, payload,
+    });
+    const report = async () => (await admin.query('SELECT * FROM trippocket_pilot_report()')).rows;
+    const none = { generation: null, since: null, registeredAt: null };
+    // Neither account has opened a wallet yet. The service probe never counts.
+    assert.equal((await report()).length, 2);
+    const serviceHeaders = { ...headers, cookie: probe.cookie, 'x-trippocket-owner': probe.ownerId };
+    assert.deepEqual((await call('start', {}, serviceHeaders)).json(), none);
+    for (const enabled of [true, false]) {
+      assert.equal((await call('consent', { enabled })).statusCode, 404);
+    }
+    assert.equal((await call('erase', {})).statusCode, 404);
+    assert.equal((await report()).length, 2);
+    assert.equal((await call('start', { enabled: true })).statusCode, 400);
+    const start = (await call('start', {})).json();
+    assert.ok(Number.isSafeInteger(start.registeredAt) && start.registeredAt > 0);
+    assert.deepEqual((await call('start', {})).json(), start);
+    const { generation, since: day } = start;
+    const event = (kind: string, lag: number | null = null) =>
+      ({ delivery: randomUUID(), day, platform: 'ios', kind, lag });
+    const send = (events: object[]) => call('events', { generation, events });
+    const tabs = [event('tab_overview'), event('create_trip'), event('fund_deposit')];
+    assert.equal((await send(tabs)).statusCode, 204);
+    assert.ok((await report()).every(row => !row.days.length));
+    const entries = [event('income', 0), event('fund_expense', 1), event('trip_expense', 1)];
+    const another = { ...headers, cookie: b.cookie, 'x-trippocket-owner': b.ownerId };
+    assert.equal((await call('events', { generation, events: entries }, another)).statusCode, 409);
+    assert.equal((await call('events', { generation, events: entries }, { ...headers, cookie: b.cookie })).statusCode, 409);
+    const bad = { ...entries[0], note: 'private' };
+    assert.equal((await send([event('income', 1), bad])).statusCode, 400);
+    assert.equal((await send([{ ...entries[0], day: '2099-12-11' }])).statusCode, 400);
+    assert.equal((await send([{ ...entries[0], day: '2000-01-01' }])).statusCode, 400);
+    assert.equal((await call('events', { generation, events: entries }, { ...headers, origin: 'https://other.invalid' })).statusCode, 403);
+    assert.equal((await call('events', { generation, events: entries }, serviceHeaders)).statusCode, 409);
+    assert.equal((await app.inject({ method: 'POST', url: '/api/metrics/events', payload: { events: entries },
+      headers: { origin: env.publicOrigin } })).statusCode, 401);
+    const retries = await Promise.all([send(entries), send(entries)]);
+    assert.ok(retries.every(r => r.statusCode === 204));
+    const rows = await report();
+    const row = rows.find(item => item.events.length > 0);
+    assert.deepEqual(row?.days, [day]);
+    assert.equal(row?.registration, day);
+    assert.equal(row?.matured, false);
+    assert.equal(row?.events.length, 6);
+    assert.ok(row?.events.every((e: { n: number }) => e.n === 1));
+    assert.ok(!JSON.stringify(rows).includes(a.ownerId));
+    assert.ok(!JSON.stringify(rows).includes(generation));
+    assert.ok(!JSON.stringify(rows).includes(tabs[0]!.delivery));
+    assert.equal((await pull(a.cookie)).json().changes.length, 0);
+    for (const sql of ['SELECT * FROM product_metrics_events', 'DELETE FROM product_metrics_events',
+      'SELECT * FROM trippocket_pilot_report()', 'SELECT trippocket_prune_events(1)']) {
+      await assert.rejects(tenantQuery(a.ownerId, sql), /permission denied/);
+    }
+    await assert.rejects(tenantQuery(b.ownerId, 'INSERT INTO account_metrics_exclusions VALUES ($1)', [a.ownerId]), /permission denied/);
+    await assert.rejects(tenantQuery(b.ownerId,
+      "INSERT INTO product_metrics_events VALUES ($1, gen_random_uuid(), $2, 'ios', 'expense', null)", [a.ownerId, day]), /row-level security/);
+    // Expiry is enforced both by report bounds and by bounded maintenance.
+    await admin.query("INSERT INTO product_metrics_events VALUES ($1, gen_random_uuid(), $2::date - 90, 'ios', 'tab_add', null)",
+      [a.ownerId, day]);
+    assert.equal((await report()).find(r => r.events.length)?.events.length, 6);
+    assert.equal((await admin.query('SELECT trippocket_prune_events(1)::int AS n')).rows[0].n, 1);
+    const [write, erased] = await Promise.all([send([event('income', 1)]), eraseUsage(admin, a.email)]);
+    assert.ok([204, 409].includes(write.statusCode));
+    assert.equal(erased, true);
+    assert.deepEqual((await call('start', {})).json(), none);
+    assert.equal((await report()).length, 1);
+    assert.equal((await admin.query('SELECT * FROM product_metrics_events')).rowCount, 0);
+    assert.equal((await admin.query('SELECT * FROM product_metrics_days')).rowCount, 0);
+    assert.equal((await tenantQuery(b.ownerId, 'SELECT * FROM account_metrics_exclusions')).rowCount, 0);
+    assert.equal((await send(entries)).statusCode, 409);
+    assert.equal(await eraseUsage(admin, a.email), true);
+    assert.equal(await eraseUsage(admin, probe.email), false);
+    assert.equal(await eraseUsage(admin, 'missing@example.com'), false);
+    await assert.rejects(tenantQuery(a.ownerId, 'DELETE FROM account_metrics_exclusions'), /permission denied/);
+    await assert.rejects(tenantQuery(a.ownerId,
+      'INSERT INTO product_metrics_consent (owner_id) VALUES ($1)', [a.ownerId]), /row-level security/);
+    assert.equal((await pull(a.cookie)).statusCode, 200);
+    assert.equal((await report()).filter(r => r.registration).length, 1);
+  });
+
+  it('binds legacy daily activity to the session, enrollment generation and Moscow retention window', async () => {
     const a = await newOwner('metrics-a');
     const b = await newOwner('metrics-b');
+    // Simulate pre-012 wallets with no previous enrollment.
+    await admin.query('DELETE FROM product_metrics_consent');
     const url = '/api/metrics/consent';
     const headers = { origin: env.publicOrigin, cookie: a.cookie, 'x-trippocket-owner': a.ownerId };
     const get = () => app.inject({ method: 'GET', url, headers });
-    const set = (enabled: boolean) => app.inject({ method: 'POST', url, headers, payload: { enabled } });
+    const start = (h = headers) => app.inject({ method: 'POST', url: '/api/metrics/start', headers: h, payload: {} });
     const activity = (consentId: string, days: string[]) => app.inject({
       method: 'POST', url: '/api/metrics/activity', headers, payload: { consentId, days },
     });
@@ -1229,7 +1319,7 @@ describe('sync protocol integration', { skip }, () => {
     assert.equal((await app.inject({ method: 'GET', url, headers: { cookie: a.cookie } })).statusCode, 400);
     assert.equal((await app.inject({ method: 'GET', url: url + '?name=example', headers })).statusCode, 400);
     assert.equal((await app.inject({ method: 'GET', url: '/api/metrics/report', headers })).statusCode, 404);
-    for (const endpoint of [url, '/api/metrics/activity']) {
+    for (const endpoint of ['/api/metrics/start', '/api/metrics/events', '/api/metrics/activity']) {
       const req = { method: 'POST' as const, url: endpoint, payload: { enabled: true } };
       assert.equal((await app.inject({ ...req, headers: { ...headers, origin: 'https://other.invalid' } })).statusCode, 403);
       assert.equal((await app.inject({ ...req, headers: { ...headers, 'sec-fetch-site': 'cross-site' } })).statusCode, 403);
@@ -1243,9 +1333,10 @@ describe('sync protocol integration', { skip }, () => {
     const day = (offset: number) => new Date(Date.parse(today) + offset * 86400000).toISOString().slice(0, 10);
     const uuid = 'feeedb8d-6445-40b6-aad3-79a28dfd3567';
     assert.equal((await activity(uuid, [today])).statusCode, 409);
-    const enabled = await Promise.all([set(true), set(true)]);
-    const consent = enabled[0].json();
-    assert.deepEqual(enabled[1].json(), consent);
+    const enabled = await Promise.all([start(), start()]);
+    assert.deepEqual(enabled[1].json(), enabled[0].json());
+    assert.equal(enabled[0].json().registeredAt, null);
+    const consent = { consentId: enabled[0].json().generation };
     assert.deepEqual((await get()).json(), { consentId: consent.consentId, since: today });
     assert.deepEqual(await report(), [{ days: [], previously_active: false }]);
     assert.equal((await activity(uuid, [today])).statusCode, 409);
@@ -1265,14 +1356,13 @@ describe('sync protocol integration', { skip }, () => {
     assert.deepEqual((await app.inject({ method: 'GET', url, headers: foreign })).json(), none);
     assert.equal((await app.inject({ method: 'POST', url: '/api/metrics/activity', headers: foreign,
       payload: { consentId: consent.consentId, days: [today] } })).statusCode, 409);
-    const setB = (enabled: boolean) => app.inject({ method: 'POST', url, headers: foreign, payload: { enabled } });
-    assert.equal((await setB(true)).statusCode, 200);
+    assert.equal((await start(foreign)).statusCode, 200);
     assert.deepEqual((await report()).sort((x, y) => x.days.length - y.days.length), [
       { days: [], previously_active: false }, { days: [today], previously_active: false },
     ]);
-    assert.equal((await setB(false)).statusCode, 200);
+    assert.equal(await eraseUsage(admin, b.email), true);
     assert.equal((await runtime.query('SELECT owner_id FROM product_metrics_consent')).rowCount, 0);
-    assert.equal((await tenantQuery(b.ownerId, 'DELETE FROM product_metrics_consent')).rowCount, 0);
+    await assert.rejects(tenantQuery(b.ownerId, 'DELETE FROM product_metrics_consent'), /permission denied/);
     await assert.rejects(tenantQuery(b.ownerId,
       'INSERT INTO product_metrics_days VALUES ($1, $2)', [a.ownerId, today]), /row-level security/);
     await assert.rejects(tenantQuery(a.ownerId,
@@ -1294,28 +1384,31 @@ describe('sync protocol integration', { skip }, () => {
       assert.deepEqual(await report(), [{ days: window, previously_active: true }]);
       assert.equal((await admin.query('SELECT trippocket_prune_metrics(1)::int AS n')).rows[0]?.n, removed);
     }
-    assert.deepEqual((await set(false)).json(), none);
-    assert.deepEqual((await set(false)).json(), none);
+    // A restore recreates enrollment with a fresh generation.
+    await admin.query('DELETE FROM product_metrics_consent WHERE owner_id=$1', [a.ownerId]);
+    assert.deepEqual((await get()).json(), none);
     assert.equal((await admin.query('SELECT * FROM product_metrics_days')).rowCount, 0);
     assert.deepEqual(await report(), []);
-    const fresh = (await set(true)).json();
+    const fresh = { consentId: (await start()).json().generation };
     assert.notEqual(fresh.consentId, consent.consentId);
     const stale = await activity(consent.consentId, [today]);
     assert.equal(stale.statusCode, 409);
     assert.deepEqual(stale.json(), { error: 'METRICS_CONSENT_CHANGED' });
     assert.deepEqual(await report(), [{ days: [], previously_active: false }]);
-    const [race, revoked] = await Promise.all([activity(fresh.consentId, [today]), set(false)]);
+    const [race, revoked] = await Promise.all([activity(fresh.consentId, [today]), eraseUsage(admin, a.email)]);
     assert.ok([204, 409].includes(race.statusCode));
-    assert.deepEqual(revoked.json(), none);
+    assert.equal(revoked, true);
     assert.deepEqual(await report(), []);
 
     const limited = await buildApp({ env: { ...env, sync: { ...env.sync,
       http: { ...env.sync.http, ownerLimit: 1, windowSeconds: 3600 } } }, pool: runtime, mailer, turnstile: null });
     try {
       assert.equal((await limited.app.inject({ method: 'GET', url, headers })).statusCode, 200);
-      const denied = await limited.app.inject({ method: 'POST', url, headers, payload: { enabled: true } });
+      const denied = await limited.app.inject({ method: 'POST', url: '/api/metrics/start', headers, payload: {} });
       assert.equal(denied.statusCode, 429);
       assert.ok(denied.headers['retry-after']);
+      const wallet = await limited.app.inject({ method: 'GET', url: '/api/sync/pull?cursor=0', headers });
+      assert.equal(wallet.statusCode, 200, 'usage budget must not block wallet sync');
     } finally { await limited.app.close(); }
   });
 
