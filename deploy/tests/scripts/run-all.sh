@@ -11,6 +11,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 python3 "$SCRIPT_DIR/test-env-literals.py"
 python3 "$SCRIPT_DIR/test-pilot.py"
 python3 "$SCRIPT_DIR/test-private-report.py"
+python3 "$SCRIPT_DIR/test-analytics.py"
 "$SCRIPT_DIR/test-stack.sh"
 "$SCRIPT_DIR/test-protected-stack.sh"
 echo "all deploy checks passed"

@@ -1,0 +1,11 @@
+[Unit]
+Description=TripPocket Analytics operator pairing
+
+[Socket]
+ListenStream=/run/trippocket-analytics-pair.sock
+Accept=no
+Service=trippocket-analytics.service
+FileDescriptorName=pair
+SocketUser=serveradmin
+SocketMode=0600
+RemoveOnStop=yes

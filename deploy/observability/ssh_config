@@ -16,3 +16,4 @@ Host home-panels
     ExitOnForwardFailure yes
     LocalForward 127.0.0.1:13000 172.31.58.2:3000
     LocalForward 127.0.0.1:13001 172.31.58.3:3001
+    LocalForward 127.0.0.1:13002 127.0.0.1:13002

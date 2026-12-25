@@ -34,11 +34,15 @@ ssh -F .local/ssh/config home-server 'hostname; echo "$SSH_CONNECTION"'
 "$HOME/Library/Application Support/HomeServer/open.command" --connect
 curl --noproxy '*' -fsS http://127.0.0.1:13000/api/health
 curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:13001/dashboard
+curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:13002/
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:13002/api/report
 /opt/homebrew/bin/python3 -I "$HOME/Library/Application Support/TripPocketBackup/pull.py"
 ```
 
 Удалённый SSH должен показать home-server и два адреса Tailscale с портом 22
 на сервере. Ожидается ответ Grafana со статусом БД ok и HTTP 200 от Kuma.
+Для [панели аналитики](../deploy/analytics/README.md) ожидается 200 от
+страницы подключения и 401 при запросе данных без авторизации.
 Для проверки загрузки [зашифрованной копии](backup-options.md) сверить дату
 снимка, количество и успешность чтения репозитория. Доступ с Mac требует
 работающей Ubuntu, подключения обоих устройств к интернету и авторизации

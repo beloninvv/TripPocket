@@ -16,6 +16,12 @@
 [open.command](../deploy/observability/open.command) подключает туннель и открывает
 обе панели. Для подключения без браузера использовать ключ `--connect`.
 
+Отдельная [TripPocket Analytics](http://127.0.0.1:13002/) показывает
+продуктовые показатели. При первом входе на Mac запустите
+`~/Applications/TripPocket Analytics.command` через Finder. Далее используйте
+закладку. Для панели не нужны пароли от Grafana, Ubuntu или кошелька.
+См. [порядок подключения и обслуживания](../deploy/analytics/README.md).
+
 С 25 декабря туннель на этом Mac поддерживает пользовательская служба
 `~/Library/LaunchAgents/local.homeserver.panels.plist`. Она запускает
 `ssh -NT` с установленным ssh_config, псевдонимом home-panels и сокетом
@@ -68,7 +74,7 @@ Kuma проверяет /api, /postgres, /https, /ubuntu и /backup каждую
 - Для отдельной системной учётной записи homepanels без оболочки к концу
   /etc/ssh/sshd_config добавлен Include /etc/ssh/home-observability.conf.
   [Условия доступа](../deploy/observability/sshd-panels.conf) разрешают только
-  два конечных адреса. Ограничения продублированы у открытого ключа
+  три конечных адреса. Ограничения продублированы у открытого ключа
   /etc/home-observability-panels.pub через restrict,port-forwarding и permitopen.
   MaxSessions 0 запрещает shell, exec и SFTP. Проверять изменения через sshd -t
   и sshd -T -C перед reload. Политика serveradmin осталась прежней.
