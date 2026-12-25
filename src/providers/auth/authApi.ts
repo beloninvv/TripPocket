@@ -1,3 +1,4 @@
+import { withDeadline } from '../../lib/requestDeadline';
 import type {
   AuthConfig,
   AuthUser,
@@ -94,26 +95,24 @@ function errorCode(body: unknown, fallback: string): string {
 
 async function request(path: string, init: RequestInit = {}): Promise<ParsedResponse> {
   let response: Response;
+  let text: string;
   try {
-    response = await fetch(path, {
-      ...init,
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: {
-        accept: 'application/json',
-        ...(init.body ? { 'content-type': 'application/json' } : {}),
-        ...(init.headers ?? {}),
-      },
-    });
+    ({ response, text } = await withDeadline(async (signal) => {
+      const response = await fetch(path, {
+        ...init,
+        signal,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          accept: 'application/json',
+          ...(init.body ? { 'content-type': 'application/json' } : {}),
+          ...(init.headers ?? {}),
+        },
+      });
+      return { response, text: response.status === 401 ? '' : await response.text() };
+    }, init.signal));
   } catch (error) {
     throw new AuthNetworkError('Auth request failed', error);
-  }
-
-  let text = '';
-  try {
-    text = await response.text();
-  } catch (error) {
-    throw new AuthNetworkError('Auth response could not be read', error);
   }
 
   let body: unknown = null;

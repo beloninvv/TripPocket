@@ -97,3 +97,31 @@ describe('owner-bound fetch transport', () => {
     );
   });
 });
+
+describe('request deadlines', () => {
+  for (const phase of ['fetch', 'body']) {
+    it(`aborts a stalled ${phase} and returns an offline error even without abort support`, async () => {
+      let requestSignal: AbortSignal | undefined;
+      const transport = createFetchTransport({
+        expectedOwner: 'user_a',
+        timeoutMs: 20,
+        fetchImpl: async (_, init) => {
+          requestSignal = init?.signal ?? undefined;
+          if (phase === 'fetch') return new Promise<Response>(() => {});
+          return new Response(new ReadableStream());
+        },
+      });
+      await assert.rejects(transport.me(), (error) =>
+        error instanceof SyncNetworkError && error.cause instanceof Error && error.cause.name === 'RequestTimeout');
+      assert.ok(requestSignal?.aborted);
+    });
+  }
+
+  it('respects caller cancellation and a confirmed 401 even when its body stalls', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const transport = transportWith([new Response(new ReadableStream(), { status: 401 })]);
+    await assert.rejects(transport.me(controller.signal), { name: 'AbortError' });
+    await assert.rejects(transport.me(), SyncAuthError);
+  });
+});

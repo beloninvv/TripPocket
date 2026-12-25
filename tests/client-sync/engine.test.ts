@@ -3,7 +3,8 @@ import { describe, it } from 'node:test';
 import { SyncEngine } from '../../src/sync/engine';
 import { getMeta } from '../../src/sync/schema';
 import { countOutbox, listDirty, listOutbox } from '../../src/sync/store';
-import { SyncAuthError, SyncNetworkError } from '../../src/sync/transport';
+import { RequestTimeout } from '../../src/lib/requestDeadline';
+import { SyncAuthError, SyncHttpError, SyncNetworkError } from '../../src/sync/transport';
 import { FakeSyncServer, FakeTransport } from './helpers/fakeServer';
 import { NodeSyncDatabase } from './helpers/nodeDatabase';
 import {
@@ -476,4 +477,32 @@ describe('sync engine', () => {
     assert.equal(await getMeta(db, 'pull_cursor'), '2');
     await db.closeAsync();
   });
+});
+
+it('does not bypass Retry-After on wake or manual sync, then clears the issue', async () => {
+  const db = await createLocalDb(dbPath(await tempDir()));
+  const clock = makeClock();
+  const server = new FakeSyncServer();
+  const transport = new FakeTransport(server, {
+    me: async (count) => {
+      if (count === 1) throw new SyncHttpError(429, 'RATE_LIMITED', null, 6000);
+      if (count === 2) throw new SyncNetworkError('network', new RequestTimeout());
+      return server.me();
+    },
+  });
+  const engine = makeEngine(db, transport, { clock });
+  await insertSphere(db, 's', { name: 'Pending' });
+  assert.equal((await engine.runOnce()).state, 'offline');
+  assert.equal((await engine.getStatus()).issue, 'rateLimit');
+  await engine.runOnce();
+  assert.equal(transport.meCalls, 1);
+  clock.advance(6001);
+  await engine.runOnce();
+  assert.equal((await engine.getStatus()).issue, 'timeout');
+  assert.equal((await engine.getStatus()).pendingCount, 1);
+  assert.equal((await engine.runOnce()).state, 'success');
+  assert.equal((await engine.getStatus()).issue, null);
+  assert.equal((await engine.getStatus()).httpStatus, null);
+  assert.equal(server.cursor, 1n);
+  await db.closeAsync();
 });

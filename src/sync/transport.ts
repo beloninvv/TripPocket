@@ -1,3 +1,4 @@
+import { withDeadline } from '../lib/requestDeadline';
 import { SyncAccountChangedError, SyncProtocolError } from './errors';
 import type { WireOperation } from './types';
 
@@ -55,6 +56,7 @@ export type FetchTransportOptions = {
   basePath?: string;
   fetchImpl?: typeof fetch;
   credentials?: RequestCredentials;
+  timeoutMs?: number;
 };
 
 function parseRetryAfter(value: string | null): number | null {
@@ -119,19 +121,20 @@ export function createFetchTransport(options: FetchTransportOptions): SyncTransp
     signal?: AbortSignal
   ): Promise<{ status: number; ok: boolean; body: unknown; retryAfterMs: number | null }> {
     let response: Response;
+    let parsed: Awaited<ReturnType<typeof readJson>>;
     try {
-      response = await fetchImpl(`${basePath}${path}`, {
-        ...init,
-        credentials,
-        cache: 'no-store',
-        signal,
-      });
+      ({ response, parsed } = await withDeadline(async (requestSignal) => {
+        const response = await fetchImpl(`${basePath}${path}`, {
+          ...init, credentials, cache: 'no-store', signal: requestSignal,
+        });
+        if (response.status === 401) throw new SyncAuthError();
+        return { response, parsed: await readJson(response) };
+      }, signal, options.timeoutMs));
     } catch (error) {
+      if (error instanceof SyncAuthError || error instanceof SyncNetworkError) throw error;
       if (error instanceof Error && error.name === 'AbortError') throw error;
       throw new SyncNetworkError('Sync request failed', error);
     }
-    const parsed = await readJson(response);
-    if (response.status === 401) throw new SyncAuthError();
     if (response.status === 409 && errorCode(parsed.body, '') === 'ACCOUNT_CHANGED') {
       throw new SyncAccountChangedError(expectedOwner, null);
     }

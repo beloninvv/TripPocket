@@ -29,6 +29,7 @@ import type {
   SyncConflictResolution,
   SyncStatus,
 } from '../../sync/types';
+import { WalletLock } from './WalletLock';
 import { getSetting } from '../../repositories/settingsRepo';
 import { installAccountWriteGuard } from '../../services/accountGuard';
 import { LANGUAGES, Language, setLanguage } from '../../i18n';
@@ -452,21 +453,30 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
     };
     tick();
     const interval = setInterval(tick, 4000);
-    const online = () => {
-      if (active) void runSync();
+    const connection = (navigator as Navigator & { connection?: EventTarget }).connection;
+    let pending: ReturnType<typeof setTimeout> | null = null;
+    const wake = () => {
+      if (!active || document.visibilityState === 'hidden') return;
+      if (pending) clearTimeout(pending);
+      pending = setTimeout(() => {
+        pending = null;
+        if (active) void runSync().catch(() => void refreshStatus());
+      }, 350);
     };
-    const visible = () => {
-      if (active && document.visibilityState === 'visible') void runSync();
-    };
-    window.addEventListener('online', online);
-    window.addEventListener('focus', online);
-    document.addEventListener('visibilitychange', visible);
+    window.addEventListener('online', wake);
+    window.addEventListener('focus', wake);
+    window.addEventListener('pageshow', wake);
+    document.addEventListener('visibilitychange', wake);
+    connection?.addEventListener('change', wake);
     return () => {
       active = false;
+      if (pending) clearTimeout(pending);
       clearInterval(interval);
-      window.removeEventListener('online', online);
-      window.removeEventListener('focus', online);
-      document.removeEventListener('visibilitychange', visible);
+      window.removeEventListener('online', wake);
+      window.removeEventListener('focus', wake);
+      window.removeEventListener('pageshow', wake);
+      document.removeEventListener('visibilitychange', wake);
+      connection?.removeEventListener('change', wake);
     };
   }, [state.kind, refreshStatus, runSync]);
 
@@ -474,7 +484,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
     return (
       <AccountProvider value={accountValue}>
         <ThemeProvider key={`${state.identity.ownerId}:${state.identity.generation}`}>
-          {children}
+          <WalletLock owner={state.identity.ownerId}>{children}</WalletLock>
         </ThemeProvider>
       </AccountProvider>
     );
