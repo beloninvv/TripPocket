@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { WebFunds } from '../../src/components/WebFunds';
 import { ProgressBar } from '../../src/components/ProgressBar';
 import { Screen } from '../../src/components/Screen';
 import { useFunds } from '../../src/hooks/data';
@@ -17,7 +18,11 @@ export default function FundsScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { funds, entries } = useFunds();
+  const { funds, entries, loading } = useFunds();
+
+  if (Platform.OS === 'web') {
+    return <WebFunds funds={funds} entries={entries} loading={loading} />;
+  }
 
   return (
     <Screen title={t('funds.title')}>

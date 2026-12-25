@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { WebTrips } from '../../src/components/WebTrips';
 import { Screen } from '../../src/components/Screen';
 import { useActiveTrip, useTrips } from '../../src/hooks/data';
 import { formatAmount } from '../../src/lib/currencies';
@@ -16,13 +17,17 @@ export default function TripsScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { trips, reload } = useTrips();
+  const { trips, loading, reload } = useTrips();
   const { trip: active, reload: reloadActive } = useActiveTrip();
 
   // Тап по активной поездке снимает выбор — в «Добавить» пропадает тумблер поездки
   async function makeActive(id: string) {
     await setActiveTrip(active?.id === id ? '' : id);
     await Promise.all([reload(), reloadActive()]);
+  }
+
+  if (Platform.OS === 'web') {
+    return <WebTrips trips={trips} active={active} loading={loading} onToggle={makeActive} />;
   }
 
   return (

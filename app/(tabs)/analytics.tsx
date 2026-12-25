@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BarChart, LineChart, PieChart } from 'react-native-gifted-charts';
 import { useTranslation } from 'react-i18next';
 
+import { WebOverview } from '../../src/components/WebOverview';
 import { ProgressBar } from '../../src/components/ProgressBar';
 import { Screen } from '../../src/components/Screen';
 import { useActiveTrip, useOwnDeposits, useSpheres, useTransactions } from '../../src/hooks/data';
@@ -31,6 +32,10 @@ import { useTheme } from '../../src/theme/ThemeProvider';
 type Mode = 'wallet' | 'trip';
 
 export default function OverviewScreen() {
+  return Platform.OS === 'web' ? <WebOverview /> : <NativeOverview />;
+}
+
+function NativeOverview() {
   const { t, i18n } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);

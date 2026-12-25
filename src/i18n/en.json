@@ -70,7 +70,20 @@
     "title": "Journal",
     "empty": "No entries",
     "search": "Search entries",
-    "deleteConfirm": "Delete this entry?"
+    "deleteConfirm": "Delete this entry?",
+    "visibleTotals": "Totals for shown entries",
+    "entryCount": "Entries this month · {{count}}",
+    "filteredCount": "Matching entries · {{count}}",
+    "reset": "Reset filters",
+    "missingRates": "Entries missing a rate are excluded from totals · {{count}}",
+    "clearSearch": "Clear search",
+    "filters": "Entry filters",
+    "noMatches": "No matches",
+    "noMatchesHint": "Try a different search or reset your filters.",
+    "emptyHint": "Your expenses and income for this month will appear here.",
+    "noRate": "Rate unavailable",
+    "deleteEntry": "Delete entry — {{category}}",
+    "more": "Show more"
   },
   "overview": {
     "title": "Overview",
@@ -121,7 +134,17 @@
     "active": "Active",
     "makeActive": "Make active",
     "deselectHint": "Tap the active trip to deselect it — then the Add screen hides the trip toggle",
-    "deleteConfirm": "Delete trip and all its expenses?"
+    "deleteConfirm": "Delete trip and all its expenses?",
+    "designSubtitle": "Plans, budgets and spending on the road",
+    "emptyNote": "Choose a currency and set a budget. Add purchases straight from your wallet.",
+    "choose": "Select trip",
+    "stopActive": "Deselect trip",
+    "openOverview": "Trip overview",
+    "noDates": "Dates not set",
+    "spent": "Spent",
+    "remaining": "Remaining",
+    "overBudget": "Over budget",
+    "noBudget": "No budget"
   },
   "funds": {
     "title": "Funds",
@@ -151,7 +174,14 @@
     "source_my_parents": "My parents",
     "source_partner_parents": "Her parents",
     "source_common": "Shared",
-    "deleteConfirm": "Delete this fund and all its entries?"
+    "deleteConfirm": "Delete this fund and all its entries?",
+    "intro": "Your goals and savings",
+    "emptyHint": "Set a savings target or simply put money aside at your own pace.",
+    "openFund": "Open fund",
+    "noGoal": "No target amount",
+    "contributions": "Contributions",
+    "spent": "Spent",
+    "targetBy": "By"
   },
   "settings": {
     "title": "Settings",
@@ -175,7 +205,8 @@
     "ratesUpdated": "Rates updated",
     "ratesUpdatedAt": "updated",
     "about": "About",
-    "importSyncWarning": "Importing replaces data in the current account and creates changes to sync. Make sure you have a backup first."
+    "importSyncWarning": "Importing replaces data in the current account and creates changes to sync. Make sure you have a backup first.",
+    "exportStarted": "Export file is ready"
   },
   "templates": {
     "title": "Templates",
@@ -228,7 +259,7 @@
   "webPilot": {
     "label": "TripPocket web",
     "loading": "Downloading app files for offline use…",
-    "ready": "App files are ready to open offline. Sync status is shown in account settings.",
+    "ready": "✓ Available offline",
     "error": "Offline cache is not ready. Connect to the internet and reopen the app.",
     "development": "Offline mode is available in the web build"
   },
@@ -330,5 +361,35 @@
     "entity_funds": "Savings fund",
     "entity_fund_entries": "Fund entry",
     "entity_settings": "Setting"
+  },
+  "walletUI": {
+    "previous": "Previous month",
+    "current": "Current month",
+    "next": "Next month"
+  },
+  "report": {
+    "mode": "Wallet or trip",
+    "month": "Month",
+    "days": "{{count}} days",
+    "filters": "Filters",
+    "noTrips": "Exclude trips",
+    "allSpheres": "All spheres",
+    "noComparison": "No comparison available",
+    "flat": "No change",
+    "vs": "compared with",
+    "changes": "What changed",
+    "noExpenses": "No purchases with a known exchange rate",
+    "fullMonth": "Monthly statement",
+    "unfiltered": "all entries",
+    "biggest": "Largest purchase",
+    "free": "Days without purchases",
+    "activity": "Purchases in this period",
+    "flow": "Cash flow",
+    "vsMonth": "vs previous month",
+    "count": "Purchases",
+    "empty": "No purchases in this period",
+    "avg": "average",
+    "difference": "Wallet change",
+    "saving": "Your deposits in {{currency}}"
   }
 }

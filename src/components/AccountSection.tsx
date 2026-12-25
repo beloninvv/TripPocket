@@ -207,9 +207,9 @@ export function AccountSection() {
             <Text style={styles.name} numberOfLines={1}>
               {account.descriptor.name || t('account.defaultName')}
             </Text>
-            <Text style={styles.email} numberOfLines={1}>
-              {account.descriptor.email}
-            </Text>
+            {account.descriptor.name !== account.descriptor.email && (
+              <Text style={styles.email} numberOfLines={1}>{account.descriptor.email}</Text>
+            )}
           </View>
         </View>
 
