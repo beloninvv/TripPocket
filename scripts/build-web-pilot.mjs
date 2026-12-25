@@ -67,6 +67,10 @@ hash.update(await readFile(fileURLToPath(import.meta.url)));
 hash.update(JSON.stringify(routeManifest));
 for (const file of files) hash.update(file).update(await readFile(path.join(outputRoot, file)));
 const version = hash.digest('hex').slice(0, 20);
+const shellPath = path.join(outputRoot, 'index.html');
+const shell = await readFile(shellPath, 'utf8');
+if (!shell.includes('</head>')) throw new Error('Missing HTML head');
+await writeFile(shellPath, shell.replace('</head>', `<meta name="trippocket-build" content="${version}" /></head>`));
 // Match the browser's URLs exactly. EAS Hosting treats literal '@' differently
 // from '%40' and falls back to index.html for the latter, even with HTTP 200.
 // The login document is deliberately not precached: it is network-only and must

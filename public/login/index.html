@@ -445,20 +445,31 @@
           }
           return true;
         }
-        async function postJson(path, body) {
-          let response;
+        async function fetchJson(path, options) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 15000);
           try {
-            response = await fetch(path, {
+            const response = await fetch(path, { ...options, signal: controller.signal });
+            const data = response.ok && response.status !== 204 ? await response.json() : null;
+            return { response, data };
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+        async function postJson(path, body) {
+          let response, data;
+          try {
+            ({ response, data } = await fetchJson(path, {
               method: 'POST',
               credentials: 'same-origin',
               cache: 'no-store',
               headers: { 'content-type': 'application/json', accept: 'application/json' },
               body: JSON.stringify(body)
-            });
+            }));
           } catch (_) {
             return { kind: 'network' };
           }
-          if (response.ok) return { kind: 'ok', response };
+          if (response.ok) return { kind: 'ok', data };
           if (response.status === 403) return { kind: 'challenge' };
           if (response.status === 429) return { kind: 'rate', ms: retryAfterMs(response) };
           if (response.status === 503) return { kind: 'unavailable', ms: retryAfterMs(response) };
@@ -543,6 +554,15 @@
             // is ever placed in the URL.
             codeInput.value = '';
             resetTurnstile();
+            // The reset is restricted to this tab, this owner and a successful
+            // OTP verification. A URL parameter or an existing cookie cannot reset it.
+            try {
+              const recovery = sessionStorage.getItem('trippocket.pin.recovery');
+              sessionStorage.removeItem('trippocket.pin.recovery');
+              if (reason === 'pin' && recovery && result.data?.user?.id === recovery) {
+                localStorage.removeItem('trippocket.pin.v1.' + recovery);
+              }
+            } catch (_) { /* Leave the device lock in place if storage failed. */ }
             location.replace('/');
             return;
           }
@@ -617,13 +637,12 @@
 
         (async () => {
           try {
-            const response = await fetch('/api/auth-config', {
+            const { response, data } = await fetchJson('/api/auth-config', {
               credentials: 'same-origin',
               cache: 'no-store',
               headers: { accept: 'application/json' }
             });
             if (!response.ok) throw new Error('config');
-            const data = await response.json();
             config = {
               challengeRequired: data.challengeRequired === true,
               siteKey: typeof data.siteKey === 'string' ? data.siteKey : null,

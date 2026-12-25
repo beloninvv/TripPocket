@@ -43,6 +43,7 @@ import type {
   WirePushResponse,
 } from './types';
 import { SYNC_ENTITIES } from './types';
+import { RequestTimeout } from '../lib/requestDeadline';
 import { isVersionString } from './decimal';
 import { validateEntityData, validateEntityKey } from './validate';
 import { SyncProtocolError, validatePullResponse, validatePushResponse } from './wire';
@@ -65,6 +66,8 @@ export type SyncEngineOptions = {
 };
 
 type MutableStatus = {
+  issue: SyncStatus['issue'];
+  httpStatus: number | null;
   state: SyncEngineState;
   lastError: string | null;
   lastRunAt: number | null;
@@ -173,6 +176,8 @@ export class SyncEngine {
   private accountChanged = false;
   private failures = 0;
   private status: MutableStatus = {
+    issue: null,
+    httpStatus: null,
     state: 'idle',
     lastError: null,
     lastRunAt: null,
@@ -246,8 +251,23 @@ export class SyncEngine {
         error: 'engine closed',
       });
     }
+    const retryAt = this.status.nextRetryAt;
+    if (retryAt !== null && retryAt > this.now()) {
+      const { state, lastError } = this.status;
+      return getMeta(this.db, 'pull_cursor').then((cursor) => ({
+        state, pushed: 0, pulled: 0, cursor: cursor ?? '0', error: lastError,
+      }));
+    }
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
     this.running = this.withLock(() => this.cycle()).finally(() => {
       this.running = null;
+      // An immediate retry after a network change also resets the periodic loop.
+      if (this.stopped || this.closed || this.accountChanged || this.status.state === 'paused_auth') return;
+      const retryAt = this.status.nextRetryAt;
+      this.schedule(retryAt !== null && retryAt > this.now()
+        ? retryAt - this.now()
+        : this.backoffDelay(this.status.state));
     });
     return this.running;
   }
@@ -262,22 +282,15 @@ export class SyncEngine {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.runOnce()
-        .then((result) => {
-          if (this.stopped || this.closed || this.accountChanged) return;
-          if (result.state === 'paused_auth' || result.state === 'account_changed') return;
-          const retryAt = this.status.nextRetryAt;
-          const delay =
-            retryAt !== null && retryAt > this.now() ? retryAt - this.now() : this.backoffDelay(result.state);
-          this.schedule(delay);
-        })
-        .catch((error: unknown) => {
-          if (this.stopped || this.closed) return;
-          this.status.state = 'error';
-          this.status.lastError = errorMessage(error);
-          this.schedule(this.backoffDelay('error'));
-        });
-    }, delayMs);
+      const retryAt = this.status.nextRetryAt;
+      if (retryAt !== null && retryAt > this.now()) {
+        this.schedule(retryAt - this.now());
+        return;
+      }
+      void this.runOnce().catch((error: unknown) => {
+        if (!this.stopped && !this.closed) this.applyError(error);
+      });
+    }, Math.min(delayMs, 2_147_483_647));
   }
 
   private backoffDelay(state: SyncEngineState): number {
@@ -292,6 +305,9 @@ export class SyncEngine {
   }
 
   private async cycle(): Promise<SyncCycleResult> {
+    this.status.issue = null;
+    this.status.httpStatus = null;
+    this.status.nextRetryAt = null;
     this.status.state = 'running';
     this.status.lastRunAt = this.now();
     this.abort = new AbortController();
@@ -331,6 +347,9 @@ export class SyncEngine {
   }
 
   private applyError(error: unknown): void {
+    this.status.httpStatus = error instanceof SyncHttpError ? error.status : null;
+    this.status.issue = null;
+    this.status.nextRetryAt = null;
     this.status.lastError = errorMessage(error);
     if (error instanceof SyncAuthError) {
       this.status.state = 'paused_auth';
@@ -343,6 +362,7 @@ export class SyncEngine {
       return;
     }
     if (error instanceof SyncHttpError) {
+      this.status.issue = error.status === 429 ? 'rateLimit' : error.status >= 500 ? 'server' : 'request';
       if (error.status === 429 || error.status === 503 || error.status >= 500) {
         this.status.state = 'offline';
         this.status.nextRetryAt =
@@ -353,9 +373,12 @@ export class SyncEngine {
       return;
     }
     if (error instanceof SyncNetworkError || isAbort(error)) {
+      this.status.issue = error instanceof SyncNetworkError && error.cause instanceof RequestTimeout
+        ? 'timeout' : 'network';
       this.status.state = isAbort(error) && this.stopped ? 'idle' : 'offline';
       return;
     }
+    this.status.issue = error instanceof SyncProtocolError ? 'protocol' : 'local';
     this.status.state = 'error';
   }
 
@@ -541,6 +564,8 @@ export class SyncEngine {
     return {
       state: this.status.state,
       userId: this.serverUserId,
+      issue: this.status.issue,
+      httpStatus: this.status.httpStatus,
       bootstrap: bootstrap ? 'complete' : 'required',
       cursor: cursor ?? '0',
       pendingCount: pending,

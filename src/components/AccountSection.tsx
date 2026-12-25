@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { PinSettings } from '../providers/auth/WalletLock';
 import { useAccount } from '../providers/auth/context';
 import {
   AuthHttpError,
@@ -11,7 +12,8 @@ import {
 } from '../providers/auth/authApi';
 import type { SessionInfo } from '../providers/auth/types';
 import type { SyncStatus } from '../sync/types';
-import { formatDay } from '../lib/date';
+import { BuildStatus } from './BuildStatus';
+import { RequestTimeout } from '../lib/requestDeadline';
 import { confirmAction, notify } from './feedback';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../theme';
 import { useTheme } from '../theme/ThemeProvider';
@@ -68,28 +70,29 @@ export function AccountSection() {
   const [sessionOpen, setSessionOpen] = useState(false);
   const [sessions, setSessions] = useState<SessionInfo[] | null>(null);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
-  const [sessionsError, setSessionsError] = useState(false);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [sessionsBusy, setSessionsBusy] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const loadSessions = useCallback(async () => {
     if (!account) return;
     setSessionsBusy(true);
-    setSessionsError(false);
+    setSessionsError(null);
     try {
       const result = await account.listSessions();
       setSessions(result.sessions);
       setCurrentSessionId(result.currentSessionId);
-    } catch {
-      setSessionsError(true);
+    } catch (error) {
+      const key = error instanceof AuthNetworkError
+        ? (error.cause instanceof RequestTimeout ? 'timeout' : 'network')
+        : error instanceof AuthHttpError && error.status >= 500 ? 'server'
+        : error instanceof AuthHttpError && error.status === 429 ? 'rateLimit'
+        : error instanceof AuthHttpError && error.status === 200 ? 'protocol' : 'request';
+      setSessionsError(t(`account.issue_${key}`));
     } finally {
       setSessionsBusy(false);
     }
-  }, [account]);
-
-  useEffect(() => {
-    if (sessionOpen) void loadSessions();
-  }, [sessionOpen, loadSessions]);
+  }, [account, t]);
 
   if (!account) return null;
 
@@ -99,16 +102,26 @@ export function AccountSection() {
   const conflicts = account.status?.conflictCount ?? 0;
   const host = typeof window !== 'undefined' ? window.location?.host : null;
 
+  const issue = account.status?.issue;
+  const retryAt = account.status?.nextRetryAt;
+  const waiting = !!retryAt && retryAt > Date.now();
+  const reconnect = kind === 'offline' || kind === 'error';
+  const time = (stamp: number) => new Date(stamp).toLocaleString(i18n.language, {
+    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+  });
+
   async function syncNow() {
     try {
       const current = await account!.syncNow();
       if (!current) return;
       if (current.state === 'offline') {
-        notify(t('account.syncOffline'));
+        notify(current.issue && current.issue !== 'network'
+          ? t(`account.issue_${current.issue}`) : t('account.syncOffline'));
       } else if (current.state === 'error') {
         notify(t('account.syncError'));
       } else if (current.state === 'success' && !current.pendingCount && !current.conflictCount) {
         notify(t('account.syncDone'));
+        if (sessionOpen && sessionsError) void loadSessions();
       }
     } catch (error) {
       if (error instanceof AuthUnavailableError || error instanceof AuthNetworkError) {
@@ -208,13 +221,21 @@ export function AccountSection() {
           {account.status?.lastSuccessAt ? (
             <Text style={styles.lastSuccess} numberOfLines={1}>
               {t('account.lastSuccess', {
-                when: formatDay(account.status.lastSuccessAt, i18n.language),
+                when: time(account.status.lastSuccessAt),
               })}
             </Text>
           ) : null}
         </View>
 
+        {issue ? (
+          <Text style={styles.pendingHint} accessibilityLiveRegion="polite" testID="sync-diagnosis">
+            {t(`account.issue_${issue}`)}
+            {account.status?.httpStatus ? ` (HTTP ${account.status.httpStatus})` : ''}
+            {waiting ? ' ' + t('account.retryTime', { when: time(retryAt) }) : ''}
+          </Text>
+        ) : null}
         {host ? <Text style={styles.email} selectable>{t('account.server', { host })}</Text> : null}
+        <BuildStatus />
         {pending > 0 ? (
           <Text style={styles.pendingHint}>
             {t('account.pendingOnDevice', { count: pending })}
@@ -223,15 +244,15 @@ export function AccountSection() {
 
         <View style={styles.buttonRow}>
           <Pressable
-            style={[styles.button, account.syncing && styles.buttonDisabled]}
+            style={[styles.button, (account.syncing || waiting) && styles.buttonDisabled]}
             onPress={() => void syncNow()}
-            disabled={account.syncing}
+            disabled={account.syncing || waiting}
             accessibilityRole="button"
           >
             {account.syncing ? (
               <ActivityIndicator color={colors.onPrimary} size="small" />
             ) : (
-              <Text style={styles.buttonText}>{t('account.syncNow')}</Text>
+              <Text style={styles.buttonText}>{t(reconnect ? 'account.reconnect' : 'account.syncNow')}</Text>
             )}
           </Pressable>
           {conflicts > 0 ? (
@@ -249,7 +270,10 @@ export function AccountSection() {
 
         <Pressable
           style={styles.linkRow}
-          onPress={() => setSessionOpen((value) => !value)}
+          onPress={() => {
+            if (!sessionOpen && !sessionsBusy) void loadSessions();
+            setSessionOpen(!sessionOpen);
+          }}
           accessibilityRole="button"
         >
           <Text style={styles.linkLabel}>{t('account.sessions')}</Text>
@@ -263,7 +287,7 @@ export function AccountSection() {
             {sessionsBusy ? (
               <ActivityIndicator color={colors.primary} />
             ) : sessionsError ? (
-              <Text style={styles.errorText}>{t('account.sessionsUnavailable')}</Text>
+              <Text style={styles.errorText}>{sessionsError}</Text>
             ) : (
               <>
                 {(sessions ?? []).map((session) => {
@@ -307,6 +331,7 @@ export function AccountSection() {
           </View>
         ) : null}
 
+        <PinSettings />
         <Pressable
           style={[styles.linkRow, styles.logoutRow]}
           onPress={() => void logout()}

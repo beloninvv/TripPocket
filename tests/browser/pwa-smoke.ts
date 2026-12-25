@@ -120,6 +120,8 @@ function resolveStatic(pathname: string): string {
   return candidate;
 }
 
+let offerWorkerUpdate = false;
+
 async function serveStatic(
   req: IncomingMessage,
   res: ServerResponse
@@ -133,7 +135,10 @@ async function serveStatic(
     // SPA fallback for application routes; /login already resolved above.
     file = path.join(DIST, 'index.html');
   }
-  const body = await readFile(file);
+  const source = await readFile(file);
+  const body = offerWorkerUpdate && file.endsWith('service-worker.js')
+    ? Buffer.from(source.toString().replace('trippocket-pilot-', 'trippocket-pilot-test-update-'))
+    : source;
   const login = isLoginPath(url.pathname);
   res.writeHead(200, {
     'Content-Security-Policy': login ? securityPolicies.login : securityPolicies.app,
@@ -181,7 +186,7 @@ async function waitForOtp(mailer: FakeMailer, email: string, from: number): Prom
   throw new Error(`No OTP message for ${email}`);
 }
 
-async function login(page: Page, mailer: FakeMailer, email: string): Promise<void> {
+async function login(page: Page, mailer: FakeMailer, email: string, locked = false): Promise<void> {
   const before = mailer.messages.length;
   await page.locator('#email').waitFor({ timeout: 60_000 });
   await page.locator('#email').fill(email);
@@ -193,7 +198,7 @@ async function login(page: Page, mailer: FakeMailer, email: string): Promise<voi
   await page.waitForFunction(() => window.location.pathname === '/', undefined, {
     timeout: 60_000,
   });
-  await page.getByText('Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
+  await page.getByText(locked ? 'Введите PIN' : 'Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
 }
 
 function tab(page: Page, name: string) {
@@ -340,6 +345,17 @@ async function main(): Promise<void> {
       acceptDownloads: true,
     });
     const page = await context.newPage();
+    // Install before the production transport captures its fetch function.
+    await page.addInitScript(() => {
+      const original = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        if (String(input) === '/api/me' && sessionStorage.getItem('test-hang-me')) {
+          sessionStorage.removeItem('test-hang-me');
+          return new Promise<Response>(() => {});
+        }
+        return original(input, init);
+      };
+    });
     page.on('dialog', (dialog) => void dialog.accept().catch(() => {}));
     page.on('console', (message) => {
       if (message.type() === 'error') {
@@ -443,11 +459,22 @@ async function main(): Promise<void> {
     await page.getByText('Нет связи. Изменения сохранены на устройстве.', { exact: true }).waitFor();
     await page.getByText('Не в сети', { exact: true }).waitFor();
     await context.setOffline(false);
-    await page.getByText('Синхронизировать', { exact: true }).click();
+    await page.getByText('Восстановить соединение', { exact: true }).click();
     await page.getByText('Синхронизация завершена', { exact: true }).waitFor();
     await page.getByText('Синхронизировано', { exact: true }).waitFor();
 
-    console.log('3a. downloading and re-importing a real JSON backup in the browser');
+    await page.getByTestId('pwa-build').filter({ hasText: /Версия [0-9a-f]{8}/ }).waitFor();
+    await page.getByText('Проверить обновления', { exact: true }).click();
+    await page.getByText('Установлена последняя версия.', { exact: true }).waitFor();
+
+    console.log('3b. timing out a hung fetch and recovering on network wake');
+    await page.evaluate(() => sessionStorage.setItem('test-hang-me', 'once'));
+    await page.getByText('Синхронизировать', { exact: true }).click();
+    await page.getByTestId('sync-diagnosis').filter({ hasText: /15 секунд/ }).waitFor({ timeout: 25_000 });
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 8000 });
+
+    console.log('3c. downloading and re-importing a real JSON backup in the browser');
     const backupPath = path.join(ARTIFACTS, 'export.json');
     const downloadPromise = page.waitForEvent('download');
     await page.getByText('Экспорт данных (JSON)', { exact: true }).click();
@@ -487,7 +514,7 @@ async function main(): Promise<void> {
     await chooser.setFiles(backupPath);
     await page.getByTestId('backup-import-status').filter({ hasText: /Импортировано/ }).waitFor({ timeout: 30_000 });
 
-    console.log('3b. opening categories, templates, converter and manual rates');
+    console.log('3d. opening categories, templates, converter and manual rates');
     for (const [pathname, heading] of [
       ['/categories', 'Категории'],
       ['/templates', 'Шаблоны'],
@@ -500,10 +527,57 @@ async function main(): Promise<void> {
     await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
     await page.getByText('Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
 
+    console.log('3e. device PIN, background privacy and recovery via fresh OTP');
+    const enterPin = async (digits: string) => {
+      await page.getByTestId('device-pin').fill(digits);
+      await page.getByTestId('submit-pin').click();
+    };
+    await tab(page, 'Настройки').click();
+    await page.getByText('Включить PIN', { exact: true }).click();
+    await enterPin('8046');
+    await page.getByText('Повторите PIN').waitFor();
+    await enterPin('8045');
+    await page.getByText('Цифры не совпали. Начните заново.').waitFor();
+    await enterPin('0123');
+    await page.getByText('Повторите PIN').waitFor();
+    await enterPin('0123');
+    await page.getByText('Заблокировать', { exact: true }).waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    assert.equal(await page.evaluate(() => document.body.style.opacity), '0');
+    await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    await page.waitForFunction(() => document.body.style.opacity === '');
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('pagehide'));
+      window.dispatchEvent(new Event('pageshow'));
+    });
+    await page.waitForFunction(() => document.body.style.opacity === '');
+    await page.getByText('Заблокировать', { exact: true }).waitFor();
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() - 61_000;
+      window.dispatchEvent(new Event('pagehide'));
+      Date.now = now;
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    await page.getByText('Введите PIN').waitFor();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'pin-lock.png') });
+    assert.equal(await tab(page, 'Журнал').count(), 0);
+    await enterPin('1111');
+    await page.getByText('Неверный PIN.').waitFor();
+    await enterPin('0123');
+    await tab(page, 'Журнал').click();
+    await page.getByText('Browser smoke').waitFor();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByText('Введите PIN').waitFor();
+    await enterPin('0123');
+    await tab(page, 'Добавить').waitFor();
     console.log('4. writing offline, reloading offline, then pushing online');
     await context.setOffline(true);
     await addTransaction(page, '77', 'Offline smoke');
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByText('Введите PIN').waitFor();
+    assert.equal(await tab(page, 'Журнал').count(), 0);
+    await enterPin('0123');
     await page.getByText('Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
     await tab(page, 'Журнал').click();
     await page.getByText('Offline smoke').waitFor({ timeout: 30_000 });
@@ -526,6 +600,20 @@ async function main(): Promise<void> {
     await context.setOffline(false);
     await page.getByText('Повторить', { exact: true }).click();
     await page.waitForURL('**/login/**', { timeout: 60_000 });
+    // Ordinary reauthentication does not reset a PIN. Verify the explicit
+    // recovery path with a second fresh code for the same owner.
+    await login(page, mailer, emailA, true);
+    await page.getByText('Забыл PIN', { exact: true }).click();
+    await page.waitForURL('**/login/?reason=pin');
+    await login(page, mailer, emailB);
+    await tab(page, 'Журнал').click();
+    await page.getByText('Записей нет', { exact: true }).waitFor();
+    await tab(page, 'Настройки').click();
+    await page.getByText('Выйти', { exact: true }).click();
+    await page.waitForURL('**/login/**');
+    await login(page, mailer, emailA, true);
+    await page.getByText('Забыл PIN', { exact: true }).click();
+    await page.waitForURL('**/login/?reason=pin');
     await login(page, mailer, emailA);
     await tab(page, 'Журнал').click();
     await page.getByText('Offline smoke').waitFor();
@@ -652,6 +740,13 @@ async function main(): Promise<void> {
       console.log('ok: imported backup round-trips without changing business rows and reaches PostgreSQL');
     }
 
+    console.log('7b. an available service worker update waits for the current wallet');
+    await tab(page, 'Настройки').click();
+    offerWorkerUpdate = true;
+    await page.getByText('Проверить обновления', { exact: true }).click();
+    await page.getByText(/Обновление готово/).waitFor();
+    assert.equal(await page.evaluate(async () => !!(await navigator.serviceWorker.ready).waiting), true);
+    await page.screenshot({ path: path.join(ARTIFACTS, 'settings-update.png') });
     console.log('8. blocking offline resume after a cold-start 401 and keeping probes network-only');
     await context.clearCookies();
     await page.reload({ waitUntil: 'domcontentloaded' });

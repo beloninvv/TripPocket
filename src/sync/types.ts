@@ -124,6 +124,8 @@ export type SyncEngineState =
   | 'error';
 
 export type SyncStatus = {
+  issue: 'network' | 'timeout' | 'rateLimit' | 'server' | 'protocol' | 'local' | 'request' | null;
+  httpStatus: number | null;
   state: SyncEngineState;
   userId: string | null;
   bootstrap: 'required' | 'complete';
