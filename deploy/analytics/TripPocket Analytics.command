@@ -53,9 +53,18 @@ def open_panel(ticket):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=10)
 
 
+def launch():
+    # Verify actual HTTP reachability before asking the operator key for a ticket.
+    # Keep both ownership checks in pair() on either side of ticket issuance.
+    subprocess.run(['/usr/bin/python3', '-I', '-B', BASE / 'panels.py', '--analytics'],
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, check=True, timeout=60)
+    open_panel(pair())
+
+
 if __name__ == '__main__':
     try:
-        open_panel(pair())
+        launch()
     except (OSError, RuntimeError, subprocess.SubprocessError, KeyboardInterrupt):
         sys.exit('Не удалось подключить браузер. Проверьте связь с HomeServer и откройте команду ещё раз.')
     print('Панель открыта. Сохраните закладку', ORIGIN)

@@ -10,7 +10,7 @@ Host home-panels
     StrictHostKeyChecking yes
     HostKeyAlgorithms ssh-ed25519
     BatchMode yes
-    ServerAliveInterval 20
+    ServerAliveInterval 5
     ServerAliveCountMax 3
     ConnectTimeout 7
     ExitOnForwardFailure yes

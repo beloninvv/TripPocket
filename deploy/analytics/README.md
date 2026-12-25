@@ -86,9 +86,15 @@ sudo bash deploy/analytics/install-stage.sh
 ```sh
 base="$HOME/Library/Application Support/HomeServer"
 ln -s "$PWD/.local/ssh/config" "$base/analytics-ssh"
+install -m 600 deploy/observability/panels.py "$base/"
 install -m 700 "deploy/analytics/TripPocket Analytics.command" "$HOME/Applications/"
 launchctl kickstart -k "gui/$(id -u)/local.homeserver.panels"
 ```
+
+Перед выдачей одноразового билета команда проверяет [доступность панели
+и состояние туннеля](../../docs/home-server-monitor.md#если-панели-перестали-отвечать).
+Для повторной проверки без выдачи билета выполните
+`/usr/bin/python3 -I -B "$HOME/Library/Application Support/HomeServer/panels.py" --analytics`.
 
 ## Диагностика
 

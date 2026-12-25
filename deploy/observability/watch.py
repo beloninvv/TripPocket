@@ -4,13 +4,19 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
+
+# HomeServer Watch runs with Python -I. Load only the adjacent installed helper.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import panels
 
 BASE = Path.home() / 'Library/Application Support/HomeServer'
 BACKUP = BASE.parent / 'TripPocketBackup/status.json'
-ADDRESS = '192.168.1.158'
+HOME_LAN = Path.home() / '.local/share/homeserver-ts/home-lan'
 TITLE = {
     'pwa': 'TripPocket по HTTPS', 'grafana': 'Grafana', 'kuma': 'Uptime Kuma',
+    'analytics': 'TripPocket Analytics', 'tunnel': 'Соединение с HomeServer',
     'backup': 'Копия на Mac старше 72 ч или недоступна',
 }
 
@@ -24,8 +30,17 @@ def run(*args):
         return None
 
 
-def get(url, *args):
-    return run('/usr/bin/curl', '--noproxy', '*', '--silent', '--fail', '--max-time', '6', *args, url)
+def local_https():
+    # Windows admits only the reserved Mac address on the home network.
+    # Elsewhere, never probe an unrelated device at the same private address.
+    if run(str(HOME_LAN)) is None:
+        return None
+    body = run('/usr/bin/curl', '-q', '--noproxy', '*', '--silent', '--fail', '--max-time', '6',
+               '--cacert', str(BASE / 'stage-ca.pem'), 'https://192.168.1.245:8443/healthz')
+    try:
+        return json.loads(body or '{}').get('status') == 'ok'
+    except (ValueError, AttributeError):
+        return False
 
 
 def fresh(path, now):
@@ -38,8 +53,13 @@ def fresh(path, now):
 
 
 def advance(old, checks):
-    misses = {key: 0 if ok else min(2, old.get('misses', {}).get(key, 0) + 1)
-              for key, ok in checks.items()}
+    # A skipped probe is neither a failure nor proof of recovery.
+    misses = {}
+    for key, ok in checks.items():
+        count = old.get('misses', {}).get(key, 0)
+        if ok is not None:
+            count = 0 if ok else min(2, count + 1)
+        misses[key] = count
     active = sorted(key for key, count in misses.items() if count == 2)
     previous = set(old.get('active', []))
     text = ''
@@ -47,6 +67,20 @@ def advance(old, checks):
         text = ('Проверьте · ' + ', '.join(TITLE[key] for key in active)
                 if active else 'Все локальные проверки снова проходят')
     return {'active': active, 'misses': misses}, text
+
+
+def collect_checks(now):
+    try:
+        results, action = panels.ensure()
+    except OSError:
+        # A local recovery lock error must not suppress the backup and HTTPS checks.
+        results, action = dict.fromkeys(panels.TARGETS), 'check_failed'
+    connected = panels.responding(results)
+    checks = {
+        'tunnel': connected, 'pwa': local_https(), 'backup': fresh(BACKUP, now),
+        **{name: (ok is True if connected else None) for name, ok in results.items()},
+    }
+    return checks, action
 
 
 def main():
@@ -67,22 +101,11 @@ def main():
         old = json.loads(status.read_text())
     except (OSError, ValueError):
         old = {}
-    if run('/usr/sbin/ipconfig', 'getifaddr', 'en0') != ADDRESS:
-        return
-    tunnel = run(str(BASE / 'open.command'), '--connect') is not None
-    pwa = get('https://192.168.1.245:8443/healthz', '--cacert', str(BASE / 'stage-ca.pem'))
-    try:
-        live = json.loads(pwa or '{}').get('status') == 'ok'
-    except (ValueError, AttributeError):
-        live = False
-    checks = {
-        'pwa': live,
-        'grafana': tunnel and '"ok"' in (get('http://127.0.0.1:13000/api/health') or ''),
-        'kuma': tunnel and 'Uptime Kuma' in (get('http://127.0.0.1:13001/dashboard') or ''),
-        'backup': fresh(BACKUP, now),
-    }
+    if not isinstance(old, dict) or not isinstance(old.get('misses', {}), dict):
+        old = {}
+    checks, action = collect_checks(now)
     state, msg = advance(old, checks)
-    state.update(checked=now, checks=checks)
+    state.update(checked=now, checks=checks, tunnel_action=action)
     tmp = BASE / 'watch.tmp'
     tmp.write_text(json.dumps(state))
     tmp.replace(status)

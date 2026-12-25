@@ -272,6 +272,17 @@ class HTTP(Base):
 
 
 class Launcher(unittest.TestCase):
+    def test_no_ticket_if_the_panel_is_unreachable(self):
+        script = runpy.run_path(str(PANEL / 'TripPocket Analytics.command'))
+        error = subprocess.CalledProcessError(1, 'panels.py')
+        with patch.object(subprocess, 'run', side_effect=error) as preflight, \
+                patch.object(subprocess, 'check_output') as commands:
+            with self.assertRaises(subprocess.CalledProcessError):
+                script['launch']()
+            commands.assert_not_called()
+            self.assertEqual(preflight.call_args.args[0][-1], '--analytics')
+            self.assertTrue(preflight.call_args.kwargs['check'])
+
     def test_private_ssh_setup_and_no_ticket_in_argv(self):
         script = runpy.run_path(str(PANEL / 'TripPocket Analytics.command'))
         token = 's' * 43
