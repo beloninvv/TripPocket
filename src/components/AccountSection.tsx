@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -234,8 +235,10 @@ export function AccountSection() {
             {waiting ? ' ' + t('account.retryTime', { when: time(retryAt) }) : ''}
           </Text>
         ) : null}
-        {host ? <Text style={styles.email} selectable>{t('account.server', { host })}</Text> : null}
-        <BuildStatus />
+        <View style={styles.build}>
+          {host ? <Text style={styles.email} selectable>{t('account.server', { host })}</Text> : null}
+          <BuildStatus />
+        </View>
         {pending > 0 ? (
           <Text style={styles.pendingHint}>
             {t('account.pendingOnDevice', { count: pending })}
@@ -252,7 +255,10 @@ export function AccountSection() {
             {account.syncing ? (
               <ActivityIndicator color={colors.onPrimary} size="small" />
             ) : (
-              <Text style={styles.buttonText}>{t(reconnect ? 'account.reconnect' : 'account.syncNow')}</Text>
+              <View style={styles.inline}>
+                <Ionicons name="sync-outline" size={18} color={colors.onPrimary} />
+                <Text style={styles.buttonText}>{t(reconnect ? 'account.reconnect' : 'account.syncNow')}</Text>
+              </View>
             )}
           </Pressable>
           {conflicts > 0 ? (
@@ -268,15 +274,26 @@ export function AccountSection() {
           ) : null}
         </View>
 
+      </View>
+
+      <Text style={styles.localHint}>
+        {pending > 0 ? t('account.localOnlyHint') : t('account.backupHint')}
+      </Text>
+
+      <Text style={[styles.label, { marginTop: spacing.md }]}>{t('settings.protection')}</Text>
+      <View style={styles.card}>
         <Pressable
-          style={styles.linkRow}
+          style={[styles.linkRow, { borderTopWidth: 0, paddingTop: 0 }]}
           onPress={() => {
             if (!sessionOpen && !sessionsBusy) void loadSessions();
             setSessionOpen(!sessionOpen);
           }}
           accessibilityRole="button"
         >
-          <Text style={styles.linkLabel}>{t('account.sessions')}</Text>
+          <View style={styles.inline}>
+            <Ionicons name="phone-portrait-outline" size={19} color={colors.primary} />
+            <Text style={styles.linkLabel}>{t('account.sessions')}</Text>
+          </View>
           <Text style={styles.linkAction}>
             {sessionOpen ? t('common.cancel') : t('account.manage')}
           </Text>
@@ -331,6 +348,10 @@ export function AccountSection() {
           </View>
         ) : null}
 
+        <View style={styles.inline}>
+          <Ionicons name="lock-closed-outline" size={19} color={colors.primary} />
+          <Text style={styles.linkLabel}>{t('settings.deviceLock')}</Text>
+        </View>
         <PinSettings />
         <Pressable
           style={[styles.linkRow, styles.logoutRow]}
@@ -343,10 +364,6 @@ export function AccountSection() {
           </Text>
         </Pressable>
       </View>
-
-      <Text style={styles.localHint}>
-        {pending > 0 ? t('account.localOnlyHint') : t('account.backupHint')}
-      </Text>
     </View>
   );
 }
@@ -380,10 +397,12 @@ function formatSessionDate(value: string | Date, locale: string): string {
 const makeStyles = (colors: Colors) =>
   StyleSheet.create({
     section: { gap: spacing.sm },
-    label: { fontSize: fontSize.sm, color: colors.textMuted },
+    label: { fontSize: 17, fontWeight: '600', color: colors.text, letterSpacing: -0.4 },
+    inline: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    build: { gap: 6, paddingTop: 10, borderTopColor: colors.border, borderTopWidth: 1 },
     card: {
       backgroundColor: colors.surface,
-      borderRadius: radius.lg,
+      borderRadius: 22,
       borderWidth: 1,
       borderColor: colors.border,
       padding: spacing.lg,
@@ -391,9 +410,9 @@ const makeStyles = (colors: Colors) =>
     },
     identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     avatar: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
+      width: 46,
+      height: 46,
+      borderRadius: 17,
       backgroundColor: colors.primaryMuted,
       alignItems: 'center',
       justifyContent: 'center',
@@ -419,9 +438,9 @@ const makeStyles = (colors: Colors) =>
     },
     buttonRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     button: {
-      minHeight: 44,
+      minHeight: 46, flexGrow: 1,
       paddingHorizontal: spacing.lg,
-      borderRadius: radius.md,
+      borderRadius: radius.pill,
       backgroundColor: colors.primary,
       alignItems: 'center',
       justifyContent: 'center',
@@ -472,7 +491,7 @@ const makeStyles = (colors: Colors) =>
       justifyContent: 'center',
     },
     smallButtonText: { fontSize: fontSize.xs, color: colors.danger },
-    logoutRow: { justifyContent: 'flex-start' },
+    logoutRow: { justifyContent: 'center' },
     logoutText: { color: colors.danger, fontSize: fontSize.sm, fontWeight: fontWeight.medium },
     localHint: {
       fontSize: fontSize.xs,

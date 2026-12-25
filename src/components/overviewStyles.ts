@@ -56,4 +56,25 @@ export const overviewStyles = `
 .report-history { position:relative; padding:7px; margin-bottom:4px; font-size:14px }
 .report-history[aria-pressed=true] { color:var(--accent) }
 .report-history i { position:absolute; inset:1px auto 1px 0; border-radius:7px; opacity:.12 }
+.report .chart-choice { display:flex; gap:16px; margin:-7px 0 9px }
+.chart-choice button { font-size:13px; font-weight:550; color:var(--sub); min-height:34px }
+.chart-choice [aria-pressed=true] { color:var(--accent); border-bottom:2px solid }
+.report-grid { display:grid; grid-template-columns:repeat(7,1fr); gap:5px; text-align:center }
+.report-grid button { min-height:37px; border-radius:12px; font-weight:550; font-size:14px }
+.report-grid button[aria-pressed=true] { outline:2px solid var(--ink); outline-offset:1px }
+.report .insights { background:var(--surface); border-radius:21px; padding:8px 16px 16px; margin:4px 0 20px; border:1px solid var(--line) }
+.insights h2 { font-size:17px }
+.insights .report-line button { display:flex; align-items:center; gap:5px; color:var(--accent); font-size:13px; min-height:34px }
+.insights fieldset { display:flex; flex-wrap:wrap; gap:6px; border:none; margin:10px 0; padding:0; min-width:0 }
+.insights legend { font-weight:550; padding:0; margin-bottom:5px; font-size:14px }
+.insights label { flex:1; min-width:112px; display:grid; gap:4px; font-size:12px; color:var(--sub) }
+.insights input { width:100%; min-width:0; font-size:16px; background:var(--paper); color:var(--ink); padding:6px 3px; border-radius:10px; height:42px }
+.insight-totals { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:4px 0 14px }
+.insight-totals b { display:block; font-size:17px; letter-spacing:-.03em; text-align:left; margin-top:3px }
+.insight-lead { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px; padding-top:12px; border-top:1px solid var(--line) }
+.insight-lead p, .insight-lead small { width:100%; margin-top:0 }
+.pace { margin-top:12px; border-top:1px solid var(--line); padding-top:12px }
+.pace summary { color:var(--accent); font-size:14px }
+.pace summary b { float:right; margin-left:6px }
+.pace summary::after { display:block; content:''; clear:both }
 `;

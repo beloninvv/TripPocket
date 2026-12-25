@@ -1,6 +1,7 @@
+import { Ionicons } from '@expo/vector-icons';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTheme } from '../../theme/ThemeProvider';
 import { fontSize, radius, spacing } from '../../theme';
 import { enablePin, needsLock, PIN_RECOVERY, pinKey, remainingSeconds, verifyPin } from './devicePin';
@@ -67,12 +68,16 @@ export function WalletLock({ owner, children }: { owner: string; children: React
   const attempt = generation.current;
   if (locked) {
     return (
-      <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.screen}
+        keyboardShouldPersistTaps="handled">
+        <View style={[styles.seal, { backgroundColor: colors.primaryMuted }]}>
+          <Ionicons name="lock-closed-outline" size={35} color={colors.primary} />
+        </View>
         <Text style={[styles.brand, { color: colors.primary }]}>TripPocket</Text>
         <PinForm key={resume} owner={owner} mode="unlock" onDone={() => {
           if (generation.current === attempt && !document.hidden) setLocked(false);
         }} />
-      </View>
+      </ScrollView>
     );
   }
   return (
@@ -173,7 +178,7 @@ function PinForm({ owner, mode, onDone, onCancel }: {
 
   return (
     <View style={styles.group}>
-      <Text style={[styles.title, { color: colors.text }]}>{label}</Text>
+      <Text style={[styles.title, { color: colors.text }, mode === 'unlock' && styles.unlockTitle]}>{label}</Text>
       <TextInput testID="device-pin" accessibilityLabel={label} ref={input} secureTextEntry
         autoComplete="off" keyboardType="number-pad" maxLength={4} value={value}
         editable={!busy && !seconds} onSubmitEditing={() => void submit()}
@@ -196,12 +201,14 @@ function PinForm({ owner, mode, onDone, onCancel }: {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
-  brand: { fontWeight: '700', fontSize: fontSize.xl, marginBottom: spacing.xl },
-  group: { width: '100%', maxWidth: 380, gap: spacing.md },
+  screen: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
+  seal: { width: 76, height: 76, borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
+  brand: { fontWeight: '600', letterSpacing: -0.5, fontSize: 18, marginBottom: spacing.xl },
+  unlockTitle: { fontSize: 28, letterSpacing: -1, marginBottom: 8 },
+  group: { width: '100%', maxWidth: 380, alignSelf: 'center', gap: spacing.md },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg },
   title: { fontWeight: '600', fontSize: fontSize.lg, textAlign: 'center' },
   hint: { fontSize: fontSize.sm, lineHeight: 19 },
-  input: { height: 56, borderWidth: 1, borderRadius: radius.md, fontSize: 24, textAlign: 'center', letterSpacing: 8 },
-  button: { minHeight: 46, justifyContent: 'center', alignItems: 'center', borderRadius: radius.md },
+  input: { height: 62, paddingLeft: 14, borderWidth: 1, borderRadius: 18, fontSize: 26, textAlign: 'center', letterSpacing: 14 },
+  button: { minHeight: 50, justifyContent: 'center', alignItems: 'center', borderRadius: radius.pill },
 });

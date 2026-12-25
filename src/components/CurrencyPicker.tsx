@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 
 import { CURRENCIES } from '../lib/currencies';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../theme';
@@ -24,6 +24,9 @@ export function CurrencyPicker({ value, onChange }: Props) {
         return (
           <Pressable
             key={c.code}
+            accessibilityRole={Platform.OS === 'web' ? 'button' : undefined}
+            accessibilityLabel={Platform.OS === 'web' ? c.code : undefined}
+            accessibilityState={Platform.OS === 'web' ? { selected: active } : undefined}
             onPress={() => onChange(c.code)}
             style={[styles.chip, active && styles.chipActive]}
           >
@@ -45,13 +48,14 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: Platform.OS === 'web' ? colors.surfaceAlt : colors.surface,
+    ...(Platform.OS === 'web' ? { minHeight: 40, maxWidth: '100%' as const } : {}),
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: Platform.OS === 'web' ? 'transparent' : colors.border,
   },
   chipActive: {
     backgroundColor: colors.primaryMuted,
-    borderColor: colors.primary,
+    borderColor: Platform.OS === 'web' ? colors.primaryMuted : colors.primary,
   },
   code: {
     fontSize: fontSize.sm,

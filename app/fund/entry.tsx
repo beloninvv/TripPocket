@@ -1,5 +1,6 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -7,13 +8,14 @@ import { Button } from '../../src/components/Button';
 import { DateField } from '../../src/components/DateField';
 import { ModalHeader } from '../../src/components/ModalHeader';
 import { TextField } from '../../src/components/TextField';
-import type { FundEntryType, FundSource } from '../../src/db/types';
+import type { FundEntryType, FundRow, FundSource } from '../../src/db/types';
 import { evalExpression } from '../../src/lib/calc';
 import { FUND_SOURCES } from '../../src/lib/fund';
 import {
   addFundEntry,
   deleteFundEntry,
   getFundEntry,
+  getFund,
   updateFundEntry,
 } from '../../src/repositories/fundsRepo';
 import { confirmAction, notify } from '../../src/components/feedback';
@@ -46,6 +48,17 @@ export default function FundEntryScreen() {
   const [note, setNote] = useState('');
   const [spentAt, setSpentAt] = useState<number | null>(null); // null = «Сейчас»
   const [saving, setSaving] = useState(false);
+  const [fund, setFund] = useState<FundRow | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    let active = true;
+    setFund(null);
+    getFund(fundId).then((value) => { if (active) setFund(value); }).catch(() => {
+      if (active) setFund(null);
+    });
+    return () => { active = false; };
+  }, [fundId]);
 
   useEffect(() => {
     if (!entryId) return;
@@ -116,6 +129,17 @@ export default function FundEntryScreen() {
     }
   }
 
+  const amountField = <TextInput
+    value={amount}
+    onChangeText={setAmount}
+    placeholder="0"
+    placeholderTextColor={colors.textFaint}
+    keyboardType="numbers-and-punctuation"
+    accessibilityLabel={Platform.OS === 'web' ? t('common.amount') : undefined}
+    style={styles.amountInput}
+    autoFocus={!entryId}
+  />;
+
   return (
     <View style={styles.container}>
       <ModalHeader
@@ -123,13 +147,21 @@ export default function FundEntryScreen() {
         onClose={() => router.back()}
       />
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        {Platform.OS === 'web' && fund && <View style={styles.fundContext}>
+          <View style={styles.fundIcon}><Ionicons name="leaf-outline" size={20} color={colors.primary} /></View>
+          <Text style={styles.fundName}>{fund.name}</Text>
+          <Text style={styles.currency}>{fund.currency}</Text>
+        </View>}
         <View style={styles.typeRow}>
           {(['deposit', 'expense'] as const).map((tp) => (
             <Pressable
               key={tp}
               style={[styles.typeBtn, type === tp && styles.typeBtnActive]}
               onPress={() => pickType(tp)}
+              accessibilityRole={Platform.OS === 'web' ? 'button' : undefined}
+              accessibilityState={Platform.OS === 'web' ? { selected: type === tp } : undefined}
             >
+              {Platform.OS === 'web' && <Ionicons name={tp === 'deposit' ? 'add' : 'remove'} size={18} color={type === tp ? colors.primary : colors.textMuted} />}
               <Text style={[styles.typeText, type === tp && styles.typeTextActive]}>
                 {t(tp === 'deposit' ? 'funds.deposit' : 'funds.spend')}
               </Text>
@@ -137,15 +169,11 @@ export default function FundEntryScreen() {
           ))}
         </View>
 
-        <TextInput
-          value={amount}
-          onChangeText={setAmount}
-          placeholder="0"
-          placeholderTextColor={colors.textFaint}
-          keyboardType="numbers-and-punctuation"
-          style={styles.amountInput}
-          autoFocus={!entryId}
-        />
+        {Platform.OS === 'web' ? <View style={styles.amountBlock}>
+          <Text style={styles.amountLabel}>{t('common.amount')}</Text>
+          {amountField}
+          {fund && <Text style={styles.amountCurrency}>{fund.currency}</Text>}
+        </View> : amountField}
 
         <View style={styles.section}>
           <Text style={styles.label}>{t('funds.whose')}</Text>
@@ -155,7 +183,10 @@ export default function FundEntryScreen() {
                 key={s ?? 'common'}
                 style={[styles.chip, source === s && styles.chipActive]}
                 onPress={() => setSource(s)}
+                accessibilityRole={Platform.OS === 'web' ? 'button' : undefined}
+                accessibilityState={Platform.OS === 'web' ? { selected: source === s } : undefined}
               >
+                {Platform.OS === 'web' && <Ionicons name={s === 'me' ? 'person-outline' : 'people-outline'} size={15} color={source === s ? colors.primary : colors.textMuted} />}
                 <Text style={[styles.chipText, source === s && styles.chipTextActive]}>
                   {t(`funds.source_${s ?? 'common'}`)}
                 </Text>
@@ -197,7 +228,18 @@ export default function FundEntryScreen() {
 
 const makeStyles = (colors: Colors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  body: { padding: spacing.lg, gap: spacing.lg },
+  body: {
+    padding: spacing.lg,
+    gap: spacing.lg,
+    ...(Platform.OS === 'web' ? { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40, gap: 23 } : {}),
+  },
+  fundContext: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: colors.border },
+  fundIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: colors.primaryMuted },
+  fundName: { flex: 1, color: colors.text, fontSize: 14, fontWeight: '500', lineHeight: 21 },
+  currency: { color: colors.textMuted, fontSize: 11, letterSpacing: 1 },
+  amountBlock: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border, paddingBottom: 24 },
+  amountLabel: { textAlign: 'center', color: colors.textMuted, fontSize: 12, marginBottom: 4 },
+  amountCurrency: { textAlign: 'center', color: colors.primary, fontSize: 12, letterSpacing: 1, marginTop: 1 },
   typeRow: {
     flexDirection: 'row',
     backgroundColor: colors.surface,
@@ -205,15 +247,17 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     padding: 3,
+    ...(Platform.OS === 'web' ? { borderRadius: 28, padding: 4, backgroundColor: colors.surfaceAlt, borderWidth: 0 } : {}),
   },
   typeBtn: {
     flex: 1,
     paddingVertical: spacing.sm,
     borderRadius: radius.md - 3,
     alignItems: 'center',
+    ...(Platform.OS === 'web' ? { minHeight: 43, flexDirection: 'row', justifyContent: 'center', gap: 5, borderRadius: 24, paddingHorizontal: 5 } : {}),
   },
-  typeBtnActive: { backgroundColor: colors.primaryMuted },
-  typeText: { fontSize: fontSize.md, color: colors.textMuted, fontWeight: fontWeight.medium },
+  typeBtnActive: { backgroundColor: Platform.OS === 'web' ? colors.background : colors.primaryMuted },
+  typeText: { fontSize: Platform.OS === 'web' ? 14 : fontSize.md, color: colors.textMuted, fontWeight: fontWeight.medium },
   typeTextActive: { color: colors.primary, fontWeight: fontWeight.semibold },
   amountInput: {
     fontSize: fontSize.xxl,
@@ -221,9 +265,10 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     color: colors.text,
     textAlign: 'center',
     paddingVertical: spacing.md,
+    ...(Platform.OS === 'web' ? { fontSize: 44, fontWeight: '500', letterSpacing: -2, minHeight: 76, width: '100%' } : {}),
   },
-  section: { gap: spacing.sm },
-  label: { fontSize: fontSize.sm, color: colors.textMuted },
+  section: { gap: Platform.OS === 'web' ? 11 : spacing.sm },
+  label: { fontSize: Platform.OS === 'web' ? 12 : fontSize.sm, color: colors.textMuted },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   chip: {
     paddingHorizontal: spacing.md,
@@ -232,8 +277,9 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
+    ...(Platform.OS === 'web' ? { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 9, backgroundColor: colors.background } : {}),
   },
   chipActive: { backgroundColor: colors.primaryMuted, borderColor: colors.primary },
-  chipText: { fontSize: fontSize.sm, color: colors.text, fontWeight: fontWeight.medium },
+  chipText: { fontSize: Platform.OS === 'web' ? 12 : fontSize.sm, color: colors.text, fontWeight: fontWeight.medium },
   chipTextActive: { color: colors.primary, fontWeight: fontWeight.semibold },
 });

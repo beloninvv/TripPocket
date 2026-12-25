@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { TransactionWithCategory } from '../../src/repositories/transactionsRepo';
+import { compareSpending, monthProjection, monthRanges, recurringCandidates } from '../../src/services/spendingInsights';
 import { spendingReport, type Period } from '../../src/services/spendingReport';
 
 const day = (n: number) => new Date(2026, 2, n).getTime();
@@ -60,5 +61,48 @@ describe('spending windows', () => {
     assert.equal(m.series.length, 29);
     assert.equal(m.total, 5);
     assert.equal(m.percent, null);
+  });
+});
+
+describe('calendar insights', () => {
+  const periods = monthRanges(day(1), day(10));
+  const all = { sphere: null, skipTrips: false };
+  it('matches elapsed days and clips both ranges at the end of the shorter month', () => {
+    assert.equal(periods[0].through, day(10));
+    assert.equal(periods[1].through, new Date(2026, 1, 10).getTime());
+    const [march, feb] = monthRanges(day(1), day(31));
+    assert.equal(march.through, day(28));
+    assert.equal(feb.through, day(0));
+  });
+  it('identifies changes in ticket size and frequency with the same filters on both windows', () => {
+    const rows = [tx(day(1), 2), tx(day(11) - 1, 5), tx(periods[1].from, 3), tx(day(11), 900),
+      tx(day(1), 800, { trip_id: 'a' }), tx(periods[1].from, 20, { sphere_id: 'another' })];
+    const result = compareSpending(rows, 'RUB', { sphere: 'home', skipTrips: true }, periods);
+    assert.equal(result.status, 'ok');
+    assert.equal(result.changes[0].now, 2);
+    assert.equal(result.changes[0].then, 1);
+    assert.equal(result.changes[0].delta, 4);
+    assert.equal(result.changes[0].average, 3.5);
+    assert.equal(result.changes[0].priorAverage, 3);
+    assert.equal(compareSpending([], 'RUB', all, periods).status, 'empty');
+    assert.equal(compareSpending([...rows, tx(day(2), 5, { currency: 'USD' })], 'RUB', all, periods).status, 'missing');
+  });
+  it('forecasts only after a week, with sufficient activity, known rates and no future rows', () => {
+    const rows = [tx(day(1), 5), tx(day(3), 15), tx(day(6), 10)];
+    assert.equal(monthProjection(rows, 'RUB', day(10))?.estimated, 93);
+    assert.equal(monthProjection(rows, 'RUB', day(6)), null);
+    assert.equal(monthProjection(rows.slice(1), 'RUB', day(10)), null);
+    assert.equal(monthProjection([...rows, tx(day(15), 100)], 'RUB', day(10)), null);
+    assert.equal(monthProjection([...rows, tx(day(1), 1, { currency: 'EUR' })], 'RUB', day(10)), null);
+    assert.equal(monthProjection(rows, 'RUB', day(31)), null);
+  });
+  it('suggests a potential recurrence only for one matching purchase in each prior month', () => {
+    const items = [-1, 0, 1].map(m => tx(new Date(2026, m, 13).getTime(), 5, { note: ' Music ' }));
+    assert.equal(recurringCandidates(items, day(10)).length, 1);
+    assert.equal(recurringCandidates([...items, items[1]], day(10)).length, 0);
+    for (const mismatch of [{ note: '' }, { amount: 6 }, { currency: 'EUR' },
+      { spent_at: new Date(2026, 1, 21).getTime() }]) {
+      assert.equal(recurringCandidates([...items.slice(0, 2), { ...items[2], ...mismatch }], day(10)).length, 0);
+    }
   });
 });

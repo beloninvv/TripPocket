@@ -15,6 +15,7 @@ import {
   type CategoryStat, type DayStat, type SphereStat,
 } from '../services/analytics';
 import { spendingReport, type Period } from '../services/spendingReport';
+import { RecurringPayments, SpendingInsights } from './SpendingInsights';
 import { MonthNav } from './WalletUI';
 import { overviewStyles } from './overviewStyles';
 
@@ -59,7 +60,7 @@ function WalletReport({ rows, toTop }: { rows: Entry[]; toTop: () => void }) {
   const { spheres } = useSpheres();
   const [home, setHome] = useState('RUB');
   const [today, setToday] = useState(() => startOfDay(Date.now()));
-  const [period, setPeriod] = useState<Period>(30);
+  const [period, setPeriod] = useState<Period>('month');
   const [month, setMonth] = useState<number | null>(null);
   const [skipTrips, setSkipTrips] = useState(false);
   const [sphereId, setSphereId] = useState<string | null>(null);
@@ -90,7 +91,7 @@ function WalletReport({ rows, toTop }: { rows: Entry[]; toTop: () => void }) {
 
   return <>
     <div className="report-tabs">
-      {([30, 7, 1, 'month'] as const).map(n =>
+      {(['month', 30, 7, 1] as const).map(n =>
         <button key={n} aria-pressed={period === n} onClick={() => setPeriod(n)}>
           {n === 1 ? t('common.today') : n === 'month' ? t('report.month') : t('report.days', { count: n })}
         </button>)}
@@ -121,13 +122,15 @@ function WalletReport({ rows, toTop }: { rows: Entry[]; toTop: () => void }) {
       </>}</p>}
       {(data.missing || data.missingBefore) && <p className="up">{t('analytics.ratesMissing')}</p>}
     </div>
-    {period !== 1 && <DayChart key={JSON.stringify([period, data.from, skipTrips, sphere?.id])}
+    {period !== 1 && <DayChart calendar={calendar} key={JSON.stringify([period, data.from, skipTrips, sphere?.id])}
       days={data.series} rows={data.current} currency={home} />}
     <div className="report-pair">
       <div>{period === 1 ? t('analytics.transactions') : t('analytics.perDay')}
         <strong>{period === 1 ? data.current.length : cash(data.average)}</strong></div>
       <div>{t('analytics.avgCheck')}<strong>{data.count ? cash(data.total / data.count) : '—'}</strong></div>
     </div>
+    {calendar && <SpendingInsights key={selected} month={selected} today={today} rows={rows}
+      home={home} filter={{ sphere: sphere?.id ?? null, skipTrips }} />}
     <Breakdown categories={data.categories} spheres={data.spheres} rows={data.current} currency={home} />
     {data.changes.length > 0 && <section className="report-section">
       <h2>{t('report.changes')}</h2>
@@ -154,20 +157,38 @@ function WalletReport({ rows, toTop }: { rows: Entry[]; toTop: () => void }) {
         <b>{cash(largest.value)} ›</b>
       </button>}
     </section>}
+    {calendar && !filtered && selected === startOfMonth(today) && <RecurringPayments rows={rows} today={today} />}
     <Statement month={calendar ? selected : null} from={data.from} to={data.to} rows={rows} spheres={spheres} home={home}
       pick={value => { setMonth(value); toTop(); }} />
   </>;
 }
 
-function DayChart({ days, rows, currency }: { days: DayStat[]; rows: Entry[]; currency: string }) {
+function DayChart({ days, rows, currency, calendar }: {
+  days: DayStat[]; rows: Entry[]; currency: string; calendar?: boolean;
+}) {
   const { i18n, t } = useTranslation();
   const [selected, select] = useState<number | null>(null);
+  const [grid, setGrid] = useState(false);
   const drag = useRef<{ start: number; moved: boolean } | null>(null);
   const peak = days.reduce((best, d) => d.total >= best.total ? d : best);
   const current = days.find(d => d.day === selected);
   const label = (day: number) => formatDay(day, i18n.language);
   return <>
-    <div className="report-bars" role="group" aria-label={t('analytics.byDay')}
+    {calendar && <div className="chart-choice">
+      <button aria-pressed={!grid} onClick={() => setGrid(false)}>{t('insights.bars')}</button>
+      <button aria-pressed={grid} onClick={() => setGrid(true)}>{t('insights.calendar')}</button>
+    </div>}
+    {grid ? <div className="report-grid" role="group" aria-label={t('insights.calendar')}>
+      {Array.from({ length: 7 }, (_, i) => <small key={i}>
+        {new Date(2024, 0, i + 1).toLocaleDateString(i18n.language, { weekday: 'short' })}
+      </small>)}
+      {days.map((d, i) => <button key={d.day} aria-pressed={current === d}
+        aria-label={label(d.day) + ', ' + formatAmount(d.total, currency)}
+        style={{ gridColumnStart: i === 0 ? (new Date(d.day).getDay() + 6) % 7 + 1 : undefined,
+          background: d.total > 0 ? `color-mix(in srgb,var(--accent) ${14 + 86 * d.total / peak.total}%,var(--paper))` : 'var(--wash)',
+          color: d.total > peak.total * .57 ? 'var(--on-accent)' : 'var(--ink)' }}
+        onClick={() => select(d === current ? null : d.day)}>{i + 1}</button>)}
+    </div> : <div className="report-bars" role="group" aria-label={t('analytics.byDay')}
       style={{ touchAction: days.length <= 31 ? 'pan-y pinch-zoom' : 'auto' }}
       onPointerDown={event => {
         drag.current = null;
@@ -192,7 +213,7 @@ function DayChart({ days, rows, currency }: { days: DayStat[]; rows: Entry[]; cu
         <i className={(current ?? peak) === d && d.total ? 'peak' : ''}
           style={{ height: (peak.total ? d.total / peak.total * 100 : 0) + '%' }} />
       </button>)}
-    </div>
+    </div>}
     <div className="report-line report-axis">
       <span>{label(days[0].day)}</span>
       <button disabled={!current && !peak.total} aria-expanded={!!current}

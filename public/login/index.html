@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#E6F4FE" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfaf8" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16171e" />
     <meta name="robots" content="noindex" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>TripPocket — вход</title>
@@ -11,33 +12,34 @@
     <style>
       :root {
         color-scheme: light dark;
-        --bg: #ffffff;
-        --surface: #f7f8fa;
-        --border: #e3e6ec;
-        --text: #11151c;
-        --muted: #6b7280;
-        --faint: #9ca3af;
-        --primary: #2563eb;
-        --primary-pressed: #1d4ed8;
+        --bg: #fbfaf8;
+        --surface: #f0edf4;
+        --border: #ded8e5;
+        --text: #1f1d29;
+        --muted: #656371;
+        --faint: #716c7e;
+        --primary: #674ab1;
+        --primary-pressed: #563a9e;
         --on-primary: #ffffff;
-        --danger: #dc2626;
+        --danger: #ac3d33;
         --danger-bg: #fef2f2;
-        --warning: #b45309;
-        --radius: 14px;
+        --warning: #965209;
+        --radius: 16px;
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --bg: #0b0e14;
-          --surface: #151a22;
-          --border: #2a313c;
-          --text: #f3f5f8;
-          --muted: #9aa4b2;
-          --faint: #69727f;
-          --primary: #3b82f6;
-          --primary-pressed: #2563eb;
-          --danger: #ef4444;
-          --danger-bg: #2a1416;
-          --warning: #f59e0b;
+          --bg: #16171e;
+          --surface: #24252f;
+          --border: #393747;
+          --text: #f4f3fa;
+          --muted: #b8b6c4;
+          --faint: #a4a2b1;
+          --primary: #c5b5ff;
+          --primary-pressed: #ac97fa;
+          --on-primary: #201e2c;
+          --danger: #ffa596;
+          --danger-bg: #362028;
+          --warning: #f7c581;
         }
       }
       * { box-sizing: border-box; }
@@ -58,37 +60,24 @@
         margin: auto;
         display: flex;
         flex-direction: column;
-        gap: 20px;
+        padding: 8px clamp(4px,2vw,14px);
+        gap: 18px;
       }
-      .brand {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        justify-content: center;
-        padding-top: 8px;
+      .brand { display:flex; align-items:center; gap:9px; color:var(--primary) }
+      .brand-name { font-weight:650; font-size:19px; letter-spacing:-.7px }
+      .pocket { width:100%; height:clamp(96px,19vh,160px); display:block }
+      .card { display:flex; flex-direction:column; gap:14px }
+      .status:empty { display:none }
+      .turnstile:empty { display:none }
+      .card input { background:var(--surface); height:54px }
+      .card button { border-radius:999px; min-height:50px }
+      main > .hint { padding-top:14px; border-top:1px solid var(--border) }
+      h1 { margin:0; font-size:30px; line-height:1.12; font-weight:600; letter-spacing:-1.1px }
+      @media(max-height:670px) { .pocket { display:none } }
+      @media(prefers-reduced-motion:no-preference) {
+        .card { animation:arrive .24s ease-out }
+        @keyframes arrive { from { opacity:0; transform:translateY(4px) } }
       }
-      .brand-mark {
-        width: 36px;
-        height: 36px;
-        border-radius: 10px;
-        background: var(--primary);
-        color: var(--on-primary);
-        display: grid;
-        place-items: center;
-        font-weight: 700;
-        font-size: 18px;
-      }
-      .brand-name { font-weight: 650; font-size: 18px; letter-spacing: -0.2px; }
-      .card {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: calc(var(--radius) + 6px);
-        padding: 22px;
-        display: flex;
-        flex-direction: column;
-        gap: 16px;
-      }
-      h1 { margin: 0; font-size: 23px; line-height: 1.2; letter-spacing: -0.3px; }
       p { margin: 0; color: var(--muted); line-height: 1.5; font-size: 15px; }
       .notice {
         font-size: 14px;
@@ -160,16 +149,41 @@
   <body>
     <main>
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">T</div>
+        <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M4 10V7l16-4v7M4 9h19a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V10Z"/>
+          <path d="M25 14h-6a3 3 0 0 0 0 6h6"/>
+        </svg>
         <div class="brand-name">TripPocket</div>
       </div>
 
       <div id="notice" class="notice" role="status" hidden></div>
 
       <section class="card" aria-labelledby="email-title">
+        <svg class="pocket" viewBox="0 0 340 164" aria-hidden="true" fill="none">
+          <ellipse cx="169" cy="145" rx="109" ry="7" fill="currentColor" opacity=".06"/>
+          <g stroke="var(--primary)" opacity=".33" stroke-dasharray="3 5">
+            <path d="M1 103Q0 41 93 47T247 112Q325 145 336 71"/>
+            <circle cx="266" cy="43" r="16"/>
+          </g>
+          <rect x="95" y="58" width="151" height="82" rx="14" fill="#58428e"/>
+          <g transform="rotate(-13 146 67)">
+            <rect x="111" y="26" width="102" height="78" rx="10" fill="#84b4aa"/>
+            <path d="M111 45h102" stroke="#326f6b" stroke-width="10"/>
+          </g>
+          <g transform="rotate(10 201 78)">
+            <path d="M160 12h72v94h-72Z" fill="#fdf9f4" stroke="#c6b8db"/>
+            <path d="M172 28h48M172 40h29m8 0h11m-48 12h48M172 64h12" stroke="#c4b9d1" stroke-width="3" stroke-linecap="round"/>
+          </g>
+          <path d="M94 67h141q10 0 10 11v51q0 14-14 14H107q-13 0-13-14Z" fill="#8771c5"/>
+          <path d="M101 76h135v51q0 7-8 7H110q-9 0-9-9Z" stroke="#d4cafa" stroke-dasharray="3 4"/>
+          <rect x="204" y="90" width="48" height="28" rx="12" fill="#564183"/>
+          <circle cx="219" cy="104" r="4" fill="#f8dfa2"/>
+          <circle cx="89" cy="123" r="21" fill="#e7b164"/><circle cx="89" cy="123" r="15" stroke="#ffdda5" stroke-width="2"/>
+          <path d="M60 32l3 10 10 3-10 3-3 10-3-10-10-3 10-3ZM283 75l2 7 7 2-7 2-2 7-2-7-7-2 7-2Z" fill="#d9a760"/>
+        </svg>
         <h1 id="email-title" data-i18n="signInTitle">Вход</h1>
         <p data-i18n="inviteOnly">
-          TripPocket работает по приглашениям. Пароля нет — мы отправим код на вашу почту.
+          Укажите почту, на которую получили приглашение. Мы пришлём код для входа.
         </p>
         <form id="email-form" novalidate>
           <div class="row">
@@ -248,13 +262,13 @@
         const I18N = {
           ru: {
             signInTitle: 'Вход',
-            inviteOnly: 'TripPocket работает по приглашениям. Пароля нет — мы отправим код на вашу почту.',
+            inviteOnly: 'Укажите почту, на которую получили приглашение. Мы пришлём код для входа.',
             emailLabel: 'Email',
             requestCode: 'Получить код',
-            privacyHint: 'Мы не показываем, есть ли адрес в списке приглашённых. Если приглашение есть, письмо придёт на этот адрес.',
+            privacyHint: 'Код получат только приглашённые пользователи.',
             codeTitle: 'Введите код',
             codeSentTo: 'Если адрес приглашён, мы отправили 8-значный код на',
-            codeDeliveryHint: 'Проверьте почту и папку «Спам». Письмо может прийти не сразу — повторная отправка доступна не мгновенно.',
+            codeDeliveryHint: 'Письмо может прийти через пару минут. Проверьте и папку «Спам».',
             codeLabel: 'Код из письма',
             codeHelp: '8 цифр, можно вставить из письма.',
             verify: 'Войти',
@@ -284,13 +298,13 @@
           },
           en: {
             signInTitle: 'Sign in',
-            inviteOnly: 'TripPocket is invitation-only. There is no password — we will email you a code.',
+            inviteOnly: 'Enter the email address you were invited with. We’ll send you a sign-in code.',
             emailLabel: 'Email',
             requestCode: 'Send code',
-            privacyHint: 'We do not reveal whether an address is invited. If it is, the email will arrive at that address.',
+            privacyHint: 'Only invited users will receive a code.',
             codeTitle: 'Enter the code',
             codeSentTo: 'If the address is invited, we sent an 8-digit code to',
-            codeDeliveryHint: 'Check your inbox and spam folder. Delivery can take a moment — resending is not immediate.',
+            codeDeliveryHint: 'Delivery may take a moment. Check your spam folder too.',
             codeLabel: 'Code from the email',
             codeHelp: '8 digits; you can paste it from the email.',
             verify: 'Sign in',

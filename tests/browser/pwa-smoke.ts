@@ -368,7 +368,7 @@ async function main(): Promise<void> {
     await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
     await page.waitForURL('**/login/**', { timeout: 60_000 });
     await page.locator('#email').waitFor({ timeout: 60_000 });
-    await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png') });
+    await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png'), animations: 'disabled' });
     await login(page, mailer, emailA);
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
@@ -424,6 +424,7 @@ async function main(): Promise<void> {
     await page.getByText('Удалить', { exact: true }).waitFor({ timeout: 30_000 });
     const editAmount = page.locator('input:visible').first();
     await editAmount.fill('130');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'edit-entry.png'), animations: 'disabled' });
     await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
     await tab(page, 'Журнал').click();
     await page.getByText(/130/).first().waitFor({ timeout: 30_000 });
@@ -431,6 +432,9 @@ async function main(): Promise<void> {
     const report = page.locator('.report');
     const total = page.getByTestId('report-total');
     await total.filter({ hasText: '130 ₽' }).waitFor({ timeout: 30_000 });
+    const monthTab = report.getByRole('button', { name: 'Месяц', exact: true });
+    assert.equal(await monthTab.getAttribute('aria-pressed'), 'true');
+    await report.getByText('Итоги месяца').waitFor();
     await report.getByRole('button', { name: '7 дней' }).click();
     assert.equal(await report.locator('.report-bars').first().getByRole('button').count(), 7);
     await report.locator('.report-bars').first().getByRole('button').last().click();
@@ -444,7 +448,7 @@ async function main(): Promise<void> {
     assert.equal(await report.locator('.report-bars').first().getByRole('button').nth(3).getAttribute('aria-pressed'), 'true');
     await report.getByRole('button', { name: 'Сегодня' }).click();
     assert.equal(await report.locator('.report-bars').count(), 0);
-    await report.getByRole('button', { name: 'Месяц' }).click();
+    await monthTab.click();
     await report.getByText('Итоги месяца').waitFor();
     await report.getByRole('button', { name: '30 дней' }).click();
     await page.screenshot({ path: path.join(ARTIFACTS, '07-overview.png') });
@@ -458,6 +462,7 @@ async function main(): Promise<void> {
     await page.screenshot({ path: path.join(ARTIFACTS, 'trips-empty.png') });
     await page.getByRole('button', { name: 'Новая поездка', exact: true }).click();
     await page.getByPlaceholder('Например, Аргентина 2026').fill('Browser trip');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'trip-form.png'), animations: 'disabled' });
     await page.getByText('Создать', { exact: true }).filter({ visible: true }).click();
     await page.getByText('Browser trip', { exact: true }).waitFor();
     await tab(page, 'Добавить').click();
@@ -487,6 +492,7 @@ async function main(): Promise<void> {
     await report.getByRole('button', { name: 'Фильтры' }).click();
     await report.getByText('Без поездок', { exact: true }).click();
     await total.filter({ hasText: '130 ₽' }).waitFor();
+    await report.getByRole('button', { name: '30 дней' }).click();
     await report.locator('.report-section').filter({ hasText: 'Движение денег' }).getByText('215 ₽', { exact: true }).waitFor();
     await report.getByRole('checkbox').uncheck();
     await total.filter({ hasText: '215 ₽' }).waitFor();
@@ -518,6 +524,7 @@ async function main(): Promise<void> {
     await page.screenshot({ path: path.join(ARTIFACTS, 'funds-empty.png') });
     await page.getByRole('button', { name: 'Новая копилка', exact: true }).click();
     await page.getByPlaceholder('Например, Свадьба').fill('Browser fund');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'fund-form.png'), animations: 'disabled' });
     await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
     await page.getByText('Browser fund', { exact: true }).waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-card.png') });
@@ -525,8 +532,24 @@ async function main(): Promise<void> {
     await page.getByText('Отложить', { exact: true }).click();
     await page.locator('input[placeholder="0"]:visible').fill('500');
     await page.getByPlaceholder('Например, с зарплаты').fill('Fund deposit');
+    await page.screenshot({ path: path.join(ARTIFACTS, 'fund-entry.png'), animations: 'disabled' });
     await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
-    await page.getByText('Fund deposit', { exact: true }).waitFor();
+    await page.locator('.fd-entry-list').getByText('Fund deposit', { exact: true }).waitFor();
+    const detail = page.locator('.fund-detail');
+    await detail.locator('.fd-actions').getByText('Потратить').click();
+    await page.locator('input[placeholder="0"]:visible').fill('120');
+    await page.getByPlaceholder('Например, задаток за ресторан').fill('Example payment');
+    await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
+    await detail.locator('.fd-balance').filter({ hasText: '380 ₽' }).waitFor();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'fund-history.png'), animations: 'disabled' });
+    await detail.locator('.fd-preview summary').click();
+    await detail.locator('.fd-preview input').fill('Свадьба');
+    await detail.getByText('Крупные · Свадьба').waitFor();
+    assert.equal(await detail.locator('.fd-preview b').first().innerText(), '120 ₽');
+    assert.equal(await detail.locator('.fd-preview b').last().innerText(), '380 ₽');
+    await detail.locator('.fd-preview').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(ARTIFACTS, 'fund-preview.png'), animations: 'disabled' });
+    assert.equal(await detail.locator('.fd-entry').count(), 2);
     await page.getByText('Настроить копилку', { exact: true }).click();
     await page.getByText('Удалить', { exact: true }).filter({ visible: true }).click();
     await tab(page, 'Копилки').click();
@@ -544,6 +567,7 @@ async function main(): Promise<void> {
     await waitForController(page);
     await tab(page, 'Настройки').click();
     await page.getByText('Аккаунт', { exact: true }).waitFor({ timeout: 30_000 });
+    await page.getByText('Аккаунт', { exact: true }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(ARTIFACTS, '08-settings.png') });
     await page.getByText('Синхронизировать', { exact: true }).click();
     await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 60_000 });
@@ -632,6 +656,8 @@ async function main(): Promise<void> {
     ]) {
       await page.goto(`${STATIC_ORIGIN}${pathname}`, { waitUntil: 'domcontentloaded' });
       await page.getByText(heading, { exact: true }).last().waitFor({ timeout: 90_000 });
+      await page.screenshot({ path: path.join(ARTIFACTS, pathname.slice(1) + '.png'), animations: 'disabled' });
+      assert.ok(await page.locator('.tp-tools').evaluate(node => node.scrollWidth <= node.clientWidth));
     }
     await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
     await page.getByText('Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
@@ -767,7 +793,7 @@ async function main(): Promise<void> {
     await page.getByText('Выйти', { exact: true }).click();
     await page.waitForURL('**/login/**', { timeout: 60_000 });
     await page.locator('#email').waitFor({ timeout: 60_000 });
-    await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png') });
+    await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png'), animations: 'disabled' });
     await login(page, mailer, emailA);
     await tab(page, 'Журнал').click();
     await page.getByText('Offline smoke').waitFor({ timeout: 30_000 });
@@ -818,11 +844,33 @@ async function main(): Promise<void> {
         buffer: Buffer.from(JSON.stringify(sample)) });
       await page.getByTestId('backup-import-status').filter({ hasText: /Импортировано/ }).waitFor();
       await tab(page, 'Обзор').click();
+      await report.getByText('Итоги месяца').waitFor();
+      assert.equal(await monthTab.getAttribute('aria-pressed'), 'true');
+      const monthStart = new Date();
+      monthStart.setDate(1);
+      monthStart.setHours(0, 0, 0, 0);
+      const monthSum = sample.transactions.filter(tx => tx.spent_at >= monthStart.getTime())
+        .reduce((n, tx) => n + tx.amount, 0);
+      assert.equal(Number((await total.innerText()).replace(/[^0-9]/g, '')), monthSum);
+      await page.getByRole('alert').waitFor({ state: 'hidden' });
+      await page.screenshot({ path: path.join(ARTIFACTS, 'report-month.png'), animations: 'disabled' });
+      await report.getByRole('button', { name: 'Календарь', exact: true }).click();
+      const cells = report.locator('.report-grid button');
+      assert.equal(await cells.count(), new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate());
+      await cells.nth(new Date().getDate() - 1).click();
+      await report.locator('.report-entries').getByText('450 ₽', { exact: true }).waitFor();
+      await report.getByRole('button', { name: 'Свои даты' }).click();
+      assert.equal(await report.locator('.insights input[type=date]').count(), 4);
+      await report.locator('.insights').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(ARTIFACTS, 'compare-320.png'), animations: 'disabled' });
+      await report.locator('.insights').getByRole('button', { name: 'Сбросить', exact: true }).click();
+      await report.locator('.insights fieldset').first().waitFor({ state: 'detached' });
+      await report.evaluate(node => node.scrollTo({ top: 0 }));
+      await report.getByRole('button', { name: '30 дней' }).click();
       await report.getByText('Что изменилось').waitFor();
       const sum = sample.transactions.slice(0, 30).reduce((n, tx) => n + tx.amount, 0);
       assert.equal(Number((await total.innerText()).replace(/[^0-9]/g, '')), sum);
       assert.ok(await report.evaluate(node => node.scrollWidth <= node.clientWidth));
-      await page.getByRole('alert').waitFor({ state: 'hidden' });
       await page.screenshot({ path: path.join(ARTIFACTS, 'report-320.png') });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForFunction(() => document.querySelectorAll('[role=tab]')[0]?.getBoundingClientRect().top > 750);

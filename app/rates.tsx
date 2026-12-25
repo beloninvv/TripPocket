@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -8,6 +8,7 @@ import { Button } from '../src/components/Button';
 import { CurrencyPicker } from '../src/components/CurrencyPicker';
 import { ModalHeader } from '../src/components/ModalHeader';
 import { TextField } from '../src/components/TextField';
+import { ToolCurrency, ToolEmpty, ToolField, ToolIcon, WebToolPage } from '../src/components/WebToolsUI';
 import { useActiveTrip } from '../src/hooks/data';
 import type { RateRow } from '../src/db/types';
 import { evalExpression } from '../src/lib/calc';
@@ -164,6 +165,60 @@ export default function ManualRatesScreen() {
   }
 
   if (!paidCur) return <View style={styles.container} />;
+
+  if (Platform.OS === 'web') return (
+    <WebToolPage title={t('rates.title')} onClose={() => router.back()}>
+      <p className="tools-intro">{t('rates.hint')}</p>
+      <form className="tools-card" onSubmit={(event) => { event.preventDefault(); if (canSave) void onSave(); }}>
+        <div className="tools-form-title">
+          <ToolIcon name="swap-horizontal-outline" />
+          <h2>{t('rates.new')}</h2>
+        </div>
+        <div className="tools-grid">
+          <div className="tools-field-group">
+            <ToolField label={`${t('rates.paid')} (${paidCur})`} placeholder="0"
+              value={paid} onChange={setPaid} numeric />
+            <ToolCurrency label={t('rates.paidCurrency')} value={paidCur} onChange={setPaidCur} />
+          </div>
+          <div className="tools-field-group">
+            <ToolField label={`${t('rates.got')} (${gotCur})`} placeholder="0"
+              value={got} onChange={setGot} numeric />
+            <ToolCurrency label={t('rates.gotCurrency')} value={gotCur} onChange={setGotCur} />
+          </div>
+        </div>
+        {paidCur === gotCur ? <p className="tools-warning" role="status">{t('rates.sameCurrency')}</p> : <>
+          <div className="tools-result tools-result-compact" aria-live="polite">
+            <span className="tools-result-label">{t('rates.yours')}</span>
+            <strong className="tools-result-value">{rate != null ? pairLabel(paidCur, gotCur, rate) : '—'}</strong>
+            {currentRate && <span className="tools-result-note">
+              {t('rates.current')}: {pairLabel(paidCur, gotCur, currentRate.rate)}
+              {currentRate.manual === 1 ? ` · ${t('rates.yours')}` : ''}
+            </span>}
+          </div>
+          <button className="tools-primary" type="submit" disabled={!canSave} aria-busy={saving}>
+            {saving ? t('common.loading') : t('rates.saveRate')}
+          </button>
+        </>}
+      </form>
+      <div className="tools-section-head">
+        <h2>{t('rates.saved')}</h2><span className="tools-count">{manualRates.length}</span>
+      </div>
+      {manualRates.length === 0 ? <ToolEmpty icon="swap-horizontal-outline">{t('rates.empty')}</ToolEmpty> :
+        <div className="tools-list" role="list">
+          {manualRates.map((row) => <div className="tools-item" role="listitem" key={`${row.base}/${row.currency}`}>
+            <ToolIcon name="swap-horizontal-outline" />
+            <div className="tools-item-body">
+              <span className="tools-item-name">{row.currency} <span aria-hidden="true">↔</span> {row.base}</span>
+              <span className="tools-item-sub">{pairLabel(row.base, row.currency, row.rate)}</span>
+            </div>
+            <button className="tools-delete" aria-label={`${t('common.delete')} · ${row.currency} / ${row.base}`}
+              onClick={() => void onRemove(row)}>
+              <Ionicons name="trash-outline" size={18} color="currentColor" />
+            </button>
+          </div>)}
+        </div>}
+    </WebToolPage>
+  );
 
   return (
     <View style={styles.container}>

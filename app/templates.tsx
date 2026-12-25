@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -9,6 +9,7 @@ import { CategoryPicker } from '../src/components/CategoryPicker';
 import { CurrencyPicker } from '../src/components/CurrencyPicker';
 import { ModalHeader } from '../src/components/ModalHeader';
 import { TextField } from '../src/components/TextField';
+import { ToolCurrency, ToolEmpty, ToolField, ToolIcon, WebToolPage } from '../src/components/WebToolsUI';
 import { confirmAction, notify } from '../src/components/feedback';
 import { useCategories, useTemplates } from '../src/hooks/data';
 import { evalExpression } from '../src/lib/calc';
@@ -87,6 +88,50 @@ export default function TemplatesScreen() {
     const c = categories.find((x) => x.id === id);
     return c ? categoryLabel(c, t) : '';
   }
+
+  if (Platform.OS === 'web') return (
+    <WebToolPage title={t('templates.title')} onClose={() => router.back()}>
+      <p className="tools-intro">{t('templates.intro')}</p>
+      <form className="tools-card" onSubmit={(event) => { event.preventDefault(); void onAdd(); }}>
+        <div className="tools-form-title">
+          <ToolIcon name="copy-outline" />
+          <h2>{t('templates.new')}</h2>
+        </div>
+        <ToolField label={t('templates.name')} placeholder={t('templates.namePlaceholder')}
+          value={name} onChange={setName} />
+        <ToolField label={`${t('common.amount')} (${t('templates.optional')})`} placeholder="0"
+          value={amount} onChange={setAmount} numeric />
+        <ToolCurrency label={t('common.currency')} value={currency} onChange={setCurrency} />
+        <div className="tools-field-group" role="group" aria-label={t('common.category')}>
+          <span className="tools-label">{t('common.category')}</span>
+          <CategoryPicker categories={categories} value={categoryId} onChange={setCategoryId} />
+        </div>
+        <ToolField label={`${t('common.note')} (${t('templates.optional')})`} value={note} onChange={setNote} />
+        <button className="tools-primary" type="submit" disabled={!canAdd}>{t('common.add')}</button>
+      </form>
+      <div className="tools-section-head">
+        <h2>{t('templates.saved')}</h2><span className="tools-count">{templates.length}</span>
+      </div>
+      {templates.length === 0 ? <ToolEmpty icon="copy-outline">{t('templates.empty')}</ToolEmpty> :
+        <div className="tools-list" role="list">
+          {templates.map((template) => <div className="tools-item" role="listitem" key={template.id}>
+            <ToolIcon name={(categories.find((category) => category.id === template.category_id)?.icon ?? 'copy-outline') as keyof typeof Ionicons.glyphMap} />
+            <div className="tools-item-body">
+              <span className="tools-item-name">{template.name}</span>
+              <span className="tools-item-sub">{catName(template.category_id)}</span>
+              {template.amount != null && <span className="tools-item-amount">
+                {formatAmount(template.amount, template.currency ?? '')}
+              </span>}
+              {template.note && <span className="tools-item-sub">{template.note}</span>}
+            </div>
+            <button className="tools-delete" aria-label={`${t('common.delete')} · ${template.name}`}
+              onClick={() => void onDelete(template.id)}>
+              <Ionicons name="trash-outline" size={18} color="currentColor" />
+            </button>
+          </div>)}
+        </div>}
+    </WebToolPage>
+  );
 
   return (
     <View style={styles.container}>

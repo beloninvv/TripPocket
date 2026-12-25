@@ -177,7 +177,7 @@ export default function SettingsScreen() {
           <CurrencyPicker value={baseCurrency} onChange={changeBaseCurrency} />
         </View>
 
-        {/* Действия */}
+        {Platform.OS === 'web' && <Text style={styles.heading}>{t('settings.tools')}</Text>}
         <View style={styles.group}>
           <ActionRow
             icon="pricetags-outline"
@@ -207,9 +207,13 @@ export default function SettingsScreen() {
                 ? `${t('settings.ratesUpdatedAt')}: ${formatDay(lastUpdate, i18n.language)}`
                 : undefined
             }
+            last
             loading={busy === 'rates'}
             onPress={refreshRates}
           />
+        </View>
+        {Platform.OS === 'web' && <Text style={styles.heading}>{t('settings.files')}</Text>}
+        <View style={styles.group}>
           <ActionRow
             icon="document-text-outline"
             label={`${t('settings.export')} (CSV)`}
@@ -254,7 +258,8 @@ function Chip({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <Pressable onPress={onPress} style={[styles.chip, active && styles.chipActive]}>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected: active }} onPress={onPress}
+      style={[styles.chip, active && styles.chipActive]}>
       <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
     </Pressable>
   );
@@ -283,7 +288,9 @@ function ActionRow({
       disabled={loading}
       style={[styles.actionRow, !last && styles.actionRowBorder]}
     >
-      <Ionicons name={icon} size={20} color={colors.textMuted} />
+      {Platform.OS === 'web' ?
+        <View style={styles.icon}><Ionicons name={icon} size={19} color={colors.primary} /></View> :
+        <Ionicons name={icon} size={20} color={colors.textMuted} />}
       <View style={styles.actionTextWrap}>
         <Text style={styles.actionLabel}>{label}</Text>
         {subtitle ? <Text style={styles.actionSub}>{subtitle}</Text> : null}
@@ -302,10 +309,13 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     padding: spacing.lg, gap: spacing.xl,
     ...(Platform.OS === 'web' ? { maxWidth: 560, width: '100%', alignSelf: 'center' } as const : {}),
   },
+  heading: { color: colors.text, fontSize: 17, fontWeight: '600', letterSpacing: -0.4, marginBottom: -14 },
+  icon: { width: 32, height: 32, borderRadius: 11, backgroundColor: colors.primaryMuted, alignItems: 'center', justifyContent: 'center' },
   section: { gap: spacing.sm },
   label: { fontSize: fontSize.sm, color: colors.textMuted },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   chip: {
+    ...(Platform.OS === 'web' ? { minHeight: 40, flexGrow: 1, alignItems: 'center', justifyContent: 'center' } as const : {}),
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     borderRadius: radius.pill,
@@ -314,11 +324,11 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     borderColor: colors.border,
   },
   chipActive: { backgroundColor: colors.primaryMuted, borderColor: colors.primary },
-  chipText: { fontSize: fontSize.md, color: colors.text, fontWeight: fontWeight.medium },
+  chipText: { fontSize: Platform.OS === 'web' ? 14 : fontSize.md, color: colors.text, fontWeight: fontWeight.medium },
   chipTextActive: { color: colors.primary, fontWeight: fontWeight.semibold },
   group: {
     backgroundColor: colors.surface,
-    borderRadius: radius.lg,
+    borderRadius: Platform.OS === 'web' ? 22 : radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
     overflow: 'hidden',

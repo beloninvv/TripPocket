@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { ModalHeader } from '../src/components/ModalHeader';
 import { TextField } from '../src/components/TextField';
+import { ToolEmpty, ToolIcon, WebToolPage } from '../src/components/WebToolsUI';
 import type { CategoryRow, SphereRow } from '../src/db/types';
 import { categoryLabel } from '../src/lib/category';
 import {
@@ -101,6 +102,39 @@ export default function CategoriesScreen() {
       notify(t('common.error'), error instanceof Error ? error.message : String(error));
     }
   }
+
+  if (Platform.OS === 'web') return (
+    <WebToolPage title={t('settings.categories')} onClose={() => router.back()}>
+      <p className="tools-intro">{t('categories.intro')}</p>
+      <div className="tools-chips" role="group" aria-label={t('add.sphere')}>
+        {groups.map(({ label, group: option }) => <button key={option.key}
+          aria-pressed={group.key === option.key} onClick={() => setGroup(option)}>{label}</button>)}
+      </div>
+      <form className="tools-add" onSubmit={(event) => { event.preventDefault(); void onAdd(); }}>
+        <input aria-label={t('common.category')} placeholder={t('common.category')} value={name}
+          onChange={(event) => setName(event.target.value)} autoComplete="off" />
+        <button type="submit" disabled={!name.trim()} aria-label={t('common.add')}>
+          <Ionicons name="add" size={24} color={colors.onPrimary} />
+        </button>
+      </form>
+      <div className="tools-section-head">
+        <h2>{groups.find((option) => option.group.key === group.key)?.label}</h2>
+        <span className="tools-count">{visible.length}</span>
+      </div>
+      {visible.length === 0 ? <ToolEmpty icon="pricetags-outline">{t('common.empty')}</ToolEmpty> :
+        <div className="tools-list" role="list">
+          {visible.map((category) => <div className="tools-item" role="listitem" key={category.id}>
+            <ToolIcon name={(category.icon ?? 'pricetag-outline') as keyof typeof Ionicons.glyphMap}
+              tone={group.kind === 'income' ? 'positive' : 'accent'} />
+            <div className="tools-item-body"><span className="tools-item-name">{categoryLabel(category, t)}</span></div>
+            <button className="tools-delete" aria-label={`${t('common.delete')} · ${categoryLabel(category, t)}`}
+              onClick={() => void onDelete(category)}>
+              <Ionicons name="trash-outline" size={18} color="currentColor" />
+            </button>
+          </div>)}
+        </div>}
+    </WebToolPage>
+  );
 
   return (
     <View style={styles.container}>
