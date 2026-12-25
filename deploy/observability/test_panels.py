@@ -10,6 +10,23 @@ import watch
 
 
 class PanelsTest(unittest.TestCase):
+    def test_dashboard_distinguishes_no_data_from_failure(self):
+        board = json.loads((Path(__file__).parent / 'dashboards/home.json').read_text())
+        tiles = [p for p in board['panels'] if p['title'] in {
+            'Сбор данных', 'Ubuntu', 'API', 'PostgreSQL', 'PWA · HTTPS', 'Копирование'
+        }]
+        self.assertEqual(len(tiles), 6)
+        for tile in tiles:
+            with self.subTest(tile=tile['title']):
+                labels = tile['fieldConfig']['defaults']['mappings'][0]['options']
+                self.assertEqual({k: v['text'] for k, v in labels.items()},
+                                 {'-1': 'НЕТ ДАННЫХ', '0': 'СБОЙ', '1': 'OK'})
+                query = tile['targets'][0]['expr']
+                self.assertIn('time() - timestamp(up{job="home"}) < 105', query)
+                self.assertTrue(query.endswith('or on() vector(-1)'))
+                if tile['title'] != 'Сбор данных':
+                    self.assertIn('up{job="home"} == 1', query)
+
     def setUp(self):
         self.now = 1800000000
         self.sample = {
