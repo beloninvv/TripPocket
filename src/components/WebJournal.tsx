@@ -7,7 +7,7 @@ import { categoryLabel } from '../lib/category';
 import { formatAmount } from '../lib/currencies';
 import { formatDayLabel, formatTime, startOfDay } from '../lib/date';
 import type { TransactionWithCategory } from '../repositories/transactionsRepo';
-import { homeAmount } from '../services/analytics';
+import { journalAmount } from '../repositories/fundLedger';
 import { useTheme } from '../theme/ThemeProvider';
 import { MonthNav } from './WalletUI';
 import { journalStyles } from './journalStyles';
@@ -26,7 +26,7 @@ type Props = {
   onTypeFilter: (type: TransactionType | null) => void;
   onSphereFilter: (sphere: string | null) => void;
   onReset: () => void;
-  onEdit: (id: string) => void;
+  onEdit: (row: TransactionWithCategory) => void;
   onDelete: (transaction: TransactionWithCategory) => Promise<void>;
   onAdd: () => void;
 };
@@ -49,6 +49,7 @@ export function WebJournal(p: Props) {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [deleting, setDeleting] = useState<string | null>(null);
   const filtered = p.typeFilter !== null || p.sphereFilter !== null || p.query.trim().length > 0;
+  const pending = p.transactions.some(tx => tx.fund_operation === 'purchase' && tx.fund_share == null);
   const { days, expenses, income, missing } = useMemo(() => {
     const grouped = new Map<number, Day>();
     let expenseTotal = 0;
@@ -62,7 +63,7 @@ export function WebJournal(p: Props) {
         grouped.set(date, day);
       }
       day.rows.push(tx);
-      const amount = homeAmount(tx, p.home);
+      const amount = journalAmount(tx, p.home);
       if (amount === null) {
         unknown++;
         if (tx.type === 'expense') day.missing++;
@@ -116,7 +117,7 @@ export function WebJournal(p: Props) {
         </header>
         <div className="journal-summary" aria-label={t('expenses.visibleTotals')}>
           <div>
-            <span>{t('overview.expense')}</span>
+            <span>{t('payment.totals')}</span>
             <strong>{formatAmount(expenses, p.home)}</strong>
           </div>
           <div>
@@ -128,6 +129,7 @@ export function WebJournal(p: Props) {
           <span>{t(filtered ? 'expenses.filteredCount' : 'expenses.entryCount', { count: p.transactions.length })}</span>
           {filtered && <button className="journal-reset" onClick={p.onReset}>{t('expenses.reset')}</button>}
         </div>
+        {pending && <p className="journal-warning" role="status">{t('payment.missing')}</p>}
         {missing > 0 && <p className="journal-warning" role="status">
           <Ionicons name="information-circle-outline" size={17} color={colors.warning} />
           {t('expenses.missingRates', { count: missing })}
@@ -167,25 +169,30 @@ export function WebJournal(p: Props) {
             </header>
             {day.rows.map((tx) => {
               const isIncome = tx.type === 'income';
-              const amount = homeAmount(tx, p.home);
+              const transfer = tx.fund_operation === 'deposit' || tx.fund_operation === 'return';
+              const amount = journalAmount(tx, p.home);
               const category = categoryLabel({ name: tx.category_name, is_default: tx.category_is_default }, t);
               const tint = isIncome ? 'var(--positive)' : categoryColor(tx.category_id);
               return <article className="journal-row" key={tx.id}>
-                <button className="journal-record" onClick={() => p.onEdit(tx.id)}>
+                <button className="journal-record" onClick={() => p.onEdit(tx)}>
                   <span className="journal-category-icon" style={{ '--journal-tint': tint } as CSSProperties}>
                     <Ionicons name={(tx.category_icon || 'pricetag-outline') as keyof typeof Ionicons.glyphMap}
                       size={20} color="currentColor" />
                   </span>
                   <span className="journal-record-text">
                     <strong>{category}</strong>
+                    {tx.fund_operation && <span className="journal-fund">{t(tx.fund_operation === 'purchase'
+                      ? 'payment.fund' : tx.fund_operation === 'deposit' ? 'payment.toFund' : 'payment.fromFund')}</span>}
                     <small>{formatTime(tx.spent_at, i18n.language)}
                       {tx.sphere_name ? ' · ' + tx.sphere_name : ''}
                       {tx.trip_id ? ' · ✈' : ''}{tx.note ? ' · ' + tx.note : ''}
                     </small>
                   </span>
                   <span className={'journal-amount' + (isIncome ? ' journal-positive' : '')}>
-                    <strong>{isIncome ? '+' : '−'}{formatAmount(tx.amount, tx.currency)}</strong>
-                    {tx.currency !== p.home && <small>{amount === null
+                    <strong>{transfer ? '↔ ' : isIncome ? '+' : '−'}{formatAmount(tx.amount, tx.currency)}</strong>
+                    {tx.fund_operation === 'purchase' && <small>{tx.fund_share == null
+                      ? t('fundReport.indicateShare') : t('fundReport.personalShare', { amount: formatAmount(tx.fund_share, tx.currency) })}</small>}
+                    {!transfer && tx.fund_share !== null && tx.currency !== p.home && <small>{amount === null
                       ? t('expenses.noRate') : '≈ ' + formatAmount(amount, p.home)}</small>}
                   </span>
                 </button>

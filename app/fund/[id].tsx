@@ -10,6 +10,7 @@ import { ProgressBar } from '../../src/components/ProgressBar';
 import { WebFundDetail } from '../../src/components/WebFundDetail';
 import { useFund } from '../../src/hooks/data';
 import { formatAmount } from '../../src/lib/currencies';
+import { personalShare } from '../../src/lib/fund';
 import { formatDayLabel } from '../../src/lib/date';
 import { computeFundStats } from '../../src/services/analytics';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../../src/theme';
@@ -68,6 +69,18 @@ export default function FundScreen() {
           </View>
         </View>
 
+        <View style={styles.card}>
+          <View style={styles.rowBetween}><Text style={styles.muted}>{t('funds.contributions')}</Text><Text style={styles.value}>{money(stats.deposited)}</Text></View>
+          <View style={styles.rowBetween}><Text style={styles.muted}>{t('funds.spent')}</Text><Text style={styles.value}>{money(stats.spent)}</Text></View>
+          <View style={styles.rowBetween}><Text style={styles.muted}>{t('fundReport.returned')}</Text><Text style={styles.value}>{money(stats.returned)}</Text></View>
+          <View style={styles.rowBetween}><Text style={styles.muted}>{t('fundReport.personalProgress')}</Text><Text style={styles.value}>{money(stats.own)}</Text></View>
+          <Text style={styles.hint}>{t('fundReport.goalBasis')}</Text>
+        </View>
+        {stats.unresolvedCount > 0 && <View style={styles.card}>
+          <Text style={styles.sectionTitle}>{t('fundReport.unresolvedTitle')} · {stats.unresolvedCount}</Text>
+          <Text style={styles.hint}>{t('fundReport.unresolvedHint')}</Text>
+        </View>}
+
         {fund.goal != null ? (
           <View style={styles.card}>
             <View style={styles.rowBetween}>
@@ -76,7 +89,7 @@ export default function FundScreen() {
                 {money(stats.own)} / {money(fund.goal)}
               </Text>
             </View>
-            <ProgressBar progress={stats.own / fund.goal} />
+            <ProgressBar progress={fund.goal > 0 ? stats.own / fund.goal : 0} />
             {stats.goalLeft === 0 ? (
               <Text style={[styles.hint, { color: colors.success }]}>{t('funds.goalDone')}</Text>
             ) : stats.monthlyNeeded != null && stats.daysLeft != null ? (
@@ -98,7 +111,7 @@ export default function FundScreen() {
                 {money(stats.deposited)} / {money(fund.budget)}
               </Text>
             </View>
-            <ProgressBar progress={stats.deposited / fund.budget} />
+            <ProgressBar progress={fund.budget > 0 ? stats.deposited / fund.budget : 0} />
             <Text style={styles.hint}>
               {t('funds.spentOfBudget', { amount: money(stats.spent) })}
             </Text>
@@ -115,6 +128,7 @@ export default function FundScreen() {
                   {s.deposited > 0 ? `+${money(s.deposited)}` : ''}
                   {s.deposited > 0 && s.spent > 0 ? ' · ' : ''}
                   {s.spent > 0 ? `−${money(s.spent)}` : ''}
+                  {s.returned > 0 ? ` · ${t('fundReport.returned')}: −${money(s.returned)}` : ''}
                 </Text>
               </View>
             ))}
@@ -125,6 +139,8 @@ export default function FundScreen() {
           {entries.length === 0 ? <Text style={styles.empty}>{t('common.empty')}</Text> : null}
           {entries.map((e) => {
             const deposit = e.type === 'deposit';
+            const returned = e.is_return === 1;
+            const share = !deposit && !returned ? personalShare(e) : null;
             return (
               <Pressable
                 key={e.id}
@@ -138,13 +154,14 @@ export default function FundScreen() {
               >
                 <View style={styles.itemBody}>
                   <Text style={styles.itemTitle}>
-                    {e.note || (deposit ? t('funds.deposit') : t('funds.spend'))}
+                    {e.note || t(deposit ? 'funds.deposit' : returned ? 'fundReport.returned' : 'funds.spend')}
                   </Text>
                   <Text style={styles.itemSub}>
                     {formatDayLabel(e.spent_at, i18n.language, t('common.today'))}
                     {' · '}
-                    {sourceLabel(e.source)}
+                    {returned ? t('fundReport.returned') : sourceLabel(e.source)}
                   </Text>
+                  {!deposit && !returned && <Text style={styles.itemSub}>{share == null ? t('fundReport.indicateShare') : t('fundReport.personalShare', { amount: money(share) })}</Text>}
                 </View>
                 <Text style={[styles.amount, deposit && { color: colors.success }]}>
                   {deposit ? '+' : '−'}

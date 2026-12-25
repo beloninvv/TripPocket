@@ -42,7 +42,7 @@ info "starting disposable PostgreSQL and offline repository"
 dc --profile maintenance build migrate backup
 dc --profile remote up -d backup-grants restrepo
 assert_eq "$(docker wait "$(dc ps -aq backup-grants)")" 0 "backup grants applied"
-assert_eq "$(sql trippocket "SELECT count(*) FROM schema_migrations")" 7 "migrations installed"
+assert_eq "$(sql trippocket "SELECT count(*) FROM schema_migrations")" 8 "migrations installed"
 sql trippocket "INSERT INTO \"user\" (id, name, email) VALUES
   ('wallet-a','A','a@example.test'), ('wallet-b','B','b@example.test')" >/dev/null
 

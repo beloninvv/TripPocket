@@ -9,7 +9,7 @@ DO $$
 DECLARE
   expected text[] := ARRAY[
     '001_auth.sql', '002_security.sql', '003_business.sql',
-    '004_runtime_grants.sql', '005_retention.sql', '006_sync.sql', '007_sync_protection.sql'
+    '004_runtime_grants.sql', '005_retention.sql', '006_sync.sql', '007_sync_protection.sql', '008_fund_entry_personal.sql'
   ];
   missing text[];
 BEGIN

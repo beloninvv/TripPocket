@@ -1,8 +1,9 @@
 import { getDb } from '../db';
 import { LOCAL_USER_ID } from '../db/migrations';
-import type { FundEntryRow, FundEntryType, FundRow, FundSource } from '../db/types';
+import type { FundEntryRow, FundRow } from '../db/types';
 import { uuid } from '../lib/id';
-import { getSetting } from './settingsRepo';
+import { writeFundEntry, type NewFundEntry } from './fundWrites';
+export type { NewFundEntry } from './fundWrites';
 import { deleteFundRows } from './entityMutations';
 import { runSerialized, serializedTransaction } from '../sync/db';
 
@@ -11,15 +12,6 @@ export type NewFund = {
   budget: number | null;
   goal: number | null;
   targetDate: number | null;
-};
-
-export type NewFundEntry = {
-  fundId: string;
-  type: FundEntryType;
-  amount: number;
-  source: FundSource | null;
-  note: string | null;
-  spentAt: number;
 };
 
 export async function listFunds(): Promise<FundRow[]> {
@@ -93,30 +85,11 @@ export async function getFundEntry(id: string): Promise<FundEntryRow | null> {
 }
 
 export async function addFundEntry(data: NewFundEntry): Promise<void> {
-  const now = Date.now();
-  await runSerialized(getDb(),
-    `INSERT INTO fund_entries
-       (id, user_id, fund_id, type, amount, source, note, spent_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      uuid(),
-      LOCAL_USER_ID,
-      data.fundId,
-      data.type,
-      data.amount,
-      data.source,
-      data.note,
-      data.spentAt,
-      now,
-    ]
-  );
+  return writeFundEntry(getDb(), uuid(), data, false);
 }
 
 export async function updateFundEntry(id: string, data: NewFundEntry): Promise<void> {
-  await runSerialized(getDb(),
-    'UPDATE fund_entries SET type = ?, amount = ?, source = ?, note = ?, spent_at = ? WHERE id = ?',
-    [data.type, data.amount, data.source, data.note, data.spentAt, id]
-  );
+  return writeFundEntry(getDb(), id, data, true);
 }
 
 export async function deleteFundEntry(id: string): Promise<void> {
@@ -131,10 +104,10 @@ export async function listOwnDeposits(
   home: string
 ): Promise<Pick<FundEntryRow, 'amount' | 'spent_at'>[]> {
   return getDb().getAllAsync<Pick<FundEntryRow, 'amount' | 'spent_at'>>(
-    `SELECT e.amount, e.spent_at
+    `SELECT CASE WHEN e.is_return = 1 THEN -e.amount ELSE e.amount END AS amount, e.spent_at
      FROM fund_entries e
-     JOIN funds f ON f.id = e.fund_id
-     WHERE e.type = 'deposit' AND e.source = 'me' AND f.currency = ?`,
+     JOIN funds f ON f.id = e.fund_id AND f.user_id = e.user_id
+     WHERE (e.type = 'deposit' OR e.is_return = 1) AND e.source = 'me' AND f.currency = ?`,
     [home]
   );
 }

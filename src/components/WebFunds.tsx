@@ -86,11 +86,13 @@ export function WebFunds({ funds, entries, loading }: {
                           <b>{formatAmount(stats.own, fund.currency)}</b>
                           <span>/ {formatAmount(fund.goal!, fund.currency)}</span>
                         </div>
-                      </div> : <div className="fund-no-goal"><span />{t('funds.noGoal')}</div>}
+                      </div> : <div className="fund-goal-numbers"><span>{t('fundReport.personalProgress')}</span><b>{formatAmount(stats.own, fund.currency)}</b></div>}
 
                       <div className="fund-movement">
                         <span>{t('funds.contributions')}<b>{formatAmount(stats.deposited, fund.currency)}</b></span>
                         <span>{t('funds.spent')}<b>{formatAmount(stats.spent, fund.currency)}</b></span>
+                        {stats.returned > 0 && <span>{t('fundReport.returned')}<b>{formatAmount(stats.returned, fund.currency)}</b></span>}
+                        {stats.unresolvedCount > 0 && <span>{t('fundReport.unresolvedTitle')}<b>{stats.unresolvedCount}</b></span>}
                         {fund.target_date != null && <span className="fund-target">{t('funds.targetBy')}<b>{date(fund.target_date)}</b></span>}
                       </div>
                     </button>

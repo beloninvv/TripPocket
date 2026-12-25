@@ -82,6 +82,10 @@ export type FundEntryRow = {
   type: FundEntryType;
   amount: number;
   source: FundSource | null;
+  personal_amount?: number | null;
+  is_return?: number;
+  rate_home?: number | null;
+  home_currency?: string | null;
   note: string | null;
   spent_at: number;
   created_at: number;

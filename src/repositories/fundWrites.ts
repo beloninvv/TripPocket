@@ -1,0 +1,62 @@
+import { LOCAL_USER_ID } from '../db/migrations';
+import type { FundEntryRow, FundEntryType, FundSource } from '../db/types';
+import { serializedTransaction, type SyncDatabase } from '../sync/db';
+
+export type NewFundEntry = {
+  fundId: string;
+  type: FundEntryType;
+  amount: number;
+  source: FundSource | null;
+  personalAmount?: number | null;
+  isReturn?: boolean;
+  note: string | null;
+  spentAt: number;
+};
+
+export async function writeFundEntry(db: SyncDatabase, id: string, data: NewFundEntry, edit: boolean) {
+  const purchase = data.type === 'expense' && !data.isReturn;
+  const share = data.personalAmount ?? null;
+  if (!Number.isFinite(data.amount) || data.amount <= 0 ||
+      (purchase ? share == null || !Number.isFinite(share) || share < 0 || share > data.amount : share != null) ||
+      (data.isReturn && (data.type !== 'expense' || data.source !== 'me')) ||
+      (data.type === 'deposit' && !data.source)) throw new Error('Invalid fund entry');
+
+  await serializedTransaction(db, async tx => {
+    const fund = await tx.getFirstAsync<{ currency: string; home: string }>(
+      `SELECT currency, coalesce((SELECT value FROM settings WHERE key='base_currency'), 'RUB') AS home
+       FROM funds WHERE id=? AND user_id=?`, [data.fundId, LOCAL_USER_ID]);
+    if (!fund) throw new Error('Fund not found');
+    const old = edit ? await tx.getFirstAsync<FundEntryRow>(
+      'SELECT * FROM fund_entries WHERE id=? AND fund_id=? AND user_id=?',
+      [id, data.fundId, LOCAL_USER_ID]) : null;
+    if (edit && !old) throw new Error('Entry not found');
+    if (data.isReturn) {
+      const totals = await tx.getFirstAsync<{ own: number; balance: number }>(
+        `SELECT sum(CASE WHEN type='deposit' AND source='me' THEN amount WHEN is_return=1 THEN -amount ELSE 0 END) AS own,
+                sum(CASE WHEN type='deposit' THEN amount ELSE -amount END) AS balance
+         FROM fund_entries WHERE fund_id=? AND user_id=? AND id<>?`, [data.fundId, LOCAL_USER_ID, id]);
+      const maximum = Math.min(totals?.own ?? 0, totals?.balance ?? 0);
+      if (Math.round(data.amount * 100) > Math.round(maximum * 100)) throw new Error('RETURN_LIMIT');
+    }
+    const { currency, home } = fund;
+    // Keep the original conversion on edits. Newly recorded operations use
+    // the same local rate cache as ordinary purchases, including offline.
+    const rate = currency === home ? 1 : (old?.home_currency === home ? old.rate_home : null) ??
+      (await tx.getFirstAsync<{ rate: number }>('SELECT rate FROM rates WHERE base=? AND currency=?', [home, currency]))?.rate ?? null;
+    const values = [data.type, data.amount, data.source, data.note, data.spentAt,
+      share, data.isReturn ? 1 : 0, rate, rate == null ? null : home];
+    if (edit) {
+      await tx.runAsync(
+        `UPDATE fund_entries SET type=?, amount=?, source=?, note=?, spent_at=?, personal_amount=?,
+           is_return=?, rate_home=?, home_currency=? WHERE id=? AND fund_id=? AND user_id=?`,
+        [...values, id, data.fundId, LOCAL_USER_ID]);
+    } else {
+      await tx.runAsync(
+        `INSERT INTO fund_entries
+           (type, amount, source, note, spent_at, personal_amount, is_return, rate_home, home_currency,
+            id, user_id, fund_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [...values, id, LOCAL_USER_ID, data.fundId, Date.now()]);
+    }
+  });
+}

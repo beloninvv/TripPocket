@@ -194,6 +194,14 @@ export function validateBackupV2(data: BackupV2): void {
     if (!funds.has(entry.fund_id)) invalid();
     if (entry.type !== 'deposit' && entry.type !== 'expense') invalid();
     assertFinite(entry.amount, false);
+    assertFinite(entry.personal_amount);
+    assertFinite(entry.rate_home);
+    if (entry.source != null && !['me', 'my_parents', 'partner_parents'].includes(entry.source)) invalid();
+    if (entry.personal_amount != null && (entry.type !== 'expense' || entry.personal_amount < 0 || entry.personal_amount > entry.amount)) invalid();
+    if (entry.is_return !== undefined && entry.is_return !== 0 && entry.is_return !== 1) invalid();
+    if (entry.is_return === 1 && (entry.type !== 'expense' || entry.source !== 'me' || entry.personal_amount != null)) invalid();
+    if ((entry.rate_home != null) !== (entry.home_currency != null)) invalid();
+    if (entry.rate_home != null && (entry.rate_home <= 0 || typeof entry.home_currency !== 'string' || !/^[A-Z]{3}$/.test(entry.home_currency))) invalid();
     assertTimestamp(entry.spent_at);
     assertTimestamp(entry.created_at);
   }
@@ -369,8 +377,8 @@ export async function importBackupV2(db: SyncDatabase, data: BackupV2): Promise<
       for (const e of data.fundEntries ?? []) {
         await db.runAsync(
           `INSERT INTO fund_entries
-             (id, user_id, fund_id, type, amount, source, note, spent_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, user_id, fund_id, type, amount, source, note, spent_at, created_at, personal_amount, is_return, rate_home, home_currency)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             e.id,
             LOCAL_USER_ID,
@@ -381,6 +389,10 @@ export async function importBackupV2(db: SyncDatabase, data: BackupV2): Promise<
             e.note,
             e.spent_at,
             e.created_at,
+            e.personal_amount ?? null,
+            e.is_return ?? 0,
+            e.rate_home ?? null,
+            e.home_currency ?? null,
           ]
         );
       }

@@ -248,3 +248,30 @@ describe('sync wire contract', () => {
     assert.notEqual(operationFingerprint(first), operationFingerprint(changed));
   });
 });
+
+describe('fund entry optional accounting fields', () => {
+  const legacy = { fund_id: 'fund', type: 'expense', amount: '100', source: null,
+    note: null, spent_at: 1700000000000, created_at: 1700000000000 };
+  const operation = (data: unknown) => normalizeOperation(raw({ entity: 'fund_entries', data }));
+
+  it('keeps legacy normalization and idempotency fingerprints unchanged', () => {
+    const normalized = operation(legacy);
+    assert.deepEqual(normalized.data, legacy);
+    assert.equal(operationFingerprint(normalized), operationFingerprint({ ...normalized, data: legacy } as typeof normalized));
+    assert.deepEqual(operation({ ...legacy, personal_amount: '0', rate_home: '1.25', home_currency: 'RUB' }).data,
+      { ...legacy, personal_amount: '0', rate_home: '1.25', home_currency: 'RUB' });
+    assert.equal(operation({ ...legacy, source: 'me', is_return: true }).kind, 'put');
+  });
+
+  it('strictly validates exact decimal bounds and malformed combinations', () => {
+    for (const patch of [{ personal_amount: '-1' }, { personal_amount: '100.00000000000000001' },
+      { type: 'deposit', personal_amount: '0' }, { is_return: true }, { is_return: 1 },
+      { source: 'me', is_return: true, personal_amount: '0' }, { home_currency: 'RUB' },
+      { rate_home: '2' }, { rate_home: '0', home_currency: 'RUB' },
+      { rate_home: '1', home_currency: 'rub' }, { rate_home: 1, home_currency: 'RUB' },
+      { personal_amount: 0 }, { is_return: null }, { personal_amount: 'bad' },
+      { rate_home: 'bad', home_currency: 'RUB' }, { amount: 'bad', personal_amount: '1' }]) {
+      assert.throws(() => operation({ ...legacy, ...patch }), z.ZodError);
+    }
+  });
+});

@@ -1,16 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
+import { FundPersonalShare } from '../../src/components/FundPersonalShare';
 import { Button } from '../../src/components/Button';
 import { DateField } from '../../src/components/DateField';
 import { ModalHeader } from '../../src/components/ModalHeader';
 import { TextField } from '../../src/components/TextField';
 import type { FundEntryType, FundRow, FundSource } from '../../src/db/types';
 import { evalExpression } from '../../src/lib/calc';
-import { FUND_SOURCES } from '../../src/lib/fund';
+import { FUND_SOURCES, parsePersonalShare } from '../../src/lib/fund';
 import {
   addFundEntry,
   deleteFundEntry,
@@ -42,6 +43,11 @@ export default function FundEntryScreen() {
 
   const [type, setType] = useState<FundEntryType>(params.type ?? 'deposit');
   const [amount, setAmount] = useState('');
+  const [personalAmount, setPersonalAmount] = useState('');
+  const [isReturn, setIsReturn] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const saveLock = useRef(false);
   const [source, setSource] = useState<FundSource | null>(
     params.type === 'expense' ? null : 'me'
   );
@@ -51,41 +57,49 @@ export default function FundEntryScreen() {
   const [fund, setFund] = useState<FundRow | null>(null);
 
   useEffect(() => {
-    if (Platform.OS !== 'web') return;
     let active = true;
-    setFund(null);
-    getFund(fundId).then((value) => { if (active) setFund(value); }).catch(() => {
-      if (active) setFund(null);
-    });
+    setLoading(true);
+    setLoadFailed(false);
+    const identity = captureWriteIdentity();
+    Promise.all([getFund(fundId), entryId ? getFundEntry(entryId) : Promise.resolve(null)])
+      .then(([value, entry]) => {
+        if (!active) return;
+        assertWriteIdentity(identity);
+        if (!value || (entryId && (!entry || entry.fund_id !== fundId))) throw new Error(t('payment.loadFailed'));
+        setFund(value);
+        if (entry) {
+          setType(entry.type);
+          setAmount(String(entry.amount));
+          setSource(entry.source);
+          setIsReturn(entry.is_return === 1);
+          const share = entry.personal_amount ?? (entry.source === 'me' ? entry.amount : entry.source ? 0 : null);
+          setPersonalAmount(share == null ? '' : String(share));
+          setNote(entry.note ?? '');
+          setSpentAt(entry.spent_at);
+        }
+      }).catch(() => { if (active) setLoadFailed(true); })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [fundId]);
-
-  useEffect(() => {
-    if (!entryId) return;
-    getFundEntry(entryId).then((entry) => {
-      if (!entry) return;
-      setType(entry.type);
-      setAmount(String(entry.amount));
-      setSource(entry.source);
-      setNote(entry.note ?? '');
-      setSpentAt(entry.spent_at);
-    });
-  }, [entryId]);
+  }, [fundId, entryId]);
 
   function pickType(next: FundEntryType) {
     setType(next);
-    // У пополнения источник обязателен, у траты по умолчанию — общая копилка
+    setIsReturn(false);
+    setPersonalAmount('');
+    // Для покупки личная доля всегда указывается явно.
     setSource(next === 'deposit' ? 'me' : null);
   }
 
   const computed = evalExpression(amount);
   const amountValue = computed != null && computed > 0 ? computed : null;
-  const canSave = amountValue != null && !saving;
-  const sources: (FundSource | null)[] =
-    type === 'deposit' ? FUND_SOURCES : [null, ...FUND_SOURCES];
+  const share = amountValue == null ? null : parsePersonalShare(personalAmount, amountValue);
+  const canSave = amountValue != null && !saving && !loading && !loadFailed && !!fund
+    && (type === 'deposit' || isReturn || share != null);
+  const sources: FundSource[] = FUND_SOURCES;
 
   async function onSave() {
-    if (amountValue == null) return;
+    if (saveLock.current || !canSave || amountValue == null) return;
+    saveLock.current = true;
     const identity = captureWriteIdentity();
     setSaving(true);
     try {
@@ -93,7 +107,9 @@ export default function FundEntryScreen() {
         fundId,
         type,
         amount: amountValue,
-        source,
+        source: type === 'deposit' ? source : isReturn || share === amountValue ? 'me' as const : share === 0 && source !== 'me' ? source : null,
+        personalAmount: type === 'expense' && !isReturn ? share : null,
+        isReturn: type === 'expense' && isReturn,
         note: note.trim() || null,
         spentAt: spentAt ?? Date.now(),
       };
@@ -105,31 +121,41 @@ export default function FundEntryScreen() {
       if (error instanceof AccountIdentityMismatchError) {
         notify(t('account.changedDuringSave'));
       } else {
-        notify(t('common.error'), error instanceof Error ? error.message : String(error));
+        notify(t('common.error'), error instanceof Error && error.message === 'RETURN_LIMIT'
+          ? t('payment.returnLimit') : error instanceof Error ? error.message : String(error));
       }
     } finally {
+      saveLock.current = false;
       setSaving(false);
     }
   }
 
   async function onDelete() {
-    if (!entryId) return;
+    if (!entryId || saveLock.current || loading || loadFailed) return;
+    const identity = captureWriteIdentity();
     const ok = await confirmAction({
       message: t('expenses.deleteConfirm'),
       confirmLabel: t('common.delete'),
       cancelLabel: t('common.cancel'),
       destructive: true,
     });
-    if (!ok) return;
+    if (!ok || saveLock.current) return;
+    saveLock.current = true;
+    setSaving(true);
     try {
+      assertWriteIdentity(identity);
       await deleteFundEntry(entryId);
       router.back();
     } catch (error) {
       notify(t('common.error'), error instanceof Error ? error.message : String(error));
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
     }
   }
 
   const amountField = <TextInput
+    editable={!loading && !saving && !loadFailed}
     value={amount}
     onChangeText={setAmount}
     placeholder="0"
@@ -147,23 +173,27 @@ export default function FundEntryScreen() {
         onClose={() => router.back()}
       />
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        {Platform.OS === 'web' && fund && <View style={styles.fundContext}>
+        {loading && <Text style={{ color: colors.textMuted }}>{t('common.loading')}</Text>}
+        {loadFailed && <Text accessibilityRole="alert" style={{ color: colors.danger }}>{t('payment.loadFailed')}</Text>}
+        {fund && <View style={styles.fundContext}>
           <View style={styles.fundIcon}><Ionicons name="leaf-outline" size={20} color={colors.primary} /></View>
-          <Text style={styles.fundName}>{fund.name}</Text>
+          <Text style={styles.fundName}>{type === 'expense' && !isReturn ? `${t('payment.major')} → ${fund.name}` : fund.name}</Text>
           <Text style={styles.currency}>{fund.currency}</Text>
         </View>}
         <View style={styles.typeRow}>
-          {(['deposit', 'expense'] as const).map((tp) => (
+          {(['deposit', 'expense', 'return'] as const).map((tp) => (
             <Pressable
               key={tp}
-              style={[styles.typeBtn, type === tp && styles.typeBtnActive]}
-              onPress={() => pickType(tp)}
-              accessibilityRole={Platform.OS === 'web' ? 'button' : undefined}
-              accessibilityState={Platform.OS === 'web' ? { selected: type === tp } : undefined}
+              style={[styles.typeBtn, (tp === 'return' ? isReturn : type === tp && !isReturn) && styles.typeBtnActive]}
+              disabled={loading || saving || loadFailed}
+              onPress={() => tp === 'return' ? (setType('expense'), setIsReturn(true), setSource('me')) : pickType(tp)}
+              accessibilityRole="button"
+              accessibilityLabel={t(tp === 'deposit' ? 'funds.deposit' : tp === 'return' ? 'payment.return' : 'payment.purchase')}
+              accessibilityState={{ selected: tp === 'return' ? isReturn : type === tp && !isReturn, disabled: loading || saving || loadFailed }}
             >
-              {Platform.OS === 'web' && <Ionicons name={tp === 'deposit' ? 'add' : 'remove'} size={18} color={type === tp ? colors.primary : colors.textMuted} />}
-              <Text style={[styles.typeText, type === tp && styles.typeTextActive]}>
-                {t(tp === 'deposit' ? 'funds.deposit' : 'funds.spend')}
+              {Platform.OS === 'web' && <Ionicons name={tp === 'deposit' ? 'add' : 'remove'} size={18} color={(tp === 'return' ? isReturn : type === tp && !isReturn) ? colors.primary : colors.textMuted} />}
+              <Text style={[styles.typeText, (tp === 'return' ? isReturn : type === tp && !isReturn) && styles.typeTextActive]}>
+                {t(tp === 'deposit' ? 'funds.deposit' : tp === 'return' ? 'payment.return' : 'payment.purchase')}
               </Text>
             </Pressable>
           ))}
@@ -175,16 +205,17 @@ export default function FundEntryScreen() {
           {fund && <Text style={styles.amountCurrency}>{fund.currency}</Text>}
         </View> : amountField}
 
-        <View style={styles.section}>
+        {type === 'deposit' ? <View style={styles.section}>
           <Text style={styles.label}>{t('funds.whose')}</Text>
           <View style={styles.chipRow}>
             {sources.map((s) => (
               <Pressable
                 key={s ?? 'common'}
                 style={[styles.chip, source === s && styles.chipActive]}
+                disabled={loading || saving || loadFailed}
                 onPress={() => setSource(s)}
-                accessibilityRole={Platform.OS === 'web' ? 'button' : undefined}
-                accessibilityState={Platform.OS === 'web' ? { selected: source === s } : undefined}
+                accessibilityRole="button"
+                accessibilityState={{ selected: source === s, disabled: loading || saving || loadFailed }}
               >
                 {Platform.OS === 'web' && <Ionicons name={s === 'me' ? 'person-outline' : 'people-outline'} size={15} color={source === s ? colors.primary : colors.textMuted} />}
                 <Text style={[styles.chipText, source === s && styles.chipTextActive]}>
@@ -193,20 +224,23 @@ export default function FundEntryScreen() {
               </Pressable>
             ))}
           </View>
-        </View>
+        </View> : isReturn ? <Text style={{ color: colors.textMuted, fontSize: 14, lineHeight: 21 }}>{t('payment.returnHint')}</Text> : <FundPersonalShare
+          amount={amountValue} currency={fund?.currency ?? ''} value={personalAmount} onChange={setPersonalAmount}
+          disabled={loading || saving || loadFailed} />}
 
         <TextField
           label={t(type === 'deposit' ? 'common.note' : 'funds.whatFor')}
           placeholder={t(type === 'deposit' ? 'funds.depositPlaceholder' : 'funds.spendPlaceholder')}
           value={note}
           onChangeText={setNote}
+          editable={!loading && !saving && !loadFailed}
         />
 
         <DateField
           label={t('common.dateTime')}
           mode="datetime"
           value={spentAt}
-          onChange={setSpentAt}
+          onChange={(value) => { if (!loading && !saving && !loadFailed) setSpentAt(value); }}
           nullLabel={t('common.now')}
           locale={i18n.language}
         />
@@ -219,7 +253,7 @@ export default function FundEntryScreen() {
           style={{ marginTop: spacing.sm }}
         />
         {entryId ? (
-          <Button title={t('common.delete')} variant="danger" onPress={onDelete} />
+          <Button title={t('common.delete')} variant="danger" onPress={onDelete} disabled={loading || saving || loadFailed} />
         ) : null}
       </ScrollView>
     </View>

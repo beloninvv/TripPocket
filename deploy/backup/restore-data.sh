@@ -46,8 +46,8 @@ export RESTIC_PASSWORD
 
 # Require migrations first and refuse a target that already has account data.
 migrations="$(psql -tAc "SELECT count(*) FROM schema_migrations")"
-if [ "$migrations" -ne 7 ]; then
-  echo "target has $migrations migrations, expected 7; run restore-migrate first" >&2
+if [ "$migrations" -ne 8 ]; then
+  echo "target has $migrations migrations, expected 8; run restore-migrate first" >&2
   exit 3
 fi
 existing_users="$(psql -tAc 'SELECT count(*) FROM "user"')"

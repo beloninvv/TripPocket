@@ -138,3 +138,19 @@ export function compareVersion(a: string, b: string): number {
   const right = BigInt(b);
   return left < right ? -1 : left > right ? 1 : 0;
 }
+
+/** Exact comparison without losing fractional precision to SQLite/JS doubles. */
+export function comparePlainDecimals(a: string, b: string): number {
+  assertPlainDecimal(a);
+  assertPlainDecimal(b);
+  const scale = Math.max(a.split('.')[1]?.length ?? 0, b.split('.')[1]?.length ?? 0);
+  const scaled = (value: string): bigint => {
+    const [integer, fraction = ''] = value.split('.');
+    const negative = integer!.startsWith('-');
+    const digits = integer!.replace('-', '') + fraction.padEnd(scale, '0');
+    return BigInt((negative ? '-' : '') + digits);
+  };
+  const left = scaled(a);
+  const right = scaled(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}

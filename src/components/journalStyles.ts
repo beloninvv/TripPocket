@@ -26,6 +26,7 @@ export const journalStyles = `
 .tp-journal .journal-record { display:grid; grid-template-columns:38px minmax(0,1fr) auto; align-items:center; gap:10px; text-align:left; flex:1; min-width:0; padding:15px 0 }
 .tp-journal .journal-category-icon { display:flex; align-items:center; justify-content:center; width:38px; height:38px; flex:none; border-radius:13px; color:var(--journal-tint); background:color-mix(in srgb,var(--journal-tint) 12%,var(--paper)) }
 .tp-journal .journal-record-text { min-width:0; display:flex; flex-direction:column; gap:5px }
+.tp-journal .journal-fund { color:var(--accent); font-size:11px; font-weight:550; overflow-wrap:anywhere }
 .tp-journal .journal-record-text strong { font-size:14px; line-height:1.3; font-weight:550; overflow-wrap:anywhere }
 .tp-journal .journal-record-text small { font-size:11px; line-height:1.4; color:var(--sub); overflow-wrap:anywhere }
 .tp-journal .journal-amount { display:flex; flex-direction:column; align-items:flex-end; max-width:142px; gap:4px; padding-left:3px; text-align:right }
@@ -46,7 +47,8 @@ export const journalStyles = `
   .tp-journal .journal-category-icon { width:32px; height:34px; border-radius:11px }
   .tp-journal .journal-amount { max-width:103px }
   .tp-journal .journal-amount strong { font-size:13px }
-  .tp-journal .journal-record-text strong { font-size:13px }
+  .tp-journal .journal-fund { color:var(--accent); font-size:11px; font-weight:550; overflow-wrap:anywhere }
+.tp-journal .journal-record-text strong { font-size:13px }
   .tp-journal .journal-delete { width:32px }
 }
 `;
