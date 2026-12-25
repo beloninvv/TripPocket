@@ -436,6 +436,17 @@ async function main(): Promise<void> {
       throw new Error(`unexpected synced rows: ${JSON.stringify(rowsA.rows)}`);
     }
 
+    console.log('3a. checking manual sync after a previous success');
+    await page.getByText('Сервер · 127.0.0.1:8787', { exact: true }).waitFor();
+    await context.setOffline(true);
+    await page.getByText('Синхронизировать', { exact: true }).click();
+    await page.getByText('Нет связи. Изменения сохранены на устройстве.', { exact: true }).waitFor();
+    await page.getByText('Не в сети', { exact: true }).waitFor();
+    await context.setOffline(false);
+    await page.getByText('Синхронизировать', { exact: true }).click();
+    await page.getByText('Синхронизация завершена', { exact: true }).waitFor();
+    await page.getByText('Синхронизировано', { exact: true }).waitFor();
+
     console.log('3a. downloading and re-importing a real JSON backup in the browser');
     const backupPath = path.join(ARTIFACTS, 'export.json');
     const downloadPromise = page.waitForEvent('download');
@@ -497,8 +508,27 @@ async function main(): Promise<void> {
     await tab(page, 'Журнал').click();
     await page.getByText('Offline smoke').waitFor({ timeout: 30_000 });
     await page.screenshot({ path: path.join(ARTIFACTS, '03-offline-reload.png') });
+
+    console.log('4b. expiring the session with a pending write and reopening offline');
+    const revoked = await admin.query('DELETE FROM "session" WHERE "userId"=$1', [me.user.id]);
+    assert.ok(revoked.rowCount);
     await context.setOffline(false);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForURL('**/login/**', { timeout: 60_000 });
+    await page.locator('#email').waitFor();
+    await context.setOffline(true);
+    await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
+    const blocked = page.getByText('Нет подключения', { exact: true });
+    const unlocked = page.getByText('Новая запись', { exact: true });
+    await blocked.or(unlocked).first().waitFor({ timeout: 60_000 });
+    assert.ok(await blocked.isVisible(), 'Expired session reopened the wallet offline');
+    assert.equal(await tab(page, 'Журнал').count(), 0);
+    await context.setOffline(false);
+    await page.getByText('Повторить', { exact: true }).click();
+    await page.waitForURL('**/login/**', { timeout: 60_000 });
+    await login(page, mailer, emailA);
+    await tab(page, 'Журнал').click();
+    await page.getByText('Offline smoke').waitFor();
     await tab(page, 'Настройки').click();
     await page.getByText('Синхронизировать', { exact: true }).click();
     await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 60_000 });
@@ -622,6 +652,25 @@ async function main(): Promise<void> {
       console.log('ok: imported backup round-trips without changing business rows and reaches PostgreSQL');
     }
 
+    console.log('8. blocking offline resume after a cold-start 401 and keeping probes network-only');
+    await context.clearCookies();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForURL('**/login/**', { timeout: 60_000 });
+    await page.locator('#email').waitFor();
+    await context.setOffline(true);
+    await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
+    await blocked.waitFor({ timeout: 60_000 });
+    assert.equal(await tab(page, 'Журнал').count(), 0);
+    const probe = await context.newPage();
+    for (const route of ['/healthz', '/readyz', '/api/auth-config']) {
+      await assert.rejects(probe.goto(STATIC_ORIGIN + route, { timeout: 10_000 }),
+        /ERR_INTERNET_DISCONNECTED|ERR_FAILED/);
+    }
+    await context.setOffline(false);
+    const health = await probe.goto(STATIC_ORIGIN + '/healthz');
+    assert.equal(health?.status(), 200);
+    assert.equal((await health!.json()).status, 'ok');
+    await probe.close();
     console.log(`browser PWA smoke passed; screenshots: ${ARTIFACTS}`);
   } finally {
     if (browser) await browser.close();

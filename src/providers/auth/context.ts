@@ -15,8 +15,8 @@ export type AccountContextValue = {
   syncing: boolean;
   lastError: string | null;
   /** Runs one push+pull cycle and refreshes the displayed status. */
-  syncNow(): Promise<void>;
-  refreshStatus(): Promise<void>;
+  syncNow(): Promise<SyncStatus | null>;
+  refreshStatus(): Promise<SyncStatus | null>;
   /** Signs out server-side first; only then locks the wallet and navigates. */
   logout(): Promise<void>;
   getConflicts(openOnly?: boolean): Promise<SyncConflictRecord[]>;

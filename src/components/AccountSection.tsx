@@ -97,12 +97,17 @@ export function AccountSection() {
   const statusLabel = t(`account.status_${kind}`);
   const pending = account.status?.pendingCount ?? 0;
   const conflicts = account.status?.conflictCount ?? 0;
-  const lastSuccess = account.status?.lastSuccessAt;
+  const host = typeof window !== 'undefined' ? window.location?.host : null;
 
   async function syncNow() {
     try {
-      await account!.syncNow();
-      if ((account!.status?.pendingCount ?? 0) === 0 && account!.status?.lastSuccessAt) {
+      const current = await account!.syncNow();
+      if (!current) return;
+      if (current.state === 'offline') {
+        notify(t('account.syncOffline'));
+      } else if (current.state === 'error') {
+        notify(t('account.syncError'));
+      } else if (current.state === 'success' && !current.pendingCount && !current.conflictCount) {
         notify(t('account.syncDone'));
       }
     } catch (error) {
@@ -209,6 +214,7 @@ export function AccountSection() {
           ) : null}
         </View>
 
+        {host ? <Text style={styles.email} selectable>{t('account.server', { host })}</Text> : null}
         {pending > 0 ? (
           <Text style={styles.pendingHint}>
             {t('account.pendingOnDevice', { count: pending })}
