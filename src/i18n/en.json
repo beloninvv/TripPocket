@@ -437,8 +437,16 @@
   "preview": {
     "remaining": "Remaining fund balance",
     "title": "Preview spending in the journal",
-    "note": "This preview treats all withdrawals from this fund as purchases in one category. It does not change any records.",
-    "count": "Purchases · {{count}}",
+    "note": "Preview only. The fund shows full purchase amounts. Only your share goes into your personal overview. Enter your share of shared payments manually.",
+    "count": "All purchases · {{count}}",
+    "personal": "Personal overview",
+    "pending": "To review · {{count}}",
+    "byPurchase": "Payment breakdown",
+    "share": "My share",
+    "enter": "Enter amount",
+    "invalid": "Enter an amount from 0 to {{max}} with up to two decimal places.",
+    "all": "I paid in full",
+    "none": "I paid nothing",
     "wallet": "The fund balance and available cash stay unchanged. Purchases already in the journal will need linking to their withdrawals during migration."
   }
 }
