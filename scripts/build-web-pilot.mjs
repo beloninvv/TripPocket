@@ -140,4 +140,4 @@ self.addEventListener('fetch', (event) => {
 });
 `;
 await writeFile(path.join(outputRoot, 'service-worker.js'), worker);
-console.log(`Web pilot ready: ${outputRoot} (${files.length} offline resources, ${version})`);
+console.log(`Web pilot ready: ${outputRoot} (${urls.length} offline resources, ${version})`);
