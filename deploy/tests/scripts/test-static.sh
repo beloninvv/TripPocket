@@ -143,4 +143,28 @@ for script in "$DEPLOY_DIR"/scripts/*.sh "$DEPLOY_DIR"/backup/*.sh "$DEPLOY_DIR"
 done
 echo "ok: pinned images and executable scripts"
 
+
+info "optional protected API key mount"
+KEY_PATH="$TEST_ROOT/test-wrapping-key"
+TRIPPOCKET_KEY_PATH="$KEY_PATH" dc -f "$DEPLOY_DIR/compose.protected.yaml" \
+  --profile restore --profile maintenance --profile tunnel config --format json > "$CONFIG_JSON"
+python3 - "$CONFIG_JSON" "$KEY_PATH" <<'PY'
+import json, sys
+
+with open(sys.argv[1]) as handle:
+    services = json.load(handle)["services"]
+target = "/run/trippocket/wrapping.key"
+for name, service in services.items():
+    mounts = [v for v in service.get("volumes", []) if v.get("source") == sys.argv[2]]
+    key = service.get("environment", {}).get("SYNC_WRAPPING_KEY_FILE")
+    if name in ("api", "restore-api"):
+        assert key == target and len(mounts) == 1, name
+        assert mounts[0]["target"] == target and mounts[0]["read_only"], name
+        assert any(v["target"] == "/run/secrets" for v in service["volumes"]), name
+    else:
+        assert not mounts and not key, name
+assert "TARGET_DATABASE" in services["restore-api"]["environment"]
+print("ok: only the API and restore API mount the read-only wrapping key")
+PY
+
 info "static checks passed"

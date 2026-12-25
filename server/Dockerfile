@@ -46,7 +46,7 @@ COPY --chown=root:root server/migrations ./migrations
 
 # The migration CLI resolves ../../migrations relative to dist/db/migrate.js.
 RUN test -d /app/migrations \
-    && test -f /app/migrations/006_sync.sql \
+    && test -f /app/migrations/007_sync_protection.sql \
     && test -f /app/dist/index.js
 
 USER 10001:10001

@@ -9,7 +9,7 @@ DO $$
 DECLARE
   expected text[] := ARRAY[
     '001_auth.sql', '002_security.sql', '003_business.sql',
-    '004_runtime_grants.sql', '005_retention.sql', '006_sync.sql'
+    '004_runtime_grants.sql', '005_retention.sql', '006_sync.sql', '007_sync_protection.sql'
   ];
   missing text[];
 BEGIN
@@ -45,7 +45,7 @@ DECLARE
   expected text[] := ARRAY[
     'spheres','categories','trips','transactions','templates','rates',
     'funds','fund_entries','settings','sync_state','sync_records',
-    'sync_journal','sync_operations'
+    'sync_journal','sync_operations','sync_owner_keys','sync_edges'
   ];
   bad text[];
 BEGIN
@@ -97,6 +97,10 @@ BEGIN
   IF NOT has_table_privilege('trippocket_app', 'spheres', 'SELECT,INSERT,UPDATE,DELETE') THEN
     RAISE EXCEPTION 'trippocket_app lacks business-table DML';
   END IF;
+  IF has_table_privilege('trippocket_app', 'sync_protection', 'INSERT,UPDATE,DELETE')
+      OR has_table_privilege('trippocket_app', 'sync_owner_keys', 'UPDATE,DELETE') THEN
+    RAISE EXCEPTION 'runtime may alter storage mode or replace keys';
+  END IF;
   IF NOT has_table_privilege('trippocket_app', 'sync_state', 'SELECT,INSERT,UPDATE') THEN
     RAISE EXCEPTION 'trippocket_app lacks sync_state DML';
   END IF;
@@ -114,6 +118,26 @@ BEGIN
   END IF;
   IF has_table_privilege('trippocket_backup', 'spheres', 'INSERT,UPDATE,DELETE') THEN
     RAISE EXCEPTION 'trippocket_backup has write privileges';
+  END IF;
+END
+$$;
+
+\echo '== protected sync consistency =='
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM sync_protection) THEN
+    IF EXISTS (SELECT FROM sync_state s LEFT JOIN sync_owner_keys k USING (owner_id)
+               WHERE k.owner_id IS NULL)
+        OR EXISTS (SELECT FROM sync_records WHERE NOT deleted AND jsonb_typeof(data) <> 'string')
+        OR EXISTS (SELECT FROM sync_journal WHERE kind = 'put' AND jsonb_typeof(data) <> 'string')
+        OR EXISTS (SELECT FROM spheres UNION ALL SELECT FROM categories UNION ALL SELECT FROM trips
+          UNION ALL SELECT FROM transactions UNION ALL SELECT FROM templates UNION ALL SELECT FROM rates
+          UNION ALL SELECT FROM funds UNION ALL SELECT FROM fund_entries UNION ALL SELECT FROM settings)
+    THEN RAISE EXCEPTION 'inconsistent protected sync restore';
+    END IF;
+  ELSIF EXISTS (SELECT FROM sync_records WHERE jsonb_typeof(data) = 'string')
+     OR EXISTS (SELECT FROM sync_journal WHERE jsonb_typeof(data) = 'string') THEN
+    RAISE EXCEPTION 'protected records without storage marker';
   END IF;
 END
 $$;

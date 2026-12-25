@@ -75,6 +75,7 @@ const runtimeRawSchema = z.object({
   OTP_HTTP_MAX_INFLIGHT: z.coerce.number().int().min(1).max(1_000).default(16),
   OTP_HTTP_MAX_TRACKED_IPS: z.coerce.number().int().min(16).max(100_000).default(4_096),
 
+  SYNC_WRAPPING_KEY_FILE: optionalString(),
   // In-process guard for authenticated sync work, keyed by session owner.
   SYNC_HTTP_WINDOW_SECONDS: z.coerce.number().int().min(1).max(3_600).default(60),
   SYNC_HTTP_OWNER_LIMIT: z.coerce.number().int().min(1).max(100_000).default(120),
@@ -170,6 +171,7 @@ export type Env = {
     };
   };
   sync: {
+    wrappingKeyFile: string | null;
     http: {
       windowSeconds: number;
       ownerLimit: number;
@@ -510,6 +512,7 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
       },
     },
     sync: {
+      wrappingKeyFile: raw.SYNC_WRAPPING_KEY_FILE ?? null,
       http: {
         windowSeconds: raw.SYNC_HTTP_WINDOW_SECONDS,
         ownerLimit: raw.SYNC_HTTP_OWNER_LIMIT,

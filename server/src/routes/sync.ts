@@ -119,7 +119,7 @@ function sendOverBudget(
     .send({ error: admission.status === 429 ? 'RATE_LIMITED' : 'SYNC_BUSY' });
 }
 
-export function registerSyncRoutes(app: FastifyInstance, ctx: AppContext): void {
+export function registerSyncRoutes(app: FastifyInstance, ctx: AppContext, key: Buffer | null): void {
   app.post(
     '/api/sync/push',
     { bodyLimit: SYNC_PUSH_BODY_LIMIT_BYTES },
@@ -136,7 +136,7 @@ export function registerSyncRoutes(app: FastifyInstance, ctx: AppContext): void 
         const operations = normalizeAll(parsed.data.operations);
         assertUniqueOperationIds(operations);
 
-        const result = await pushOperations(ctx.pool, session.user.id, operations);
+        const result = await pushOperations(ctx.pool, session.user.id, operations, key);
         return reply.send(result);
       } finally {
         admission.release();
@@ -156,7 +156,7 @@ export function registerSyncRoutes(app: FastifyInstance, ctx: AppContext): void 
 
       const cursor = parsePullCursor(parsed.data.cursor);
       const limit = parsePullLimit(parsed.data.limit);
-      const result = await pullChanges(ctx.pool, session.user.id, cursor, limit);
+      const result = await pullChanges(ctx.pool, session.user.id, cursor, limit, key);
       return reply.send(result);
     } finally {
       admission.release();

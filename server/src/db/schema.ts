@@ -5,6 +5,7 @@ export const EXPECTED_MIGRATIONS = [
   '004_runtime_grants.sql',
   '005_retention.sql',
   '006_sync.sql',
+  '007_sync_protection.sql',
 ] as const;
 
 export const BUSINESS_TABLES = [
@@ -28,6 +29,8 @@ export const SYNC_TABLES = [
   'sync_records',
   'sync_journal',
   'sync_operations',
+  'sync_owner_keys',
+  'sync_edges',
 ] as const;
 
 export const AUTH_TABLES = ['user', 'session', 'account', 'verification', 'rateLimit'] as const;

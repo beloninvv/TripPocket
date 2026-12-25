@@ -12,10 +12,12 @@
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "db:migrate": "tsx src/db/migrate-cli.ts",
+    "db:protect": "tsx src/cli/protect-sync.ts",
     "admin": "tsx src/cli/admin.ts",
     "maintenance:prune": "tsx src/cli/admin.ts maintenance prune",
     "test": "tsx --test tests/unit/*.test.ts",
     "test:integration": "node scripts/run-integration-tests.mjs",
+    "test:protected-restore": "bash scripts/test-protected-restore.sh",
     "test:all": "npm test && npm run test:integration"
   },
   "dependencies": {

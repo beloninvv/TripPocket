@@ -6,9 +6,10 @@
 внутренний /readyz через API и HTTPS /healthz через Caddy с проверкой CA.
 Запрос выполняется внутри VM. Путь от телефона через Wi-Fi и Windows он не проверяет.
 
-## Панели в домашней сети
+## Панели на Mac
 
-На Mac в домашней сети открыть [Grafana](http://127.0.0.1:13000/d/home-server/)
+С 25 декабря панели также доступны с Mac через [удалённый SSH](remote-development.md).
+На Mac после подключения туннеля открыть [Grafana](http://127.0.0.1:13000/d/home-server/)
 и [Uptime Kuma](http://127.0.0.1:13001/dashboard). Логин admin. Пароли разные,
 лежат вне проекта в файле `~/Library/Application Support/HomeServer/Доступ.txt`
 с правами 0600. Перенести в менеджер паролей, не передавать в чат или Git.

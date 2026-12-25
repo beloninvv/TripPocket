@@ -6,6 +6,8 @@ import {
   type NormalizedOperation,
   type SyncEntity,
 } from './entities.js';
+import { addEdges } from './edges.js';
+import { assertStorageMode, loadCipher, OwnerCipher, StorageProtectionError } from './protection.js';
 import { operationFingerprint } from './fingerprint.js';
 
 type PutOperation = Extract<NormalizedOperation, { kind: 'put' }>;
@@ -488,9 +490,11 @@ async function assertNoDependencies(
 export async function pushOperations(
   pool: Pool,
   ownerId: string,
-  operations: NormalizedOperation[]
+  operations: NormalizedOperation[],
+  key: Buffer | null
 ): Promise<PushResult> {
   return withTenant(pool, ownerId, async (client) => {
+    await assertStorageMode(client, key);
     await client.query(
       `INSERT INTO sync_state (owner_id, next_cursor)
        VALUES ($1, 0)
@@ -502,11 +506,18 @@ export async function pushOperations(
       [ownerId]
     );
     const initialCursor = BigInt(state.rows[0]?.next_cursor ?? '0');
+    if (key) await client.query("SET LOCAL app.sync_protection = 'v1'");
+    let cipher = key ? await loadCipher(client, ownerId, key) : null;
+    if (key && !cipher) {
+      if (initialCursor !== 0n) throw new StorageProtectionError();
+      cipher = await OwnerCipher.create(client, ownerId, key);
+    }
     let cursor = initialCursor;
     const results: PushResult['results'] = [];
 
     for (const operation of operations) {
-      const fingerprint = operationFingerprint(operation);
+      const hash = operationFingerprint(operation);
+      const fingerprint = cipher ? cipher.fingerprint(operation.operationId, hash) : hash;
       const existing = await client.query<OperationRow>(
         `SELECT fingerprint, result
            FROM sync_operations
@@ -533,6 +544,9 @@ export async function pushOperations(
         [ownerId, operation.entity, operation.key]
       );
       const row = current.rows[0];
+      if (cipher && row && !row.deleted) {
+        row.data = cipher.decrypt(operation.entity, operation.key, row.version, row.data);
+      }
       const currentVersion = row ? BigInt(row.version) : 0n;
       if (operation.baseVersion !== currentVersion) {
         throw syncConflict(operation, row);
@@ -544,36 +558,43 @@ export async function pushOperations(
       }
       const nextVersion = currentVersion + 1n;
 
+      const payload = (seq?: string) => {
+        if (operation.kind === 'delete') return null;
+        return JSON.stringify(cipher
+          ? cipher.encrypt(operation.entity, operation.key, nextVersion.toString(), operation.data, seq)
+          : operation.data);
+      };
       try {
-        if (operation.kind === 'put') {
+        if (cipher) {
+          if (row && !row.deleted) {
+            await client.query(
+              'DELETE FROM sync_edges WHERE owner_id = $1 AND child_entity = $2 AND child_key = $3',
+              [ownerId, operation.entity, operation.key]
+            );
+          }
+        } else if (operation.kind === 'put') {
           await applyPut(client, ownerId, operation);
         } else {
           await assertNoDependencies(client, ownerId, operation);
           await applyDelete(client, ownerId, operation);
         }
+
+        await client.query(
+          `INSERT INTO sync_records
+             (owner_id, entity, record_key, version, deleted, data, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6::jsonb,now())
+           ON CONFLICT (owner_id, entity, record_key) DO UPDATE
+             SET version = EXCLUDED.version,
+                 deleted = EXCLUDED.deleted,
+                 data = EXCLUDED.data,
+                 updated_at = now()`,
+          [ownerId, operation.entity, operation.key, nextVersion.toString(),
+            operation.kind === 'delete', payload()]
+        );
+        if (cipher) await addEdges(client, ownerId, operation);
       } catch (error) {
         throw mapWriteError(error, operation);
       }
-
-      const dataJson = operation.kind === 'put' ? JSON.stringify(operation.data) : null;
-      await client.query(
-        `INSERT INTO sync_records
-           (owner_id, entity, record_key, version, deleted, data, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6::jsonb,now())
-         ON CONFLICT (owner_id, entity, record_key) DO UPDATE
-           SET version = EXCLUDED.version,
-               deleted = EXCLUDED.deleted,
-               data = EXCLUDED.data,
-               updated_at = now()`,
-        [
-          ownerId,
-          operation.entity,
-          operation.key,
-          nextVersion.toString(),
-          operation.kind === 'delete',
-          dataJson,
-        ]
-      );
 
       cursor += 1n;
       await client.query(
@@ -587,7 +608,7 @@ export async function pushOperations(
           operation.key,
           nextVersion.toString(),
           operation.kind,
-          dataJson,
+          payload(cursor.toString()),
         ]
       );
 
@@ -627,9 +648,11 @@ export async function pullChanges(
   pool: Pool,
   ownerId: string,
   cursor: bigint,
-  limit: number
+  limit: number,
+  key: Buffer | null
 ): Promise<PullResult> {
   return withTenant(pool, ownerId, async (client) => {
+    await assertStorageMode(client, key);
     const result = await client.query<JournalRow>(
       `SELECT seq, entity, record_key, version, kind, data
          FROM sync_journal
@@ -640,6 +663,8 @@ export async function pullChanges(
     );
 
     const page = result.rows.slice(0, limit);
+    const cipher = key && page.length ? await loadCipher(client, ownerId, key) : null;
+    if (key && page.length && !cipher) throw new StorageProtectionError();
     const hasMore = result.rows.length > limit;
     const nextCursor = page.length > 0 ? page[page.length - 1]!.seq : cursor.toString();
 
@@ -650,7 +675,9 @@ export async function pullChanges(
         key: row.record_key,
         kind: row.kind,
         version: row.version,
-        data: row.data ?? null,
+        data: cipher && row.kind === 'put'
+          ? cipher.decrypt(row.entity, row.record_key, row.version, row.data, row.seq)
+          : row.data ?? null,
       })),
       nextCursor,
       hasMore,

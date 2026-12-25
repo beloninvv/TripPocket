@@ -6,9 +6,16 @@ table inet homeserver {
     type ipv4_addr
   }
 
+  # Filled only by a local, root-owned fragment on an enrolled server.
+  set remote_mac {
+    type ipv4_addr
+  }
+
   chain input {
     type filter hook input priority -10; policy drop;
     iifname "lo" accept
+    iifname "tailscale0" ip saddr @remote_mac tcp dport 22 counter accept
+    iifname "tailscale0" counter drop
     ct state established,related accept
     iifname "eth0" meta nfproto ipv4 udp sport 67 udp dport 68 accept
     iifname "eth0" meta nfproto ipv6 udp sport 547 udp dport 546 accept
@@ -20,6 +27,8 @@ table inet homeserver {
 
   chain forward {
     type filter hook forward priority -10; policy accept;
+    # Do not let a tailnet peer reach Docker-published ports or other networks.
+    iifname "tailscale0" counter drop
     # Restrict inbound traffic on the Hyper-V NIC. Docker still checks all
     # forwarded traffic, including traffic between its own bridge networks.
     iifname "eth0" ct state established,related accept
@@ -27,3 +36,4 @@ table inet homeserver {
     iifname "eth0" counter drop
   }
 }
+include "/etc/home-server/remote-mac.d/*.nft"
