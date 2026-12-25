@@ -218,6 +218,13 @@ const styles = `
 .fd-preview input,.fd-preview select { width:100%; min-height:42px; border-radius:12px; background:var(--wash); color:var(--ink); padding:8px; font-size:16px }
 .fd-preview h3 { margin:16px 0 8px; overflow-wrap:anywhere; font-size:16px }
 .fd-preview > div { display:flex; gap:6px; justify-content:space-between; margin:6px 0; font-size:14px; flex-wrap:wrap }
+.fd-preview .fd-personal { color:var(--accent); margin:10px 0 16px }
+.fd-shares { margin:12px 0 16px }
+.fd-share { margin-top:12px; padding:14px; background:var(--paper); border-radius:16px; font-size:14px; overflow-wrap:anywhere }
+.fd-share small,.fd-month small { display:block; width:100%; font-size:12px; color:var(--sub); margin-top:4px }
+.fd-share button { border-radius:18px; min-height:38px; padding:6px 12px; background:var(--soft); color:var(--accent); margin:8px 6px 0 0; font-size:13px }
+.fd-share small[role=alert] { color:var(--negative) }
+.fd-preview .fd-month { padding:10px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line) }
 
 .fund-detail .fd-nav { min-height:66px; display:flex; align-items:center; justify-content:space-between; gap:12px }
 .fund-detail .fd-back { color:var(--accent); display:flex; align-items:center; gap:3px; font-size:14px; min-height:44px; margin-left:-5px }
