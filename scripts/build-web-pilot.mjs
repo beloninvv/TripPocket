@@ -124,9 +124,10 @@ self.addEventListener('message', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (url.pathname === '/login' || url.pathname.startsWith('/login/') || url.pathname.startsWith('/api/')) {
-    // Sign-in and all API traffic are always network-only. In particular, never
-    // fall back to the cached private shell for the login document.
+  if (url.pathname === '/login' || url.pathname.startsWith('/login/') || url.pathname.startsWith('/api/') ||
+      url.pathname === '/healthz' || url.pathname === '/readyz') {
+    // Login, API and probes must report the actual network result. Returning
+    // the offline shell for a failed probe would display an unrelated route.
     return;
   }
   if (event.request.mode === 'navigate') {

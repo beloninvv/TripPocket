@@ -65,8 +65,6 @@ type GateState =
   | { kind: 'error'; reason: 'network' | 'storage' | 'wrongOwner' | 'generic' }
   | { kind: 'suspended'; reason: 'auth' | 'accountChanged' | 'signedOut' };
 
-type ReadyState = Extract<GateState, { kind: 'ready' }>;
-
 function redirectToLogin(reason?: string): void {
   if (typeof window === 'undefined') return;
   const suffix = reason ? `?reason=${encodeURIComponent(reason)}` : '';
@@ -115,25 +113,15 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
   const loggingOut = useRef(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const setReady = useCallback(
-    (next: ReadyState) => {
-      writeCachedAccount(next.descriptor);
-      setState(next);
-    },
-    []
-  );
-
   const suspend = useCallback(
     (reason: 'auth' | 'accountChanged') => {
       if (suspended.current) return;
       suspended.current = true;
       const current = manager.getCurrent();
       if (current) void current.stop().catch(() => {});
-      if (reason === 'accountChanged') {
-        // The cookie belongs to another user. Never let an offline reload show
-        // the previous owner's wallet from a stale descriptor.
-        clearCachedAccount();
-      }
+      // A confirmed 401 also revokes offline resume. Keep SQLite and pending
+      // changes for the next successful sign-in by this owner.
+      clearCachedAccount();
       setStatus(null);
       setState({ kind: 'suspended', reason });
       window.setTimeout(() => {
@@ -160,10 +148,18 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
         name: user.name,
         email: user.email,
       };
-      setReady({ kind: 'ready', manager, descriptor, identity: account.identity });
+      if (resumePolicy === 'revalidate') {
+        writeCachedAccount(descriptor);
+      } else if (readCachedAccount()?.ownerId !== user.ownerId) {
+        // Another tab signed out or switched users while SQLite was opening.
+        await account.stop().catch(() => {});
+        redirectToLogin('account_changed');
+        return;
+      }
+      setState({ kind: 'ready', manager, descriptor, identity: account.identity });
       account.start();
     },
-    [manager, setReady]
+    [manager]
   );
 
   const boot = useCallback(async (): Promise<void> => {
@@ -185,6 +181,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
               return;
             } catch (openError) {
               if (isUnauthorized(openError)) {
+                clearCachedAccount();
                 redirectToLogin('expired');
                 return;
               }
@@ -200,6 +197,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
                 openError instanceof SyncAccountMismatchError ||
                 openError instanceof AccountIdentityMismatchError
               ) {
+                if (readCachedAccount()?.ownerId === cached.ownerId) clearCachedAccount();
                 setState({ kind: 'error', reason: 'wrongOwner' });
                 return;
               }
@@ -217,11 +215,15 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
       if (!me) {
         // No session: the login document is the only valid destination. Do not
         // mount the legacy pilot wallet or show cached personal data.
+        clearCachedAccount();
         setState({ kind: 'checking' });
         redirectToLogin();
         return;
       }
 
+      // Do not retain a previous owner's offline access if the new bootstrap fails.
+      const previous = readCachedAccount();
+      if (previous && previous.ownerId !== me.id) clearCachedAccount();
       try {
         await openAccount(
           { ownerId: me.id, name: me.name || me.email, email: me.email },
@@ -229,6 +231,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
         );
       } catch (error) {
         if (isUnauthorized(error)) {
+          clearCachedAccount();
           redirectToLogin('expired');
           return;
         }
@@ -244,6 +247,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
           error instanceof SyncAccountMismatchError ||
           error instanceof AccountIdentityMismatchError
         ) {
+          if (readCachedAccount()?.ownerId === me.id) clearCachedAccount();
           setState({ kind: 'error', reason: 'wrongOwner' });
           return;
         }
@@ -265,31 +269,34 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
     return booting.current;
   }, [openAccount]);
 
-  const refreshStatus = useCallback(async () => {
-    if (suspended.current) return;
+  const refreshStatus = useCallback(async (): Promise<SyncStatus | null> => {
+    if (suspended.current) return null;
     const account = manager.getCurrent();
-    if (!account) return;
+    if (!account) return null;
     try {
       const next = await account.getStatus();
-      if (suspended.current) return;
+      if (suspended.current || manager.getCurrent() !== account) return null;
       setStatus(next);
       if (next.state === 'paused_auth') suspend('auth');
       else if (next.state === 'account_changed') suspend('accountChanged');
+      return next;
     } catch {
       // A status read can race a switch/unmount; the next tick retries.
+      return null;
     }
   }, [manager, suspend]);
 
   const runSync = useCallback(async () => {
-    if (suspended.current) return;
+    if (suspended.current) return null;
     const account = manager.getCurrent();
-    if (!account) return;
+    if (!account) return null;
     setSyncing(true);
     try {
       const result = await account.runOnce();
+      if (suspended.current || manager.getCurrent() !== account) return null;
       if (result.state === 'paused_auth') suspend('auth');
       else if (result.state === 'account_changed') suspend('accountChanged');
-      await refreshStatus();
+      return await refreshStatus();
     } finally {
       setSyncing(false);
     }
