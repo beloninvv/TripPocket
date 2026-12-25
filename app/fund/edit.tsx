@@ -1,5 +1,6 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -98,6 +99,10 @@ export default function EditFundScreen() {
         onClose={() => router.back()}
       />
       <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        {Platform.OS === 'web' && <View style={styles.intro}>
+          <View style={styles.introIcon}><Ionicons name="leaf-outline" size={27} color={colors.primary} /></View>
+          <Text style={styles.introText}>{t('funds.emptyHint')}</Text>
+        </View>}
         <TextField
           label={t('funds.name')}
           placeholder={t('funds.namePlaceholder')}
@@ -145,5 +150,12 @@ function positive(raw: string): number | null {
 
 const makeStyles = (colors: Colors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  body: { padding: spacing.lg, gap: spacing.lg },
+  body: {
+    padding: spacing.lg,
+    gap: spacing.lg,
+    ...(Platform.OS === 'web' ? { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 6, paddingBottom: 40, gap: 23 } : {}),
+  },
+  intro: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 3, paddingVertical: 16, paddingHorizontal: 15, borderRadius: 20, backgroundColor: colors.primaryMuted },
+  introIcon: { width: 43, height: 43, alignItems: 'center', justifyContent: 'center' },
+  introText: { flex: 1, fontSize: 13, lineHeight: 21, color: colors.primary },
 });

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import type { CategoryRow } from '../db/types';
@@ -25,6 +25,8 @@ export function CategoryPicker({ categories, value, onChange }: Props) {
         return (
           <Pressable
             key={c.id}
+            accessibilityRole={Platform.OS === 'web' ? 'button' : undefined}
+            accessibilityState={Platform.OS === 'web' ? { selected: active } : undefined}
             onPress={() => onChange(c.id)}
             style={[styles.chip, active && styles.chipActive]}
           >
@@ -58,15 +60,17 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.pill,
-    backgroundColor: colors.surface,
+    backgroundColor: Platform.OS === 'web' ? colors.surfaceAlt : colors.surface,
+    ...(Platform.OS === 'web' ? { minHeight: 40, maxWidth: '100%' as const } : {}),
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: Platform.OS === 'web' ? 'transparent' : colors.border,
   },
   chipActive: {
     backgroundColor: colors.primaryMuted,
-    borderColor: colors.primary,
+    borderColor: Platform.OS === 'web' ? colors.primaryMuted : colors.primary,
   },
   text: {
+    ...(Platform.OS === 'web' ? { flexShrink: 1 } : {}),
     fontSize: fontSize.sm,
     fontWeight: fontWeight.medium,
     color: colors.text,

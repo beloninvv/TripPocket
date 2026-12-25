@@ -1,7 +1,7 @@
 import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
-import { fontSize, radius, spacing } from '../theme';
+import { fontSize, spacing } from '../theme';
 import { useTheme } from '../theme/ThemeProvider';
 
 type Props = {
@@ -22,13 +22,15 @@ function inputValue(timestamp: number, withTime: boolean) {
 }
 
 /** Use the browser's accessible, local-time date control on web. */
-export function DateField({ label, value, onChange, locale = 'ru', mode = 'date', clearable = true }: Props) {
+export function DateField({ label, value, onChange, locale = 'ru', mode = 'date', clearable = true, nullLabel }: Props) {
   const { colors, isDark } = useTheme();
   const { t } = useTranslation();
   return (
-    <View style={{ gap: spacing.xs }}>
-      <Text style={{ color: colors.textMuted, fontSize: fontSize.sm }}>{label}</Text>
+    <View style={{ gap: spacing.sm, minWidth: 0 }}>
+      <style>{`.tp-date-input:focus-visible { outline:2px solid ${colors.primary}; outline-offset:2px } .tp-date-input::-webkit-date-and-time-value { text-align:left }`}</style>
+      <Text style={{ color: colors.textMuted, fontSize: 13, fontWeight: '500' }}>{label}{value == null && nullLabel ? ' · ' + nullLabel : ''}</Text>
       <input
+        className="tp-date-input"
         aria-label={label}
         lang={locale}
         type={mode === 'datetime' ? 'datetime-local' : 'date'}
@@ -45,15 +47,15 @@ export function DateField({ label, value, onChange, locale = 'ru', mode = 'date'
         style={{
           boxSizing: 'border-box', width: '100%', minWidth: 0, height: 50,
           backgroundColor: colors.surface, color: colors.text,
-          border: `1px solid ${colors.border}`, borderRadius: radius.md,
-          padding: spacing.md, fontSize: fontSize.md, fontFamily: 'inherit',
+          border: `1px solid ${colors.border}`, borderRadius: 16,
+          padding: `0 ${spacing.md}px`, fontSize: fontSize.md, fontFamily: 'inherit',
           colorScheme: isDark ? 'dark' : 'light',
         }}
       />
       {value != null && clearable ? (
-        <Text onPress={() => onChange(null)} style={{ color: colors.danger, fontSize: fontSize.sm }}>
+        <button type="button" onClick={() => onChange(null)} style={{ color: colors.primary, alignSelf: 'flex-start', border: 0, background: 'none', padding: '3px 0', cursor: 'pointer', fontFamily: 'inherit', fontSize: fontSize.sm }}>
           {t('common.cancel')}
-        </Text>
+        </button>
       ) : null}
     </View>
   );

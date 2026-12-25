@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '../../src/components/Button';
 import { ModalHeader } from '../../src/components/ModalHeader';
 import { ProgressBar } from '../../src/components/ProgressBar';
+import { WebFundDetail } from '../../src/components/WebFundDetail';
 import { useFund } from '../../src/hooks/data';
 import { formatAmount } from '../../src/lib/currencies';
 import { formatDayLabel } from '../../src/lib/date';
@@ -20,9 +21,13 @@ export default function FundScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { fund, entries } = useFund(id);
+  const { fund, entries, loading } = useFund(id);
 
   const stats = useMemo(() => (fund ? computeFundStats(fund, entries) : null), [fund, entries]);
+
+  if (Platform.OS === 'web') {
+    return <WebFundDetail fund={fund} entries={entries} stats={stats} loading={loading} />;
+  }
 
   if (!fund || !stats) {
     return (

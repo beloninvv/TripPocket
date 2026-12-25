@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { StyleSheet, Switch, Text, View } from 'react-native';
+import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { Colors, fontSize, radius, spacing } from '../theme';
 import { useTheme } from '../theme/ThemeProvider';
@@ -21,6 +21,7 @@ export function ToggleRow({ label, hint, value, onValueChange }: Props) {
         {hint ? <Text style={styles.hint}>{hint}</Text> : null}
       </View>
       <Switch
+        accessibilityLabel={Platform.OS === 'web' ? label : undefined}
         value={value}
         onValueChange={onValueChange}
         trackColor={{ true: colors.primary, false: colors.surfaceAlt }}
@@ -39,9 +40,9 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.md,
+    borderRadius: Platform.OS === 'web' ? 18 : radius.md,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingVertical: Platform.OS === 'web' ? 14 : spacing.sm,
   },
   textWrap: { flex: 1, gap: 2 },
   label: { fontSize: fontSize.md, color: colors.text },

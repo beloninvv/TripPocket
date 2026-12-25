@@ -1,11 +1,13 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { CurrencyPicker } from '../src/components/CurrencyPicker';
 import { ModalHeader } from '../src/components/ModalHeader';
 import { TextField } from '../src/components/TextField';
+import { ToolCurrency, WebToolPage } from '../src/components/WebToolsUI';
 import { evalExpression } from '../src/lib/calc';
 import { formatAmount } from '../src/lib/currencies';
 import { getSetting } from '../src/repositories/settingsRepo';
@@ -49,6 +51,42 @@ export default function ConverterScreen() {
       cancelled = true;
     };
   }, [value, from, to]);
+
+  if (Platform.OS === 'web') return (
+    <WebToolPage title={t('converter.title')} onClose={() => router.back()}>
+      <p className="tools-intro">{t('converter.intro')}</p>
+      <div className="tools-exchange">
+        <div className="tools-amount">
+          <label htmlFor="converter-amount">{t('common.amount')}</label>
+          <div>
+            <input id="converter-amount" inputMode="decimal" autoComplete="off" placeholder="0"
+              value={amount} onChange={(event) => setAmount(event.target.value)} autoFocus />
+            <span>{from}</span>
+          </div>
+        </div>
+        <ToolCurrency label={t('converter.from')} value={from} onChange={setFrom} />
+        <button className="tools-exchange-arrow" aria-label={t('converter.swap')}
+          onClick={() => { setFrom(to); setTo(from); }}>
+          <Ionicons name="swap-vertical" size={19} color={colors.primary} />
+        </button>
+        <ToolCurrency label={t('converter.result')} value={to} onChange={setTo} />
+      </div>
+      <div className="tools-result" aria-live="polite" aria-busy={loading}>
+        <span className="tools-result-label">{t('converter.result')} · {to}</span>
+        <strong className="tools-result-value">
+          {result != null ? formatAmount(result, to) : loading ? '…' : '—'}
+        </strong>
+        {value != null && value > 0 && result != null && <span className="tools-result-note">
+          {formatAmount(value, from)} → {formatAmount(result, to)}
+        </span>}
+      </div>
+      <button className="tools-link" onClick={() => router.push('/rates')}>
+        <Ionicons name="options-outline" size={16} color={colors.primary} />
+        {t('rates.manage')}
+        <Ionicons name="chevron-forward" size={14} color={colors.primary} />
+      </button>
+    </WebToolPage>
+  );
 
   return (
     <View style={styles.container}>

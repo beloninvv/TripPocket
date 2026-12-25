@@ -45,7 +45,8 @@
     "loading": "Loading…",
     "expense": "Expense",
     "income": "Income",
-    "error": "Error"
+    "error": "Error",
+    "close": "Close"
   },
   "add": {
     "title": "New entry",
@@ -181,7 +182,17 @@
     "noGoal": "No target amount",
     "contributions": "Contributions",
     "spent": "Spent",
-    "targetBy": "By"
+    "targetBy": "By",
+    "balanceHistory": "Balance history",
+    "allTime": "All time",
+    "history": "Activity",
+    "balanceAt": "Balance on {{date}}",
+    "selectOperation": "Chart operation",
+    "chartEmpty": "Your chart will appear after the first contribution.",
+    "goalRemaining": "To your goal",
+    "goalBasis": "Only my contributions count",
+    "monthlyPlan": "Contribution plan",
+    "noEntries": "Your fund’s contributions and withdrawals will appear here."
   },
   "settings": {
     "title": "Settings",
@@ -206,7 +217,11 @@
     "ratesUpdatedAt": "updated",
     "about": "About",
     "importSyncWarning": "Importing replaces data in the current account and creates changes to sync. Make sure you have a backup first.",
-    "exportStarted": "Export file is ready"
+    "exportStarted": "Export file is ready",
+    "tools": "Tools",
+    "files": "Data and backups",
+    "protection": "Security",
+    "deviceLock": "Wallet lock"
   },
   "templates": {
     "title": "Templates",
@@ -216,12 +231,17 @@
     "saved": "Saved",
     "manage": "Expense templates",
     "pick": "Templates",
-    "deleteConfirm": "Delete this template?"
+    "deleteConfirm": "Delete this template?",
+    "intro": "Save the amount, category and note for frequent purchases.",
+    "new": "New template",
+    "empty": "Saved templates will appear here."
   },
   "converter": {
     "title": "Currency converter",
     "from": "From",
-    "result": "Result"
+    "result": "Result",
+    "intro": "See what a purchase costs in another currency.",
+    "swap": "Swap currencies"
   },
   "rates": {
     "title": "My rates",
@@ -242,7 +262,8 @@
     "recalcAsk": "Recalculate already recorded {{pair}} expenses at the new rate?",
     "recalcNo": "Keep as is",
     "recalcYes": "Recalculate",
-    "recalcDone": "Expenses recalculated: {{count}}"
+    "recalcDone": "Expenses recalculated: {{count}}",
+    "new": "New exchange"
   },
   "categories": {
     "common": "Shared",
@@ -254,7 +275,8 @@
     "shopping": "Shopping",
     "communication": "Communication",
     "health": "Health",
-    "other": "Other"
+    "other": "Other",
+    "intro": "Each area has its own categories."
   },
   "webPilot": {
     "label": "TripPocket web",
@@ -391,5 +413,32 @@
     "avg": "average",
     "difference": "Wallet change",
     "saving": "Your deposits in {{currency}}"
+  },
+  "insights": {
+    "top": "Largest change by category",
+    "title": "Comparison",
+    "dates": "Custom dates",
+    "reset": "Reset",
+    "first": "First period",
+    "second": "Second period",
+    "from": "From",
+    "through": "Through",
+    "invalid": "Check your dates. The start must precede or match the end, and neither can be in the future.",
+    "empty": "Both periods need purchases for a comparison.",
+    "purchases": "Purchases in the first period — {{now}}, in the second — {{then}}.",
+    "ticket": "Average purchase — {{now}} and {{then}} respectively.",
+    "forecast": "By month end",
+    "formula": "At this pace. We divide spending over {{elapsed}} calendar days by the days elapsed and multiply by {{length}}. Includes one-time purchases.",
+    "regular": "Possible recurring payments",
+    "regularWhy": "One matching purchase in each of the last three months, with the same amount, currency, category and note, within three days of the same date.",
+    "bars": "Chart",
+    "calendar": "Calendar"
+  },
+  "preview": {
+    "remaining": "Remaining fund balance",
+    "title": "Preview spending in the journal",
+    "note": "This preview treats all withdrawals from this fund as purchases in one category. It does not change any records.",
+    "count": "Purchases · {{count}}",
+    "wallet": "The fund balance and available cash stay unchanged. Purchases already in the journal will need linking to their withdrawals during migration."
   }
 }

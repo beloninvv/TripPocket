@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, ViewStyle } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, ViewStyle } from 'react-native';
 
 import { Colors, fontSize, fontWeight, radius, spacing } from '../theme';
 import { useTheme } from '../theme/ThemeProvider';
@@ -27,6 +27,9 @@ export function Button({
   return (
     <Pressable
       onPress={onPress}
+      accessibilityRole={Platform.OS === 'web' ? 'button' : undefined}
+      accessibilityLabel={Platform.OS === 'web' ? title : undefined}
+      accessibilityState={Platform.OS === 'web' ? { disabled: !!isDisabled, busy: !!loading } : undefined}
       disabled={isDisabled}
       style={({ pressed }) => [
         styles.base,
@@ -45,6 +48,7 @@ export function Button({
           style={[
             styles.text,
             variant === 'secondary' && styles.textSecondary,
+            variant === 'danger' && Platform.OS === 'web' && { color: colors.danger },
           ]}
         >
           {title}
@@ -56,19 +60,20 @@ export function Button({
 
 const makeStyles = (colors: Colors) => StyleSheet.create({
   base: {
-    height: 52,
-    borderRadius: radius.md,
+    ...(Platform.OS === 'web' ? { minHeight: 52 } : { height: 52 }),
+    borderRadius: Platform.OS === 'web' ? radius.pill : radius.md,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.lg,
+    ...(Platform.OS === 'web' ? { paddingVertical: spacing.md } : {}),
   },
   primary: { backgroundColor: colors.primary },
   secondary: {
-    backgroundColor: colors.surface,
+    backgroundColor: Platform.OS === 'web' ? colors.surfaceAlt : colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  danger: { backgroundColor: colors.danger },
+  danger: { backgroundColor: Platform.OS === 'web' ? colors.surface : colors.danger },
   disabled: { opacity: 0.45 },
   pressed: { opacity: 0.85 },
   text: {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
@@ -149,6 +149,56 @@ export default function EditTransactionScreen() {
     }
   }
 
+  if (Platform.OS === 'web') {
+    return (
+      <View style={styles.container}>
+        <ModalHeader title={t('common.edit')} onClose={() => router.back()} />
+        {!loaded ? <View style={styles.center}><ActivityIndicator color={colors.primary} /></View> : (
+          <section className="tp-edit-entry" aria-label={t('common.edit')} style={{
+            '--edit-paper': colors.background, '--edit-ink': colors.text,
+            '--edit-sub': colors.textMuted, '--edit-line': colors.border,
+            '--edit-wash': colors.surfaceAlt, '--edit-accent': colors.primary,
+            '--edit-soft': colors.primaryMuted,
+          } as React.CSSProperties}>
+            <style>{webEditStyles}</style>
+            <div className="edit-entry-scroll">
+              <div className="edit-entry-content">
+                <div className="edit-entry-amount">
+                  <TextField label={t('common.amount')} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+                  <span>{currency}</span>
+                </div>
+                <div className="edit-entry-field">
+                  <Text style={styles.label}>{t('common.currency')}</Text>
+                  <CurrencyPicker value={currency} onChange={setCurrency} />
+                </div>
+                {type === 'expense' && spheres.length > 0 && <div className="edit-entry-field">
+                  <Text style={styles.label}>{t('add.sphere')}</Text>
+                  <div className="edit-entry-spheres" role="group" aria-label={t('add.sphere')}>
+                    {spheres.map((sphere) => <button key={sphere.id} aria-pressed={sphereId === sphere.id}
+                      onClick={() => pickSphere(sphereId === sphere.id ? null : sphere.id)}>{sphere.name}</button>)}
+                  </div>
+                </div>}
+                <div className="edit-entry-field edit-entry-categories">
+                  <Text style={styles.label}>{t('common.category')}</Text>
+                  <CategoryPicker categories={visibleCategories} value={categoryId} onChange={setCategoryId} />
+                </div>
+                <div className="edit-entry-details">
+                  <TextField label={t('common.note')} value={note} onChangeText={setNote} />
+                  <DateField label={t('common.dateTime')} mode="datetime" clearable={false} value={spentAt}
+                    onChange={(value) => value != null && setSpentAt(value)} locale={i18n.language} />
+                </div>
+              </div>
+            </div>
+            <footer>
+              <Button title={t('common.save')} onPress={onSave} disabled={!canSave} loading={saving} />
+              <Button title={t('common.delete')} variant="danger" onPress={onDelete} />
+            </footer>
+          </section>
+        )}
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <ModalHeader title={t('common.edit')} onClose={() => router.back()} />
@@ -245,3 +295,34 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     color: colors.primary,
   },
 });
+
+const webEditStyles = `
+.tp-edit-entry {
+  display:flex; flex:1; min-height:0; flex-direction:column; color:var(--edit-ink); background:var(--edit-paper);
+  font:16px/1.35 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  letter-spacing:-.02em; font-variant-numeric:tabular-nums;
+}
+.tp-edit-entry .edit-entry-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain }
+.tp-edit-entry .edit-entry-content,.tp-edit-entry footer { box-sizing:border-box; width:100%; max-width:560px; margin:0 auto; padding:0 20px 24px }
+.tp-edit-entry .edit-entry-content { display:flex; flex-direction:column; gap:22px }
+.tp-edit-entry .edit-entry-amount { display:flex; align-items:center; gap:12px; padding:17px 0 2px }
+.tp-edit-entry .edit-entry-amount > div { flex:1; min-width:0 }
+.tp-edit-entry .edit-entry-amount input {
+  border:0; border-radius:0; background:transparent; padding:0; height:76px; font-size:clamp(43px,13vw,60px);
+  font-weight:500; letter-spacing:-.055em; font-variant-numeric:tabular-nums;
+}
+.tp-edit-entry .edit-entry-amount input:focus-visible { outline:2px solid var(--edit-accent); outline-offset:3px; border-radius:8px }
+.tp-edit-entry .edit-entry-amount > span { align-self:flex-end; margin-bottom:22px; color:var(--edit-accent); background:var(--edit-soft); border-radius:18px; padding:7px 11px; font-size:15px; font-weight:500 }
+.tp-edit-entry .edit-entry-field { display:flex; flex-direction:column; gap:9px }
+.tp-edit-entry .edit-entry-spheres { display:flex; flex-wrap:wrap; gap:7px }
+.tp-edit-entry .edit-entry-spheres button {
+  border:1px solid transparent; background:var(--edit-wash); color:var(--edit-ink); font:inherit; font-size:14px;
+  min-height:40px; padding:8px 13px; border-radius:24px; cursor:pointer; max-width:100%; overflow-wrap:anywhere;
+}
+.tp-edit-entry .edit-entry-spheres button[aria-pressed=true] { color:var(--edit-accent); background:var(--edit-soft) }
+.tp-edit-entry .edit-entry-spheres button:focus-visible { outline:2px solid var(--edit-accent); outline-offset:2px }
+.tp-edit-entry .edit-entry-categories { padding-bottom:21px; border-bottom:1px solid var(--edit-line) }
+.tp-edit-entry .edit-entry-details { display:flex; flex-direction:column; gap:20px }
+.tp-edit-entry footer { display:flex; flex-direction:column; gap:8px; padding-top:12px; padding-bottom:max(20px,env(safe-area-inset-bottom,0px)); border-top:1px solid var(--edit-line) }
+@media (max-height:680px) { .tp-edit-entry .edit-entry-amount { padding-top:0 } .tp-edit-entry .edit-entry-content { gap:17px } }
+`;

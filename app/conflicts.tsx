@@ -193,7 +193,7 @@ const makeStyles = (colors: Colors) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
-    body: { padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl },
+    body: { width: '100%', maxWidth: 560, alignSelf: 'center', padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl },
     hint: { fontSize: fontSize.sm, color: colors.textMuted, lineHeight: 20 },
     error: {
       fontSize: fontSize.sm,
@@ -209,7 +209,7 @@ const makeStyles = (colors: Colors) =>
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: radius.lg,
+      borderRadius: 22,
       padding: spacing.lg,
       gap: spacing.sm,
     },
@@ -226,8 +226,8 @@ const makeStyles = (colors: Colors) =>
     buttonRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
     button: {
       flex: 1,
-      minHeight: 44,
-      borderRadius: radius.md,
+      minHeight: 48,
+      borderRadius: radius.pill,
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: spacing.md,
