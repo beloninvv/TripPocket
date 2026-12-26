@@ -29,6 +29,45 @@ shasum -a 256 "$bundle"
 scp "$bundle" PILOT_SSH:pilot.tar.gz
 ```
 
+### Отдельные ключи пилота на Mac
+
+При первой установке можно заранее подготовить ключ данных и пароль restic на Mac.
+Для существующего пилота используйте исходные файлы. Потеря или замена ключа
+данных лишит вас доступа к истории, а без пароля restic нельзя прочитать архив.
+Ни один из этих секретов не входит в пакет выпуска.
+
+```sh
+(
+  set -euC
+  umask 077
+  base="$HOME/Library/Application Support"
+  key="$base/TripPocketKeys/TripPocket-Pilot-v1.bin"
+  password="$base/TripPocketPilotRecovery/restic-v1"
+  mkdir -p "$base/TripPocketKeys" "$base/TripPocketPilotRecovery"
+  test ! -e "$key" && test ! -e "$password" || exit 1
+  openssl rand 32 > "$key"
+  openssl rand -hex 32 > "$password"
+  chmod 400 "$key" "$password"
+)
+```
+
+Для проверки и сохранения в «Паролях» Apple запускайте из корня проекта
+по одной команде. Сверяйте заголовок окна и создавайте отдельную запись
+для каждого секрета. У записей домашнего стенда и его архива другие имена.
+
+```sh
+swift -D PILOT_MASTER deploy/mac-backup/HomeServerKey.swift
+swift -D PILOT_RESTIC deploy/mac-backup/HomeServerKey.swift
+```
+
+Проверяйте каждую запись повторным копированием из менеджера и убедитесь,
+что она видна на втором устройстве. Суффикс команды `--check-file` проверяет
+только локальный файл, а `--test` использует синтетические данные.
+При восстановлении ключ данных из «Паролей» декодируется из Base64 в 32 байта.
+Пароль restic сохраняется как 64 шестнадцатеричных символа и один перевод строки.
+
+### Установка пакета на Ubuntu
+
 Замените `PILOT_SSH` на проверенное имя сервера. В каталоге загрузки на Ubuntu проверьте `sha256sum pilot.tar.gz`. Следующие команды выполнять под root. Первая установка предполагает, что `/opt/trippocket` ещё не существует.
 
 ```sh
@@ -39,8 +78,14 @@ umask 077
 sed -e 's/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=trippocket-pilot/' \
     -e 's/^RESTIC_BACKUP_HOST=.*/RESTIC_BACKUP_HOST=trippocket-pilot/' \
     -e 's/^# PILOT_EDGE=tunnel/PILOT_EDGE=tunnel/' .env.example > .env
-./scripts/generate-secrets.sh
 ```
+
+Если пароль restic подготовлен заранее, передайте оба файла по SSH в закрытый
+временный каталог. До генерации остальных секретов установите копию `restic-v1`
+в `/opt/trippocket/deploy/secrets/restic_password` с правами 0600, каталог 0700.
+Запустите `./scripts/generate-secrets.sh` без флага `--force`. Непустой файл
+пароля сохранится. Если пароль создал сам скрипт, сохраните его независимую
+копию до первого резервирования.
 
 ## До запуска
 
@@ -49,7 +94,7 @@ sed -e 's/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=trippocket-pilot/' \
 - Создать Turnstile для точного имени сайта, внести `TURNSTILE_SITE_KEY` и `TURNSTILE_SECRET_KEY`. Действие приложения — `trippocket-otp`. [Тестовые ключи](https://developers.cloudflare.com/turnstile/troubleshooting/testing/) запрещены. Даже прямой HTTPS требует доступности виджета `challenges.cloudflare.com` у участников и серверной проверки Turnstile.
 - Для туннеля на доверенном компьютере выполнить `cloudflared tunnel login`, затем `cloudflared tunnel create trippocket-pilot`. Передать только файл `<UUID>.json` в `deploy/secrets/cloudflared/`, права 0600. Оставить сертификат аккаунта на компьютере оператора. Конфигурация создаётся из шаблона с единственным маршрутом на `http://caddy:8080`. Настроить [редирект HTTP → HTTPS](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/always-use-https/) для хоста. Не включать принудительное кэширование API, входа, HTML или service worker.
 - Для отдельного внешнего restic задать `RESTIC_REPOSITORY=s3:https://хост/бакет` с `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, при необходимости регионом, либо `rest:https://хост/путь` с `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD`. Хранить пароль `secrets/restic_password` и доступ к хранилищу также вне сервера. Не передавать реквизиты в URL.
-- Создать **новый** [ключ v1](financial-encryption.md) из 32 случайных байт на доверенной машине командой `(umask 077; set -C; openssl rand 32 > v1.bin)`. Сохранить независимую проверенную резервную копию отдельно от restic. Перенести по защищённому каналу в закрытый каталог на сервере и установить командами ниже. Удалить промежуточную копию после сверки.
+- Установить подготовленный на Mac `TripPocket-Pilot-v1.bin` как [ключ v1](financial-encryption.md). Если его ещё нет и это первая установка, создать на доверенной машине 32 случайных байта командой `(umask 077; set -C; openssl rand 32 > v1.bin)`. Сохранить проверенную резервную копию отдельно от restic. Перенести по защищённому каналу в закрытый каталог на сервере и подставить путь к файлу в команду ниже. Удалить промежуточные файлы после сверки.
 
 ```sh
 install -d -m 700 /etc/trippocket-pilot/keys
@@ -71,6 +116,10 @@ COMPOSE_PROJECT_NAME=trippocket-pilot TRIPPOCKET_KEY_PATH=/etc/trippocket-pilot/
   ./scripts/restore-from-backup.sh --target "$target" --confirm "RESTORE_$target" --start-api
 ```
 
+По умолчанию выбирается последний снимок данного хоста с заданным тегом
+и путём `/trippocket.dump`. Для проверки конкретной копии добавьте к команде
+восстановления `--snapshot ID`, указав полный идентификатор restic или уникальные
+первые 8–64 символа. При ошибке после миграций повторяйте проверку в новой базе.
 Требуется успешная проверка истории и готовности восстановленного API. Сверить время и идентификатор снимка. Повторить с тестовыми записями владельца и резервным экземпляром ключа до приглашения друзей. Учитывать оставшиеся проверочные БД и срок их хранения.
 
 Включить четыре задания обслуживания. Автозапуск уже созданных контейнеров обеспечивает Docker с `unless-stopped`. Для запуска использовать `pilot.py`, чтобы проверять режим БД и доступность копий перед открытием входа. [Панели HomeServer](home-server-monitor.md) проверяют LAN. Для пилота настроить отдельные уведомления о сбоях таймеров, недоступности внешнего HTTPS и старом снимке.

@@ -2,47 +2,86 @@
 import AppKit
 
 // Build separate apps so relaunching the restic helper never selects the master key.
-enum Credential {
-  case master, macRepository
+enum Credential: CaseIterable {
+  case master, macRepository, pilotMaster, pilotRepository
 
   var file: String {
-    self == .master ? "TripPocketKeys/TripPocket-HomeServer-v1.bin" : "TripPocketBackup/keys/mac"
+    switch self {
+    case .master: return "TripPocketKeys/TripPocket-HomeServer-v1.bin"
+    case .macRepository: return "TripPocketBackup/keys/mac"
+    case .pilotMaster: return "TripPocketKeys/TripPocket-Pilot-v1.bin"
+    case .pilotRepository: return "TripPocketPilotRecovery/restic-v1"
+    }
   }
-  var site: String { self == .master ? "trippocket-backup.invalid" : "trippocket-restic-mac.invalid" }
-  var account: String { self == .master ? "HomeServer Master Key v1" : "TripPocket Restic Mac v1" }
+  var site: String {
+    switch self {
+    case .master: return "trippocket-backup.invalid"
+    case .macRepository: return "trippocket-restic-mac.invalid"
+    case .pilotMaster: return "trippocket-pilot-key.invalid"
+    case .pilotRepository: return "trippocket-pilot-restic.invalid"
+    }
+  }
+  var account: String {
+    switch self {
+    case .master: return "HomeServer Master Key v1"
+    case .macRepository: return "TripPocket Restic Mac v1"
+    case .pilotMaster: return "TripPocket Pilot Master Key v1"
+    case .pilotRepository: return "TripPocket Pilot Restic v1"
+    }
+  }
+  var title: String {
+    switch self {
+    case .master: return "Резервная копия ключа v1"
+    case .macRepository: return "Пароль архива на Mac · отдельная запись"
+    case .pilotMaster: return "Пилот · ключ данных кошельков v1"
+    case .pilotRepository: return "Пилот · пароль внешнего архива v1"
+    }
+  }
+  var isMaster: Bool {
+    switch self {
+    case .master, .pilotMaster: return true
+    case .macRepository, .pilotRepository: return false
+    }
+  }
 
   func encode(_ bytes: Data) -> String? {
-    switch self {
-    case .master:
-      return bytes.count == 32 ? bytes.base64EncodedString() : nil
-    case .macRepository:
-      guard bytes.count == 65, bytes.last == 10,
-            bytes.dropLast().allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
-      else { return nil }
-      return String(decoding: bytes.dropLast(), as: UTF8.self)
-    }
+    if isMaster { return bytes.count == 32 ? bytes.base64EncodedString() : nil }
+    guard bytes.count == 65, bytes.last == 10,
+          bytes.dropLast().allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+    else { return nil }
+    return String(decoding: bytes.dropLast(), as: UTF8.self)
   }
 }
 
-#if RESTIC_MAC
+#if (RESTIC_MAC && (PILOT_MASTER || PILOT_RESTIC)) || (PILOT_MASTER && PILOT_RESTIC)
+#error("Choose only one TripPocket recovery credential")
+#elseif PILOT_MASTER
+let credential = Credential.pilotMaster
+#elseif PILOT_RESTIC
+let credential = Credential.pilotRepository
+#elseif RESTIC_MAC
 let credential = Credential.macRepository
 #else
 let credential = Credential.master
 #endif
 
-func readKey() -> String? {
-  let keyURL = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Application Support/" + credential.file)
-  let fd = open(keyURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+func readKey(from keyURL: URL, for entry: Credential) -> String? {
+  let fd = open(keyURL.path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
   guard fd >= 0 else { return nil }
   defer { close(fd) }
   var info = stat()
   guard fstat(fd, &info) == 0, info.st_uid == getuid(),
         info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o077 == 0,
-        info.st_nlink == 1, info.st_size == (credential == .master ? 32 : 65) else { return nil }
+        info.st_nlink == 1, info.st_size == (entry.isMaster ? 32 : 65) else { return nil }
   var bytes = Data(count: 66)
   let count = bytes.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
-  return count == info.st_size ? credential.encode(bytes.prefix(count)) : nil
+  return count == info.st_size ? entry.encode(bytes.prefix(count)) : nil
+}
+
+func readKey() -> String? {
+  let url = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/" + credential.file)
+  return readKey(from: url, for: credential)
 }
 
 let sourceType = NSPasteboard.PasteboardType("local.trippocket.key-transfer")
@@ -87,14 +126,48 @@ if CommandLine.arguments.dropFirst().first == "--test" {
   let raw = Data(0..<32)
   let password = String(repeating: "fa09", count: 16)
   let line = Data((password + "\n").utf8)
-  precondition(Credential.master.encode(raw) == raw.base64EncodedString())
-  precondition(Credential.master.encode(line) == nil)
-  precondition(Credential.macRepository.encode(raw) == nil)
-  precondition(Credential.macRepository.encode(line) == password)
-  precondition(Credential.macRepository.encode(line.dropLast()) == nil)
-  precondition(Credential.macRepository.encode(Data((password + " ").utf8)) == nil)
-  precondition(Credential.macRepository.encode(Data((password.dropLast() + "g\n").utf8)) == nil)
-  let sample = credential.encode(credential == .master ? raw : line)!
+  let all = Credential.allCases
+  for field in [\Credential.file, \.site, \.account, \.title] {
+    precondition(Set(all.map { $0[keyPath: field] }).count == all.count)
+  }
+  for entry in [Credential.master, .pilotMaster] {
+    precondition(entry.encode(raw) == raw.base64EncodedString())
+    precondition(entry.encode(line) == nil)
+  }
+  for entry in [Credential.macRepository, .pilotRepository] {
+    precondition(entry.encode(raw) == nil)
+    precondition(entry.encode(line) == password)
+    precondition(entry.encode(line.dropLast()) == nil)
+    precondition(entry.encode(Data((password + " ").utf8)) == nil)
+    precondition(entry.encode(Data((password.dropLast() + "g\n").utf8)) == nil)
+  }
+  // Use only synthetic files, even when testing on a Mac with a real wallet.
+  let files = FileManager.default
+  // Foundation shortens /private/var to /var, a symlink rejected by O_NOFOLLOW_ANY.
+  guard let temp = realpath(files.temporaryDirectory.path, nil) else { exit(1) }
+  defer { free(temp) }
+  let testDir = URL(fileURLWithPath: String(cString: temp), isDirectory: true)
+    .appendingPathComponent("TripPocket-" + UUID().uuidString)
+  try files.createDirectory(at: testDir, withIntermediateDirectories: false,
+                            attributes: [.posixPermissions: 0o700])
+  defer { try? files.removeItem(at: testDir) }
+  let fixture = testDir.appendingPathComponent("credential")
+  let alias = testDir.appendingPathComponent("alias")
+  let sampleBytes = credential.isMaster ? raw : line
+  precondition(readKey(from: fixture, for: credential) == nil)
+  try sampleBytes.write(to: fixture, options: .withoutOverwriting)
+  try files.setAttributes([.posixPermissions: 0o400], ofItemAtPath: fixture.path)
+  precondition(readKey(from: fixture, for: credential) == credential.encode(sampleBytes))
+  precondition(readKey(from: fixture, for: credential.isMaster ? .pilotRepository : .pilotMaster) == nil)
+  try files.createSymbolicLink(at: alias, withDestinationURL: fixture)
+  precondition(readKey(from: alias, for: credential) == nil)
+  try files.removeItem(at: alias)
+  try files.linkItem(at: fixture, to: alias)
+  precondition(readKey(from: fixture, for: credential) == nil)
+  try files.removeItem(at: alias)
+  try files.setAttributes([.posixPermissions: 0o640], ofItemAtPath: fixture.path)
+  precondition(readKey(from: fixture, for: credential) == nil)
+  let sample = credential.encode(credential.isMaster ? raw : line)!
   precondition(transfer.copyKey(sample))
   precondition(transfer.verify(sample) == .original)
   board.clearContents()
@@ -148,8 +221,7 @@ if CommandLine.arguments.dropFirst().first == "--test" {
       stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
       stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 24)
     ])
-    let title = NSTextField(labelWithString: credential == .master
-      ? "Резервная копия ключа v1" : "Пароль архива на Mac · отдельная запись")
+    let title = NSTextField(labelWithString: credential.title)
     title.font = .systemFont(ofSize: 20, weight: .semibold)
     stack.addArrangedSubview(title)
     let details = NSTextField(labelWithString: """
