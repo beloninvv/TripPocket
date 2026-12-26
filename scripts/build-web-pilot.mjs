@@ -44,8 +44,17 @@ await writeFile(
 const files = (await collectWebFiles(outputRoot, true)).filter(
   name => !['_expo/.routes.json', '_headers', '_redirects'].includes(name)
 );
-if (!files.some((file) => file.endsWith('.wasm'))) {
-  throw new Error('Incomplete web export: missing SQLite WASM');
+const walletWorker = files.filter(file => /^_expo\/static\/js\/web\/worker-[a-f0-9]+\.js$/.test(file));
+const walletWasm = files.filter(file => file.includes('/expo-sqlite/') && file.endsWith('.wasm'));
+if (walletWorker.length !== 1 || walletWasm.length !== 1) {
+  throw new Error('Expected one Expo SQLite worker and one SQLite WASM file');
+}
+// Only these two immutable files may be restored on a cache miss. An active
+// wallet must never pick up a different build's code or an HTML fallback.
+const walletResources = {};
+for (const file of [...walletWorker, ...walletWasm]) {
+  const digest = createHash('sha256').update(await readFile(path.join(outputRoot, file))).digest('base64');
+  walletResources['/' + file] = 'sha256-' + digest;
 }
 const hash = createHash('sha256');
 // Worker behavior changes must get a fresh cache, even when app assets are unchanged.
@@ -69,6 +78,7 @@ const urls = files
 // Installation fails atomically if any resource cannot be fetched or cached.
 const worker = `const CACHE = 'trippocket-pilot-${version}';
 const FILES = ${JSON.stringify(urls)};
+const WALLET_RESOURCES = ${JSON.stringify(walletResources)};
 function cachePath(pathname) {
   // Both encoded and literal imports resolve to the standard literal path key.
   try { return new URL(decodeURIComponent(pathname), self.location.origin).pathname; }
@@ -80,7 +90,7 @@ self.addEventListener('install', (event) => {
     try {
       // Fetch sequentially so failure cannot leave background writes racing cache deletion.
       for (const url of FILES) {
-        const request = new Request(url, { cache: 'reload' });
+        const request = new Request(url, { cache: 'reload', integrity: WALLET_RESOURCES[url] || '' });
         const response = await fetch(request);
         const contentType = response.headers.get('content-type') || '';
         if (!response.ok || response.redirected || (!url.endsWith('.html') && contentType.toLowerCase().includes('text/html'))) {
@@ -111,6 +121,29 @@ self.addEventListener('message', (event) => {
     event.ports[0].postMessage({ ready: available.every(Boolean), version: CACHE });
   })());
 });
+// Expo waits for a reply even when its database worker could not load.
+// The failed request may belong to a nested worker, so notify controlled
+// windows. Only a wallet still opening this build will act on the message.
+async function restoreWalletResource(key, cache) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(key, {
+      integrity: WALLET_RESOURCES[key], credentials: 'omit', cache: 'reload',
+      redirect: 'error', signal: controller.signal,
+    });
+    if (response.status !== 200) throw new Error('Missing wallet resource');
+    // A full cache must not prevent online use.
+    if (cache) await cache.put(key, response.clone()).catch(() => {});
+    return response;
+  } catch {
+    const windows = await self.clients.matchAll({ type: 'window' });
+    for (const client of windows) client.postMessage({ type: 'WALLET_RESOURCE_UNAVAILABLE', version: CACHE });
+    return Response.error();
+  } finally {
+    clearTimeout(timer);
+  }
+}
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
@@ -125,10 +158,13 @@ self.addEventListener('fetch', (event) => {
   const key = shell ? '/index.html' : path;
   if (!FILES.includes(key)) return;
   event.respondWith((async () => {
+    let cache;
     try {
-      const cached = await (await caches.open(CACHE)).match(key);
+      cache = await caches.open(CACHE);
+      const cached = await cache.match(key);
       if (cached) return cached;
     } catch { /* Storage may be unavailable. Try the original URL online. */ }
+    if (WALLET_RESOURCES[key]) return restoreWalletResource(key, cache);
     return fetch(event.request);
   })());
 });

@@ -4,6 +4,7 @@ import {
   AuthChallengeError,
   AuthHttpError,
   AuthInvalidCodeError,
+  AuthNetworkError,
   AuthRateLimitError,
   AuthUnavailableError,
   fetchAuthConfig,
@@ -189,6 +190,41 @@ describe('sessions client', () => {
   it('returns null for a clean unauthenticated /api/me', async () => {
     mockFetch(() => json({ error: 'UNAUTHORIZED' }, 401));
     assert.equal(await fetchMe(), null);
+  });
+
+  it('bounds a startup /api/me even when the network ignores abort', async () => {
+    const calls = mockFetch(() => new Promise<Response>(() => {}));
+    await assert.rejects(
+      fetchMe({ timeoutMs: 20 }),
+      (error) => error instanceof AuthNetworkError &&
+        error.cause instanceof Error && error.cause.name === 'RequestTimeout'
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.url, '/api/me');
+    assert.equal(calls[0]?.init?.signal?.aborted, true);
+    assert.equal(calls[0]?.init?.credentials, 'same-origin');
+    assert.equal(calls[0]?.init?.cache, 'no-store');
+  });
+
+  it('applies the startup deadline to a stalled response body', async () => {
+    mockFetch(() => new Response(new ReadableStream(), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }));
+    await assert.rejects(fetchMe({ timeoutMs: 20 }), AuthNetworkError);
+  });
+
+  it('preserves a confirmed 401 without waiting for its body', async () => {
+    mockFetch(() => new Response(new ReadableStream(), { status: 401 }));
+    assert.equal(await fetchMe({ timeoutMs: 20 }), null);
+  });
+
+  it('keeps malformed and wrong-owner responses distinct from offline failures', async () => {
+    mockFetch(() => json({ user: { id: 'user_1', email: 'person@example.com' } }));
+    await assert.rejects(fetchMe({ timeoutMs: 20 }),
+      (error) => error instanceof AuthHttpError && error.code === 'INVALID_ME_RESPONSE');
+    mockFetch(() => json({ error: 'ACCOUNT_CHANGED' }, 409));
+    await assert.rejects(fetchMe({ timeoutMs: 20 }), isAccountMismatch);
   });
 
   it('sends the expected owner on session and sign-out requests', async () => {

@@ -93,7 +93,11 @@ function errorCode(body: unknown, fallback: string): string {
   return fallback;
 }
 
-async function request(path: string, init: RequestInit = {}): Promise<ParsedResponse> {
+async function request(
+  path: string,
+  init: RequestInit = {},
+  timeoutMs?: number
+): Promise<ParsedResponse> {
   let response: Response;
   let text: string;
   try {
@@ -110,7 +114,7 @@ async function request(path: string, init: RequestInit = {}): Promise<ParsedResp
         },
       });
       return { response, text: response.status === 401 ? '' : await response.text() };
-    }, init.signal));
+    }, init.signal, timeoutMs));
   } catch (error) {
     throw new AuthNetworkError('Auth request failed', error);
   }
@@ -170,9 +174,10 @@ export async function fetchAuthConfig(): Promise<AuthConfig> {
   };
 }
 
-/** Returns the authenticated user, or null for a clean unauthenticated state. */
-export async function fetchMe(): Promise<AuthUser | null> {
-  const result = await request('/api/me', { method: 'GET' });
+/** Returns the authenticated user, or null for a clean unauthenticated state.
+ * Only the initial cached-wallet check uses a shorter offline deadline. */
+export async function fetchMe(options: { timeoutMs?: number } = {}): Promise<AuthUser | null> {
+  const result = await request('/api/me', { method: 'GET' }, options.timeoutMs);
   if (result.status === 401) return null;
   if (!result.ok) {
     throw new AuthHttpError(

@@ -9,12 +9,14 @@ import {
 import {
   ActivityIndicator,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useColorScheme,
   View,
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   SyncAccountMismatchError,
@@ -67,6 +69,8 @@ type GateState =
   | { kind: 'error'; reason: 'network' | 'storage' | 'wrongOwner' | 'generic' }
   | { kind: 'suspended'; reason: 'auth' | 'accountChanged' | 'signedOut' };
 
+type OpeningPhase = 'session' | 'local' | 'restore';
+
 function redirectToLogin(reason?: string): void {
   if (typeof window === 'undefined') return;
   const suffix = reason ? `?reason=${encodeURIComponent(reason)}` : '';
@@ -110,6 +114,12 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<GateState>({ kind: 'checking' });
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [openingPhase, setOpeningPhase] = useState<OpeningPhase>('session');
+  const [slowOpening, setSlowOpening] = useState(false);
+  const [canReload, setCanReload] = useState(false);
+  const [missingResource, setMissingResource] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const reloadRequested = useRef(false);
   const booting = useRef<Promise<void> | null>(null);
   const suspended = useRef(false);
   const loggingOut = useRef(false);
@@ -167,18 +177,25 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
   const boot = useCallback(async (): Promise<void> => {
     if (booting.current) return booting.current;
     suspended.current = false;
+    setOpeningPhase('session');
     setState({ kind: 'checking' });
     setStatus(null);
 
     const run = (async () => {
       let me: AuthUser | null = null;
       try {
-        me = await fetchMe();
+        // Still ask the server: an explicit offline browser hint only shortens
+        // this request, and cannot grant access without the existing descriptor
+        // and the completed, owner-checked local wallet.
+        const cachedOffline = readCachedAccount() &&
+          typeof navigator !== 'undefined' && navigator.onLine === false;
+        me = await fetchMe(cachedOffline ? { timeoutMs: 1500 } : undefined);
       } catch (error) {
         if (isTransientAuthFailure(error)) {
           const cached = readCachedAccount();
           if (cached) {
             try {
+              setOpeningPhase('local');
               await openAccount(cached, 'trusted_offline');
               return;
             } catch (openError) {
@@ -227,6 +244,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
       const previous = readCachedAccount();
       if (previous && previous.ownerId !== me.id) clearCachedAccount();
       try {
+        setOpeningPhase(previous?.ownerId === me.id ? 'local' : 'restore');
         await openAccount(
           { ownerId: me.id, name: me.name || me.email, email: me.email },
           'revalidate'
@@ -270,6 +288,15 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
     });
     return booting.current;
   }, [openAccount]);
+
+  const reloadDocument = useCallback(() => {
+    if (reloadRequested.current) return;
+    reloadRequested.current = true;
+    setReloading(true);
+    // A full document retry releases this page's worker and SQLite handles.
+    // Never start a second open against a possibly still-running restore.
+    window.location.reload();
+  }, []);
 
   const refreshStatus = useCallback(async (): Promise<SyncStatus | null> => {
     if (suspended.current) return null;
@@ -428,6 +455,44 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
     return () => installAccountWriteGuard(null);
   }, [manager]);
 
+  useEffect(() => {
+    if (state.kind !== 'checking') return;
+    setSlowOpening(false);
+    setCanReload(false);
+    // These timers only reveal feedback and a manual action. Large restores
+    // keep running and may still finish successfully at any point.
+    const slowTimer = setTimeout(() => setSlowOpening(true), 2000);
+    const reloadTimer = setTimeout(() => setCanReload(true), 10000);
+    return () => {
+      clearTimeout(slowTimer);
+      clearTimeout(reloadTimer);
+    };
+  }, [state.kind]);
+
+  const canReportMissingResource = state.kind === 'checking' ||
+    (state.kind === 'error' && state.reason === 'storage');
+  useEffect(() => {
+    if (!canReportMissingResource) {
+      setMissingResource(false);
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.serviceWorker) return;
+    const workers = navigator.serviceWorker;
+    const resourceUnavailable = (event: MessageEvent) => {
+      const build = document.querySelector<HTMLMetaElement>('meta[name="trippocket-build"]')?.content;
+      // Only this document's controlling worker and exact build can report a
+      // failed wallet resource. Other tabs, old workers and messages are ignored.
+      if (!workers.controller || event.source !== workers.controller ||
+          !build || !/^[a-f0-9]{20}$/.test(build) ||
+          !event.data || typeof event.data !== 'object' ||
+          event.data.type !== 'WALLET_RESOURCE_UNAVAILABLE' ||
+          event.data.version !== `trippocket-pilot-${build}`) return;
+      setMissingResource(true);
+    };
+    workers.addEventListener('message', resourceUnavailable);
+    return () => workers.removeEventListener('message', resourceUnavailable);
+  }, [canReportMissingResource]);
+
   // Boot once per page. A StrictMode remount reuses the in-flight promise so a
   // second setup cannot race the first one into a closed manager.
   useEffect(() => {
@@ -500,12 +565,47 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
   if (state.kind === 'ready') return null;
 
   const content = (() => {
-    if (state.kind === 'checking') {
+    if (state.kind === 'checking' ||
+        (state.kind === 'error' && state.reason === 'storage' && missingResource)) {
+      const build = typeof document === 'undefined' ? null :
+        document.querySelector<HTMLMetaElement>('meta[name="trippocket-build"]')?.content;
       return (
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
-          <Text style={styles.bodyText}>{t('account.checking')}</Text>
-        </View>
+        <SafeAreaView style={styles.openingScreen} testID="account-checking">
+          <ScrollView contentContainerStyle={styles.openingContent}>
+            {missingResource ? (
+              <Text style={styles.title} testID="account-opening-missing" accessibilityLiveRegion="polite">
+                {t('account.openingMissingTitle')}
+              </Text>
+            ) : (
+              <>
+                <ActivityIndicator color={colors.primary} />
+                <Text style={styles.bodyText} testID={slowOpening ? 'account-opening-phase' : undefined}
+                  accessibilityLiveRegion="polite">
+                  {t(slowOpening ? `account.opening_${openingPhase}` : 'account.checking')}
+                </Text>
+              </>
+            )}
+            {(slowOpening || missingResource) && build && (
+              <Text style={styles.versionText} testID="account-opening-version">
+                {t('account.build', { version: build.slice(0, 8) })}
+              </Text>
+            )}
+            {(canReload || missingResource) && (
+              <>
+                <Text style={styles.bodyText}>
+                  {t(missingResource ? 'account.openingMissingHint' :
+                    openingPhase === 'restore' ? 'account.openingRestoreReloadHint' : 'account.openingReloadHint')}
+                </Text>
+                <Pressable style={styles.button} accessibilityRole="button"
+                  testID="account-opening-reload" disabled={reloading} onPress={reloadDocument}>
+                  <Text style={styles.buttonText}>
+                    {t(reloading ? 'account.openingReloading' : 'account.openingReload')}
+                  </Text>
+                </Pressable>
+              </>
+            )}
+          </ScrollView>
+        </SafeAreaView>
       );
     }
     if (state.kind === 'locked') {
@@ -574,6 +674,17 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
 
 const makeStyles = (colors: Colors) =>
   StyleSheet.create({
+    openingScreen: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    openingContent: {
+      flexGrow: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: spacing.xl,
+      gap: spacing.md,
+    },
     center: {
       flex: 1,
       alignItems: 'center',
@@ -594,6 +705,11 @@ const makeStyles = (colors: Colors) =>
       textAlign: 'center',
       maxWidth: 420,
       lineHeight: 21,
+    },
+    versionText: {
+      fontSize: fontSize.xs,
+      color: colors.textMuted,
+      textAlign: 'center',
     },
     button: {
       marginTop: spacing.sm,

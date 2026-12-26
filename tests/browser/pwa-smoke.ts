@@ -25,6 +25,7 @@ import { createPool } from '../../server/src/db/pool';
 import { withTenant } from '../../server/src/db/tenant';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
+import { checkWalletStartup } from './wallet-startup';
 
 async function approveBackup(page: Page) {
   const preview = page.getByTestId('backup-preview');
@@ -142,6 +143,7 @@ function resolveStatic(pathname: string): string {
 
 let offerWorkerUpdate = false;
 let delayStartDocument: Promise<void> | null = null;
+let changedAsset: { path: string; offline: boolean } | null = null;
 
 async function serveStatic(
   req: IncomingMessage,
@@ -149,6 +151,10 @@ async function serveStatic(
 ): Promise<void> {
   const url = new URL(req.url ?? '/', STATIC_ORIGIN);
   if (url.pathname === '/' && delayStartDocument) await delayStartDocument;
+  if (changedAsset?.path === url.pathname && changedAsset.offline) {
+    req.socket.destroy();
+    return;
+  }
   let file = resolveStatic(decodeURIComponent(url.pathname));
   try {
     const info = await stat(file);
@@ -157,7 +163,8 @@ async function serveStatic(
     // SPA fallback for application routes; /login already resolved above.
     file = path.join(DIST, 'index.html');
   }
-  const source = await readFile(file);
+  let source = await readFile(file);
+  if (url.pathname === changedAsset?.path) source = Buffer.concat([source, Buffer.from('\n')]);
   const body = offerWorkerUpdate && file.endsWith('service-worker.js')
     ? Buffer.from(source.toString().replace('trippocket-pilot-', 'trippocket-pilot-test-update-'))
     : source;
@@ -168,7 +175,9 @@ async function serveStatic(
     'Cross-Origin-Opener-Policy': login ? 'unsafe-none' : 'same-origin',
     'Cross-Origin-Embedder-Policy': login ? 'unsafe-none' : 'require-corp',
     'Cross-Origin-Resource-Policy': 'cross-origin',
-    'Cache-Control': login
+    // Match the phone test for SQLite. A warm HTTP cache would hide the
+    // controlled loss of the service worker's own copy on WebKit.
+    'Cache-Control': login || file.endsWith('.wasm') || path.basename(file).startsWith('worker-')
       ? 'no-store'
       : file.endsWith('index.html') || file.endsWith('service-worker.js')
         ? 'no-cache'
@@ -387,6 +396,7 @@ async function main(): Promise<void> {
       window.fetch = (input, init) => {
         if (String(input) === '/api/me' && sessionStorage.getItem('test-hang-me')) {
           sessionStorage.removeItem('test-hang-me');
+          performance.mark('test-me-stalled');
           return new Promise<Response>(() => {});
         }
         return original(input, init);
@@ -1049,6 +1059,7 @@ async function main(): Promise<void> {
       delayStartDocument = null;
       resumeStartDocument();
     }
+    await checkWalletStartup(page, STATIC_ORIGIN, ARTIFACTS, asset => { changedAsset = asset; });
     if (cdp) await page.getByTestId('device-unlock').click();
     else await enterPin('0123');
     await tab(page, 'Добавить').waitFor();
@@ -1056,10 +1067,14 @@ async function main(): Promise<void> {
     assert.equal(manualCount(await eventCounts()), manualCount(counts), 'import and edits do not count as activity');
     await context.setOffline(true);
     await addTransaction(page, '77', 'Offline smoke');
+    // A half-open network can leave the initial request pending even when
+    // the browser already indicates offline. Do not wait the normal 15s.
+    await page.evaluate(() => sessionStorage.setItem('test-hang-me', 'once'));
     // Drop the old document and open the manifest start URL, as a Home Screen launch does.
     await page.goto('about:blank');
     await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
-    await page.getByText('Введите PIN').waitFor();
+    await page.getByText('Введите PIN').waitFor({ timeout: 8000 });
+    assert.equal(await page.evaluate(() => performance.getEntriesByName('test-me-stalled').length), 1);
     assert.equal(await tab(page, 'Журнал').count(), 0);
     if (cdp) await page.getByTestId('device-unlock').click();
     else await enterPin('0123');
