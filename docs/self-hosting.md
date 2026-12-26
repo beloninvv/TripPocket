@@ -300,13 +300,16 @@ The default schedule is:
 | Unit | When | What |
 | --- | --- | --- |
 | `trippocket-stack.service` | boot | `docker compose up -d` (requires `COMPOSE_PROFILES=tunnel` in `.env` and re-rendering for the tunnel) |
-| `trippocket-backup.timer` | daily 03:15 ±15 min | encrypted `pg_dump` stream into restic |
-| `trippocket-prune-backups.timer` | weekly | restic retention + sampled integrity check |
+| `trippocket-backup.timer` | daily 23:30 UTC + up to 5 min | encrypted `pg_dump` stream into restic |
+| `trippocket-prune-backups.timer` | Monday 04:30 UTC + up to 15 min | restic retention + sampled integrity check |
 | `trippocket-prune-auth.timer` | daily | bounded auth-state retention through the admin CLI |
-| `trippocket-ops-check.timer` | daily | local health report |
+| `trippocket-ops-check.timer` | hourly + up to 5 min | API, database, TLS and latest matching snapshot in the configured repository |
 
-Inspect with `systemctl list-timers 'trippocket-*'` and
-`journalctl -u trippocket-backup.service`.
+Start `sudo systemctl start trippocket-ops-check.service` once after the first
+backup. A successful service updates `/var/lib/trippocket-ops-check/success`.
+This timestamp records verification time. The backup volume separately records
+the completion time of the last upload. Inspect with
+`systemctl list-timers 'trippocket-*'` and `journalctl -u trippocket-backup.service`.
 
 ### 6.3 Auth retention
 

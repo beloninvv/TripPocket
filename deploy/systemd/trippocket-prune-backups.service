@@ -2,7 +2,7 @@
 Description=TripPocket backup retention and repository check
 Documentation=file:///opt/trippocket/docs/self-hosting.md
 Requires=docker.service
-After=docker.service network-online.target trippocket-stack.service
+After=docker.service network-online.target trippocket-stack.service trippocket-backup.service
 Wants=network-online.target
 
 [Service]

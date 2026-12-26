@@ -1,6 +1,6 @@
 #!/bin/sh
-# Operator health check. Uses only local Docker, curl and OpenSSL; no paid
-# monitoring service and no external request beyond the local edge.
+# Operator health check. The maintenance container reads the configured
+# restic repository, including remote storage when used.
 #
 #   deploy/scripts/ops-check.sh
 #

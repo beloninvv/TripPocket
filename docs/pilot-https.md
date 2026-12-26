@@ -122,14 +122,40 @@ COMPOSE_PROJECT_NAME=trippocket-pilot TRIPPOCKET_KEY_PATH=/etc/trippocket-pilot/
 первые 8–64 символа. При ошибке после миграций повторяйте проверку в новой базе.
 Требуется успешная проверка истории и готовности восстановленного API. Сверить время и идентификатор снимка. Повторить с тестовыми записями владельца и резервным экземпляром ключа до приглашения друзей. Учитывать оставшиеся проверочные БД и срок их хранения.
 
-Включить четыре задания обслуживания. Автозапуск уже созданных контейнеров обеспечивает Docker с `unless-stopped`. Для запуска использовать `pilot.py`, чтобы проверять режим БД и доступность копий перед открытием входа. [Панели HomeServer](home-server-monitor.md) проверяют LAN. Для пилота настроить отдельные уведомления о сбоях таймеров, недоступности внешнего HTTPS и старом снимке.
+### Регулярные копии до публикации
 
-```sh
-install -m 644 systemd/trippocket-{backup,prune-backups,prune-auth,ops-check}.{service,timer} /etc/systemd/system/
+После первой проверенной копии можно запустить обслуживание закрытого пилота
+из `/opt/trippocket/deploy` в Ubuntu. Для этого достаточно уже работающих
+контейнеров с `restart: unless-stopped`. Эти команды не запускают туннель.
+Перед установкой убедиться, что одноимённые службы не принадлежат другому
+проекту, а `compose.env` задаёт именно `COMPOSE_PROJECT_NAME=trippocket-pilot`.
+
+```bash
+systemd-analyze verify systemd/trippocket-{backup,prune-backups,ops-check}.{service,timer}
+install -m 644 systemd/trippocket-{backup,prune-backups,ops-check}.{service,timer} /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now trippocket-{backup,prune-backups,prune-auth,ops-check}.timer
+systemctl enable --now trippocket-{backup,prune-backups,ops-check}.timer
+systemctl start trippocket-ops-check.service
 systemctl list-timers 'trippocket-*'
 ```
+
+Копирование начинается ежедневно в 02:30–02:35 по Москве. Каждый час служба
+проверяет доступность БД, API, сертификат БД и свежесть снимка в хранилище
+restic. По понедельникам с 07:30 по Москве применяются правила хранения
+(по умолчанию 7 дневных и 4 недельных снимка, они могут совпадать) и проверяются
+2% данных. При пропуске запуска после включения VM срабатывает `Persistent=true`.
+Очередность при одновременном запуске — копия, очистка и проверка.
+Подключить [закрытый мониторинг пилота](home-server-monitor.md).
+
+Перед открытием входа отдельно включить очистку просроченных кодов и сессий.
+
+```bash
+install -m 644 systemd/trippocket-prune-auth.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now trippocket-prune-auth.timer
+```
+
+После публикации дополнительно проверить внешний HTTPS из другой сети.
 
 ## Публикация и приёмка
 

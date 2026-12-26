@@ -2,8 +2,9 @@
 Description=Daily TripPocket encrypted backup
 
 [Timer]
-OnCalendar=*-*-* 03:15:00
-RandomizedDelaySec=15m
+OnCalendar=*-*-* 23:30:00 UTC
+RandomizedDelaySec=5m
+AccuracySec=1s
 Persistent=true
 
 [Install]

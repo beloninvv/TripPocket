@@ -2,8 +2,8 @@
 Description=Weekly TripPocket backup retention
 
 [Timer]
-OnCalendar=Sun *-*-* 04:30:00
-RandomizedDelaySec=30m
+OnCalendar=Mon *-*-* 04:30:00 UTC
+RandomizedDelaySec=15m
 Persistent=true
 
 [Install]
