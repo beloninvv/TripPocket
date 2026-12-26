@@ -94,19 +94,14 @@ async function main() {
     assert.equal(await page.evaluate(() => window.isSecureContext && window.crossOriginIsolated), true);
     const cookies = await context.cookies();
     assert.ok(cookies.some((cookie) => cookie.name.includes('session_token') && cookie.secure && cookie.httpOnly));
-    await page.waitForFunction(async () => {
-      if (!navigator.serviceWorker.controller) return false;
-      for (const name of await caches.keys()) {
-        if (name.startsWith('trippocket-pilot-') && (await (await caches.open(name)).keys()).length > 20) return true;
-      }
-      return false;
-    }, undefined, { timeout: 90_000 });
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+    await page.getByText('✓ Можно открыть без интернета', { exact: true }).waitFor({ timeout: 90_000 });
+    assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller));
     if (bonjour) {
       const pin = async () => {
         await page.getByTestId('device-pin').fill('0123');
         await page.getByTestId('submit-pin').click();
       };
-      await page.getByRole('button', { name: 'Настройки', exact: true }).click();
       await page.getByText('Включить PIN', { exact: true }).click();
       await pin();
       await page.getByText('Повторите PIN').waitFor();
@@ -120,14 +115,17 @@ async function main() {
       await page.getByRole('tab', { name: 'Журнал', exact: true }).waitFor();
     }
     await context.setOffline(true);
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.goto('about:blank');
+    const launch = await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
+    assert.ok(launch?.fromServiceWorker());
+    assert.equal(await page.evaluate(() => window.crossOriginIsolated), true);
     if (bonjour) await page.getByTestId('device-unlock').click();
     await page.getByText('Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
     await context.setOffline(false);
     assert.equal(await page.evaluate(async () => (await fetch('/api/sign-out', {
       method: 'POST', credentials: 'include',
     })).status), 204);
-    console.log('ok: HTTPS login, secure HttpOnly cookie, isolated SQLite app and offline reload');
+    console.log('ok: HTTPS login, secure HttpOnly cookie, isolated SQLite app and offline launch from the start URL');
     await context.close();
   } finally {
     await browser.close();

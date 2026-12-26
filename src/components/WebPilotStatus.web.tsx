@@ -8,8 +8,39 @@ import { useTheme } from '../theme/ThemeProvider';
 
 type OfflineStatus = 'loading' | 'ready' | 'error' | 'development';
 
+// An activated worker with a full cache is not enough. This window must also
+// be controlled, including on the very first launch of an installed PWA.
+function waitForController(registration: ServiceWorkerRegistration): Promise<ServiceWorker> {
+  return new Promise((resolve, reject) => {
+    const workers = navigator.serviceWorker;
+    const installing = registration.installing;
+    const cleanup = () => {
+      clearTimeout(timer);
+      workers.removeEventListener('controllerchange', check);
+      installing?.removeEventListener('statechange', check);
+    };
+    const check = () => {
+      if (workers.controller) {
+        cleanup();
+        resolve(workers.controller);
+      } else if (installing?.state === 'redundant' && !registration.active) {
+        cleanup();
+        reject(new Error('Offline installation failed'));
+      }
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('Offline installation timed out'));
+    }, 45000);
+    workers.addEventListener('controllerchange', check);
+    installing?.addEventListener('statechange', check);
+    check();
+  });
+}
+
 function checkOfflineCache(worker: ServiceWorker): Promise<boolean> {
   return new Promise((resolve) => {
+    const build = document.querySelector<HTMLMetaElement>('meta[name="trippocket-build"]')?.content;
     const channel = new MessageChannel();
     const timeout = setTimeout(() => {
       channel.port1.close();
@@ -18,7 +49,8 @@ function checkOfflineCache(worker: ServiceWorker): Promise<boolean> {
     channel.port1.onmessage = (event) => {
       clearTimeout(timeout);
       channel.port1.close();
-      resolve(event.data?.ready === true);
+      resolve(worker === navigator.serviceWorker.controller && event.data?.ready === true &&
+        !!build && event.data.version === `trippocket-pilot-${build}`);
     };
     worker.postMessage({ type: 'OFFLINE_STATUS' }, [channel.port2]);
   });
@@ -38,24 +70,10 @@ export function WebPilotStatus() {
         if (!('serviceWorker' in navigator) || !window.isSecureContext) {
           throw new Error('Offline use requires HTTPS and service workers');
         }
-        const installingRegistration = await navigator.serviceWorker.register('/service-worker.js', { updateViaCache: 'none' });
-        let timeout: ReturnType<typeof setTimeout> | undefined;
-        const registration = await Promise.race([
-          navigator.serviceWorker.ready,
-          new Promise<never>((_, reject) => {
-            const installing = installingRegistration.installing;
-            if (!installing || installingRegistration.active) return;
-            const check = () => {
-              if (installing.state === 'redundant') reject(new Error('Offline installation failed'));
-            };
-            installing.addEventListener('statechange', check);
-            check();
-          }),
-          new Promise<never>((_, reject) => {
-            timeout = setTimeout(() => reject(new Error('Offline installation timed out')), 45000);
-          }),
-        ]).finally(() => clearTimeout(timeout));
-        const ready = registration.active && await checkOfflineCache(registration.active);
+        const registration = await navigator.serviceWorker.register('/service-worker.js', { updateViaCache: 'none' });
+        const worker = await waitForController(registration);
+        if (cancelled) return;
+        const ready = await checkOfflineCache(worker);
         if (!cancelled) setStatus(ready ? 'ready' : 'error');
         // Best effort: browser policy can decline persistence. SQLite itself uses OPFS.
         navigator.storage?.persist?.().catch(() => {});

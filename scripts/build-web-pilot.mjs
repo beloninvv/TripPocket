@@ -114,29 +114,23 @@ self.addEventListener('message', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (url.pathname === '/login' || url.pathname.startsWith('/login/') || url.pathname.startsWith('/api/') ||
-      url.pathname === '/healthz' || url.pathname === '/readyz') {
-    // Login, API and probes must report the actual network result. Returning
-    // the offline shell for a failed probe would display an unrelated route.
-    return;
-  }
-  if (event.request.mode === 'navigate') {
-    event.respondWith((async () => {
-      try {
-        const response = await fetch(event.request);
-        if (response.ok) return response;
-      } catch {}
-      return (await caches.open(CACHE)).match('/index.html');
-    })());
-    return;
-  }
-  const key = cachePath(url.pathname);
-  if (FILES.includes(key)) {
-    event.respondWith((async () => {
+  const path = cachePath(url.pathname);
+  // Login, API and probes must always report the real network result.
+  if (['login', 'api', 'healthz', 'readyz'].includes(path.split('/')[1])) return;
+
+  // A cold start must not wait for DNS or a stalled server. Serve the HTML
+  // and its chunks from the same activated build, even during an update.
+  const navigation = event.request.mode === 'navigate' || event.request.destination === 'document';
+  const shell = navigation && (path === '/index.html' || !path.split('/').pop().includes('.'));
+  const key = shell ? '/index.html' : path;
+  if (!FILES.includes(key)) return;
+  event.respondWith((async () => {
+    try {
       const cached = await (await caches.open(CACHE)).match(key);
-      return cached || fetch(event.request);
-    })());
-  }
+      if (cached) return cached;
+    } catch { /* Storage may be unavailable. Try the original URL online. */ }
+    return fetch(event.request);
+  })());
 });
 `;
 await writeFile(path.join(outputRoot, 'service-worker.js'), worker);

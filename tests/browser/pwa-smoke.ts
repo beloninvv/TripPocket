@@ -141,12 +141,14 @@ function resolveStatic(pathname: string): string {
 }
 
 let offerWorkerUpdate = false;
+let delayStartDocument: Promise<void> | null = null;
 
 async function serveStatic(
   req: IncomingMessage,
   res: ServerResponse
 ): Promise<void> {
   const url = new URL(req.url ?? '/', STATIC_ORIGIN);
+  if (url.pathname === '/' && delayStartDocument) await delayStartDocument;
   let file = resolveStatic(decodeURIComponent(url.pathname));
   try {
     const info = await stat(file);
@@ -237,20 +239,7 @@ async function addTransaction(page: Page, amount: string, note: string): Promise
 
 async function waitForController(page: Page): Promise<void> {
   await page.waitForFunction(
-    () => navigator.serviceWorker?.controller !== null,
-    undefined,
-    { timeout: 90_000 }
-  );
-  await page.waitForFunction(
-    async () => {
-      const names = await caches.keys();
-      for (const name of names) {
-        if (!name.startsWith('trippocket-pilot-')) continue;
-        const cache = await caches.open(name);
-        return (await cache.keys()).length > 5;
-      }
-      return false;
-    },
+    () => !!navigator.serviceWorker?.controller,
     undefined,
     { timeout: 90_000 }
   );
@@ -785,6 +774,7 @@ async function main(): Promise<void> {
     console.log('3. waiting for the service worker and an online sync');
     await waitForController(page);
     await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+    await page.getByText('✓ Можно открыть без интернета', { exact: true }).waitFor();
     await page.getByText('Аккаунт', { exact: true }).waitFor({ timeout: 30_000 });
     await page.getByText('Аккаунт', { exact: true }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(ARTIFACTS, '08-settings.png') });
@@ -1045,8 +1035,20 @@ async function main(): Promise<void> {
     await enterPin('0123');
     await tab(page, 'Журнал').click();
     await page.getByText('Browser smoke').waitFor();
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByText('Введите PIN').waitFor();
+    console.log('3h. launching the installed shell while the start URL is unresponsive');
+    // A browser may speculatively request the document. The launch must not
+    // depend on that response. The authenticated API stays reachable here.
+    let resumeStartDocument!: () => void;
+    delayStartDocument = new Promise(resolve => { resumeStartDocument = resolve; });
+    try {
+      const launch = await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded', timeout: 10_000 });
+      assert.ok(launch?.fromServiceWorker());
+      await page.getByText('Введите PIN').waitFor({ timeout: 10_000 });
+      assert.equal(await tab(page, 'Журнал').count(), 0);
+    } finally {
+      delayStartDocument = null;
+      resumeStartDocument();
+    }
     if (cdp) await page.getByTestId('device-unlock').click();
     else await enterPin('0123');
     await tab(page, 'Добавить').waitFor();
@@ -1054,7 +1056,9 @@ async function main(): Promise<void> {
     assert.equal(manualCount(await eventCounts()), manualCount(counts), 'import and edits do not count as activity');
     await context.setOffline(true);
     await addTransaction(page, '77', 'Offline smoke');
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    // Drop the old document and open the manifest start URL, as a Home Screen launch does.
+    await page.goto('about:blank');
+    await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
     await page.getByText('Введите PIN').waitFor();
     assert.equal(await tab(page, 'Журнал').count(), 0);
     if (cdp) await page.getByTestId('device-unlock').click();
@@ -1336,7 +1340,7 @@ async function main(): Promise<void> {
     const probe = await context.newPage();
     assert.equal(await probe.evaluate(() => navigator.onLine), false);
     const offlineError = useWebKit ? /WebKit encountered an internal error/ : /ERR_INTERNET_DISCONNECTED|ERR_FAILED/;
-    for (const route of ['/healthz', '/readyz', '/api/auth-config']) {
+    for (const route of ['/healthz', '/readyz', '/api/auth-config', '/api/me', '/login/', '/login/index.html']) {
       const url = STATIC_ORIGIN + route;
       const [failure] = await Promise.all([
         probe.waitForEvent('requestfailed', { predicate: request => request.url() === url, timeout: 10_000 }),

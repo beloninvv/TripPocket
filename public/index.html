@@ -35,6 +35,18 @@
         height: 100%;
         flex: 1;
       }
+      /* No account data is visible while the app loads its local scripts. */
+      #root:empty::after {
+        content: 'TripPocket';
+        margin: auto;
+        color: #24262b;
+        font: 600 23px -apple-system, system-ui, sans-serif;
+        letter-spacing: -0.5px;
+      }
+      @media (prefers-color-scheme: dark) {
+        #root:empty { background: #08090b; }
+        #root:empty::after { color: #f2f4fa; }
+      }
     </style>
   </head>
 
