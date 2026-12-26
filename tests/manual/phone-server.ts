@@ -14,10 +14,12 @@ import { createPool } from '../../server/src/db/pool';
 import { runMigrations } from '../../server/src/db/migrate';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { prepareCertificates } from './phone-certificates';
-import { PHONE_DATABASE, PHONE_EMAIL, isOnLan, isPrivateIPv4, phoneDatabaseUrl, staticPath } from './phone-security';
+import { PHONE_EMAIL, bonjourName, isOnLan, isPrivateIPv4, phoneDatabaseUrl, staticPath } from './phone-security';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const PRIVATE = path.join(ROOT, '.local/phone-test');
+const BASE = path.join(ROOT, '.local/phone-test');
+const bonjour = process.argv[3] === '--bonjour';
+const PRIVATE = bonjour ? path.join(BASE, 'bonjour') : BASE;
 const DIST = path.join(ROOT, 'dist-web-pilot');
 const HTTPS_PORT = 8443;
 const CERT_PORT = 8089;
@@ -38,18 +40,27 @@ async function main() {
   const nic = addresses.find((entry) => !requestedHost || entry!.address === requestedHost);
   if (!nic) throw new Error('Connect to Wi-Fi and pass its private IPv4 address: npm run phone:test -- 192.168.x.y');
   const host = nic.address;
-  const origin = `https://${host}:${HTTPS_PORT}`;
-  const certificateUrl = `http://${host}:${CERT_PORT}`;
+  if (process.argv[3] !== undefined && !bonjour) throw new Error('Expected --bonjour followed by the iPhone IPv4');
+  const phone = bonjour ? process.argv[4] : undefined;
+  if (bonjour && (!phone || phone === host || !isPrivateIPv4(phone) || !isOnLan(phone, host, nic.netmask))) {
+    throw new Error('Provide the iPhone IPv4 on the same LAN after --bonjour');
+  }
+  const site = bonjour
+    ? bonjourName(execFileSync('/usr/sbin/scutil', ['--get', 'LocalHostName'], { encoding: 'utf8' }).trim())
+    : host;
+  const origin = `https://${site}:${HTTPS_PORT}`;
+  const certificateUrl = bonjour ? null : `http://${host}:${CERT_PORT}`;
   if (!existsSync(path.join(DIST, 'index.html'))) throw new Error('Run npm run build:web:pilot first');
   process.loadEnvFile(path.join(ROOT, 'server/.env'));
-  const runtimeUrl = phoneDatabaseUrl(process.env.DATABASE_URL);
-  const migrationUrl = phoneDatabaseUrl(process.env.MIGRATION_DATABASE_URL ?? process.env.ADMIN_DATABASE_URL);
+  const runtimeUrl = phoneDatabaseUrl(process.env.DATABASE_URL, bonjour);
+  const migrationUrl = phoneDatabaseUrl(process.env.MIGRATION_DATABASE_URL ?? process.env.ADMIN_DATABASE_URL, bonjour);
   const targets = assertDisposableTestDatabase(runtimeUrl, migrationUrl);
+  const database = targets.database;
 
   mkdirSync(PRIVATE, { recursive: true, mode: 0o700 });
   chmodSync(PRIVATE, 0o700);
   writeFileSync(path.join(PRIVATE, 'otp.txt'), 'Запросите новый код на странице входа для iphone@trippocket.test.\n', { mode: 0o600 });
-  const tls = prepareCertificates(path.join(PRIVATE, 'tls'), host);
+  const tls = prepareCertificates(path.join(PRIVATE, 'tls'), site, bonjour ? path.join(BASE, 'tls') : undefined);
   const secretFile = path.join(PRIVATE, 'auth-secret');
   if (!existsSync(secretFile)) writeFileSync(secretFile, randomBytes(48).toString('base64url'), { mode: 0o600 });
   chmodSync(secretFile, 0o600);
@@ -62,13 +73,13 @@ async function main() {
   const psql = (database: string, sql: string) => execFileSync('docker', [...compose,
     'exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', database, '-v', 'ON_ERROR_STOP=1'],
   { input: sql, stdio: ['pipe', 'pipe', 'pipe'] });
-  psql('postgres', `SELECT 'CREATE DATABASE ${PHONE_DATABASE} OWNER trippocket_migrator'
-    WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${PHONE_DATABASE}')
+  psql('postgres', `SELECT 'CREATE DATABASE ${database} OWNER trippocket_migrator'
+    WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${database}')
     \u005cgexec
-    REVOKE ALL ON DATABASE ${PHONE_DATABASE} FROM PUBLIC;
-    GRANT CONNECT ON DATABASE ${PHONE_DATABASE} TO trippocket_migrator, trippocket_app;
+    REVOKE ALL ON DATABASE ${database} FROM PUBLIC;
+    GRANT CONNECT ON DATABASE ${database} TO trippocket_migrator, trippocket_app;
   `);
-  psql(PHONE_DATABASE, 'REVOKE ALL ON SCHEMA public FROM PUBLIC; GRANT USAGE ON SCHEMA public TO trippocket_app;');
+  psql(database, 'REVOKE ALL ON SCHEMA public FROM PUBLIC; GRANT USAGE ON SCHEMA public TO trippocket_app;');
   await runMigrations({ connectionString: targets.migrationUrl, sslMode: 'disable', sslCaPath: null });
   const options = { sslMode: 'disable' as const, sslCaPath: null, max: 4,
     connectionTimeoutMs: 5_000, statementTimeoutMs: 10_000, applicationName: 'trippocket-phone-test' };
@@ -100,7 +111,7 @@ async function main() {
         if (message.email !== PHONE_EMAIL || message.type !== 'sign-in') throw new Error('Unexpected phone-test recipient');
         const text = `TripPocket — ТЕСТОВЫЙ код входа\n${PHONE_EMAIL}\n\n${message.otp}\n\nСоздан: ${new Date().toISOString()}\nДействует 5 минут. Письмо не отправлялось.\n`;
         writeFileSync(path.join(PRIVATE, 'otp.txt'), text, { mode: 0o600 });
-        console.log(`\nТестовый код для ${PHONE_EMAIL}: ${message.otp} (5 минут)\n`);
+        if (!bonjour) console.log(`\nТестовый код для ${PHONE_EMAIL}: ${message.otp} (5 минут)\n`);
       },
     } });
     app = built.app;
@@ -116,7 +127,9 @@ async function main() {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Referrer-Policy', 'no-referrer');
-      if (!isOnLan(req.socket.remoteAddress, host, nic!.netmask) || req.headers.host !== `${host}:${port}` ||
+      const peer = req.socket.remoteAddress?.replace(/^::ffff:/, '');
+      if (!isOnLan(peer, host, nic!.netmask) || (bonjour && peer !== host && peer !== phone) ||
+          req.headers.host?.toLowerCase() !== `${site}:${port}` ||
           (req.headers.origin && req.headers.origin !== origin)) {
         res.writeHead(403); res.end('Local phone test only'); return false;
       }
@@ -204,10 +217,12 @@ async function main() {
       });
     }
     await listen(https, HTTPS_PORT);
-    await listen(http, CERT_PORT);
-    writeFileSync(path.join(PRIVATE, 'connection.json'), JSON.stringify({ origin, certificateUrl,
-      email: PHONE_EMAIL, database: PHONE_DATABASE, pid: process.pid }, null, 2), { mode: 0o600 });
-    console.log(`\nTripPocket — локальный тест на iPhone\nСертификат и инструкция: ${certificateUrl}/\nПриложение: ${origin}/\nE-mail: ${PHONE_EMAIL}\nКод: ${path.join(PRIVATE, 'otp.txt')}\nБаза: ${PHONE_DATABASE} (сохраняется после остановки)\nОстановка: Ctrl+C. Не публикуйте этот стенд через туннель.\n`);
+    if (certificateUrl) await listen(http, CERT_PORT);
+    writeFileSync(path.join(PRIVATE, 'connection.json'), JSON.stringify({ origin, certificateUrl, host,
+      email: PHONE_EMAIL, database, pid: process.pid }, null, 2), { mode: 0o600 });
+    console.log('\nTripPocket — локальный тест на iPhone');
+    if (certificateUrl) console.log(`Сертификат и инструкция: ${certificateUrl}/`);
+    console.log(`Приложение: ${origin}/\nE-mail: ${PHONE_EMAIL}\nКод: ${path.join(PRIVATE, 'otp.txt')}\nБаза: ${database} (сохраняется после остановки)\nОстановка: Ctrl+C. Не публикуйте этот стенд через туннель.\n`);
     process.once('SIGINT', () => void close());
     process.once('SIGTERM', () => void close());
   } catch (error) {

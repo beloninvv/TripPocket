@@ -10,9 +10,11 @@ import { chromium } from 'playwright-core';
 
 async function main() {
   const root = fileURLToPath(new URL('../../', import.meta.url));
-  const local = path.join(root, '.local/phone-test');
-  const { origin, certificateUrl, email } = JSON.parse(await readFile(path.join(local, 'connection.json'), 'utf8'));
-  const ca = await readFile(path.join(local, 'tls/ca.pem'));
+  const bonjour = process.argv[2] === '--bonjour';
+  const base = path.join(root, '.local/phone-test');
+  const local = bonjour ? path.join(base, 'bonjour') : base;
+  const { origin, certificateUrl, email, host } = JSON.parse(await readFile(path.join(local, 'connection.json'), 'utf8'));
+  const ca = await readFile(path.join(base, 'tls/ca.pem'));
   const cert = new X509Certificate(await readFile(path.join(local, 'tls/server.pem')));
   const spki = createHash('sha256').update(cert.publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
 
@@ -30,7 +32,7 @@ async function main() {
     });
   }
 
-  assert.equal((await get(`${origin}/healthz`)).status, 200); // real CA/IP verification
+  assert.equal((await get(`${origin}/healthz`)).status, 200); // real CA and hostname verification
   assert.equal((await get(`${origin}/`, { Host: 'attacker.invalid' })).status, 403);
   assert.equal((await get(`${origin}/`, { Origin: 'https://attacker.invalid' })).status, 403);
   for (const name of ['/ca.key', '/server.key', '/otp.txt', '/.env', '/server/.env', '/.local/phone-test/tls/ca.key', '/readyz']) {
@@ -40,22 +42,36 @@ async function main() {
   assert.equal(login.headers['cross-origin-embedder-policy'], 'unsafe-none');
   const document = await get(`${origin}/`);
   assert.equal(document.headers['cross-origin-embedder-policy'], 'require-corp');
-  const downloaded = await fetch(`${certificateUrl}/TripPocket-iPhone-Test.cer`);
-  assert.equal(downloaded.status, 200);
-  const publicRoot = new X509Certificate(Buffer.from(await downloaded.arrayBuffer()));
-  assert.equal(publicRoot.fingerprint256, new X509Certificate(ca).fingerprint256);
-  assert.equal((await fetch(`${certificateUrl}/server.key`)).status, 404);
-  console.log('ok: real TLS verification, certificate download, host/origin policy and private-file denial');
+  if (bonjour) {
+    assert.equal(certificateUrl, null);
+    assert.equal(cert.checkHost(new URL(origin).hostname), new URL(origin).hostname);
+  } else {
+    const downloaded = await fetch(`${certificateUrl}/TripPocket-iPhone-Test.cer`);
+    assert.equal(downloaded.status, 200);
+    const publicRoot = new X509Certificate(Buffer.from(await downloaded.arrayBuffer()));
+    assert.equal(publicRoot.fingerprint256, new X509Certificate(ca).fingerprint256);
+    assert.equal((await fetch(`${certificateUrl}/server.key`)).status, 404);
+  }
+  console.log('ok: real TLS verification, host/origin policy and private-file denial');
 
   const browser = await chromium.launch({
     executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     headless: true,
     // This fresh test browser accepts only this leaf's public key; the OS trust store stays unchanged.
-    args: [`--ignore-certificate-errors-spki-list=${spki}`, '--no-sandbox'],
+    args: [`--ignore-certificate-errors-spki-list=${spki}`, '--no-sandbox',
+      ...(bonjour ? [`--host-resolver-rules=MAP ${new URL(origin).hostname} ${host}`] : [])],
   });
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ru-RU' });
     const page = await context.newPage();
+    if (bonjour) {
+      const session = await context.newCDPSession(page);
+      await session.send('WebAuthn.enable');
+      await session.send('WebAuthn.addVirtualAuthenticator', { options: {
+        protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
+        hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+      } });
+    }
     await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
     await page.locator('#email').fill(email);
     let previousOtp = '';
@@ -85,8 +101,27 @@ async function main() {
       }
       return false;
     }, undefined, { timeout: 90_000 });
+    if (bonjour) {
+      const pin = async () => {
+        await page.getByTestId('device-pin').fill('0123');
+        await page.getByTestId('submit-pin').click();
+      };
+      await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+      await page.getByText('Включить PIN', { exact: true }).click();
+      await pin();
+      await page.getByText('Повторите PIN').waitFor();
+      await pin();
+      await page.getByTestId('device-settings').click();
+      await pin();
+      await page.getByTestId('create-device-key').click();
+      await page.getByText('Отключить ключ доступа', { exact: true }).waitFor();
+      await page.getByText('Заблокировать', { exact: true }).click();
+      await page.getByTestId('device-unlock').click();
+      await page.getByRole('tab', { name: 'Журнал', exact: true }).waitFor();
+    }
     await context.setOffline(true);
     await page.reload({ waitUntil: 'domcontentloaded' });
+    if (bonjour) await page.getByTestId('device-unlock').click();
     await page.getByText('Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
     await context.setOffline(false);
     assert.equal(await page.evaluate(async () => (await fetch('/api/sign-out', {

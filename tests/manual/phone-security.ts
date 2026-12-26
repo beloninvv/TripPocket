@@ -2,7 +2,16 @@ import path from 'node:path';
 import { isIP } from 'node:net';
 
 export const PHONE_DATABASE = 'trippocket_test_phone';
+export const PASSKEY_DATABASE = 'trippocket_test_passkey';
 export const PHONE_EMAIL = 'iphone@trippocket.test';
+
+// Only an actual Bonjour computer label is valid in a local test certificate.
+export function bonjourName(label: string): string {
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) {
+    throw new Error('Invalid Bonjour computer name');
+  }
+  return label.toLowerCase() + '.local';
+}
 
 export function isPrivateIPv4(ip: string): boolean {
   if (isIP(ip) !== 4) return false;
@@ -21,14 +30,14 @@ export function isOnLan(remote: string | undefined, host: string, netmask: strin
   return (ipv4Number(ip) & mask) === (ipv4Number(host) & mask);
 }
 
-export function phoneDatabaseUrl(raw: string | undefined): string {
+export function phoneDatabaseUrl(raw: string | undefined, bonjour = false): string {
   if (!raw) throw new Error('Missing local server database URL');
   const url = new URL(raw);
   if (!['postgres:', 'postgresql:'].includes(url.protocol) ||
       !['localhost', '127.0.0.1'].includes(url.hostname)) {
     throw new Error('Phone tests require a loopback PostgreSQL URL');
   }
-  url.pathname = `/${PHONE_DATABASE}`;
+  url.pathname = '/' + (bonjour ? PASSKEY_DATABASE : PHONE_DATABASE);
   url.search = '';
   url.hash = '';
   return url.toString();
