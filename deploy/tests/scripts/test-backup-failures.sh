@@ -23,9 +23,17 @@ if [ "${DUMP_FAIL:-0}" = 1 ]; then exit 9; fi
 SH
 cat > "$TEMP/fixtures/psql" <<'SH'
 #!/bin/sh
-printf '1\n'
+case "$*" in
+  *schema_migrations*) echo 12 ;;
+  *'FROM "user"'*) echo 0 ;;
+  *) echo 1 ;;
+esac
 SH
-chmod 0755 "$TEMP/fixtures/pg_dump" "$TEMP/fixtures/psql"
+cat > "$TEMP/fixtures/pg_restore" <<'SH'
+#!/bin/sh
+cat
+SH
+chmod 0755 "$TEMP/fixtures/pg_dump" "$TEMP/fixtures/psql" "$TEMP/fixtures/pg_restore"
 cat > "$TEMP/test.env" <<'ENV'
 RESTIC_PASSWORD=disposable-backup-test-password
 RESTIC_REPOSITORY=/backup/repo
@@ -63,19 +71,43 @@ echo 'ok: failed dump publishes no snapshot and preserves the last good backup'
 run backup > "$TEMP/second.log" 2>&1
 test "$(run sh -c 'restic snapshots --json | jq "[.[].hostname] | unique | length"')" = 1
 echo 'ok: separate one-shot containers share a stable backup identity'
-run sh -c '
+run sh -ec '
   for day in 01 02 03; do
     printf old | restic backup --stdin --stdin-filename trippocket.dump \
       --host trippocket --tag trippocket-db-v1 --time "2025-01-$day 12:00:00" >/dev/null
   done
   printf foreign | restic backup --stdin --stdin-filename trippocket.dump \
-    --host other-app --tag unrelated >/dev/null
+    --host other-app --tag trippocket-db-v1 >/dev/null
+  printf foreign | restic backup --stdin --stdin-filename trippocket.dump \
+    --host trippocket --tag unrelated >/dev/null
+  printf foreign | restic backup --stdin --stdin-filename unrelated.dump \
+    --host trippocket --tag trippocket-db-v1 >/dev/null
 ' > "$TEMP/retention.log" 2>&1
+restore_marker() {
+  run env POSTGRES_ADMIN_PASSWORD=disposable-admin \
+    RESTORE_TARGET_DATABASE=trippocket_restore_selection \
+    RESTORE_CONFIRM=RESTORE_trippocket_restore_selection \
+    RESTORE_SNAPSHOT="$1" /usr/local/bin/restore-data.sh
+}
+old_id=$(run sh -c 'restic snapshots --host trippocket --json | jq -er "min_by(.time).id"')
+test "$(restore_marker "$old_id")" = old
+test "$(restore_marker "$(printf '%.8s' "$old_id")")" = old
+test "$(restore_marker latest)" = dump-marker
+wrong_host=$(run sh -ec 'restic snapshots --host other-app --json | jq -er ".[0].id"')
+wrong_tag=$(run sh -ec 'restic snapshots --tag unrelated --json | jq -er ".[0].id"')
+wrong_path=$(run sh -ec 'restic snapshots --path /unrelated.dump --json | jq -er ".[0].id"')
+for selector in "$wrong_host" "$wrong_tag" "$wrong_path" --help 0000000000000000000000000000000000000000000000000000000000000000; do
+  if restore_marker "$selector" > "$TEMP/rejected.out" 2> "$TEMP/rejected.log"; then
+    echo 'FAIL: restore accepted an invalid or unrelated snapshot' >&2; exit 1
+  fi
+  test ! -s "$TEMP/rejected.out"
+done
+echo 'ok: restore resolves older full and short IDs, scopes latest and rejects foreign or invalid IDs'
 run prune >> "$TEMP/retention.log" 2>&1
-test "$(run sh -c 'restic snapshots --host trippocket --tag trippocket-db-v1 --json | jq length')" = 1
+test "$(run sh -c 'restic snapshots --host trippocket --tag trippocket-db-v1 --path /trippocket.dump --json | jq length')" = 1
 test "$(run restic dump latest --host other-app /trippocket.dump)" = foreign
 echo 'ok: retention removes old app backups and leaves unrelated snapshots intact'
-run sh -c 'id=$(restic snapshots --host trippocket --tag trippocket-db-v1 --json | jq -er ".[0].id"); restic forget "$id" --prune >/dev/null'
+run sh -ec 'id=$(restic snapshots --host trippocket --tag trippocket-db-v1 --path /trippocket.dump --json | jq -er ".[0].id"); restic forget "$id" --prune >/dev/null'
 if run ops-check > "$TEMP/ops.log" 2>&1; then
   echo 'FAIL: fresh local state hid the missing repository backup' >&2; exit 1
 fi

@@ -420,6 +420,12 @@ RESTORE_CONFIRM="RESTORE_$TARGET" \
   ./scripts/restore-from-backup.sh --snapshot latest --start-api
 ```
 
+To recover an older version, replace `latest` with its full restic snapshot ID
+or a unique prefix of 8 to 64 lowercase hexadecimal characters. The restore job
+resolves the ID within the configured backup host, tag and `/trippocket.dump`
+path. Missing and ambiguous IDs stop the restore. If migrations have already
+run in a disposable target, use a fresh database name for the next attempt.
+
 Guards:
 
 * The default target family is `trippocket_restore_*` with a nonempty lowercase alphanumeric or underscore suffix, up to 63 characters in total.

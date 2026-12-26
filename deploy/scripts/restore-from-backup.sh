@@ -12,7 +12,7 @@
 # Usage:
 #   RESTORE_TARGET_DATABASE=trippocket_restore_20261204 \
 #   RESTORE_CONFIRM=RESTORE_trippocket_restore_20261204 \
-#     deploy/scripts/restore-from-backup.sh [--snapshot latest] [--start-api]
+#     deploy/scripts/restore-from-backup.sh [--snapshot latest|ID] [--start-api]
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -47,6 +47,16 @@ while [ $# -gt 0 ]; do
     * ) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+
+# Fail before creating a database or running migrations for an invalid selector.
+if [ "$SNAPSHOT" != latest ]; then
+  case "$SNAPSHOT" in
+    *[!0-9a-f]*) echo "invalid snapshot ID" >&2; exit 2 ;;
+  esac
+  if [ "${#SNAPSHOT}" -lt 8 ] || [ "${#SNAPSHOT}" -gt 64 ]; then
+    echo "snapshot ID must have 8 to 64 lowercase hex characters" >&2; exit 2
+  fi
+fi
 
 if [ -z "$TARGET" ]; then
   echo "RESTORE_TARGET_DATABASE or --target is required" >&2

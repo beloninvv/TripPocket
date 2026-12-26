@@ -58,13 +58,22 @@ fi
 
 snapshot="${RESTORE_SNAPSHOT:-latest}"
 dump_path="/trippocket.dump"
-# Resolve an explicit immutable snapshot inside this application's namespace.
-# An unrelated dataset in a shared repository must never become our "latest".
-snapshot_id="$(restic snapshots "$snapshot" --host "$RESTIC_BACKUP_HOST" \
-  --tag "$RESTIC_BACKUP_TAG" --path "$dump_path" --latest 1 --json \
-  | jq -er 'if length == 1 then .[0].id else error("No matching backup") end')"
+# restic rejects an explicit ID together with host, tag or path filters.
+# Resolve the ID within our filtered list, including older snapshots by request.
+limit=()
+if [[ "$snapshot" == latest ]]; then
+  limit=(--latest 1)
+elif [[ ! "$snapshot" =~ ^[0-9a-f]{8,64}$ ]]; then
+  echo 'expected latest or a snapshot ID of 8 to 64 lowercase hex characters' >&2
+  exit 2
+fi
+snapshot_id="$(restic snapshots --host "$RESTIC_BACKUP_HOST" \
+  --tag "$RESTIC_BACKUP_TAG" --path "$dump_path" "${limit[@]}" --json \
+  | jq -er --arg selector "$snapshot" '
+      map(select($selector == "latest" or (.id | startswith($selector))))
+      | if length == 1 then .[0].id else error("No unique matching backup") end')"
 
-echo "restoring snapshot $snapshot ($dump_path) into $RESTORE_TARGET_DATABASE" >&2
+echo "restoring snapshot $snapshot_id ($dump_path) into $RESTORE_TARGET_DATABASE" >&2
 # restic dump fails closed if the snapshot does not contain the expected file.
 # The stream is decrypted in memory and piped into pg_restore. No plaintext
 # dump file is created on the host or a mounted volume.

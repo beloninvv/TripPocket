@@ -263,9 +263,11 @@ export COMPOSE_ENV_FILE="$STACK_ENV"
 export COMPOSE_FILE="$COMPOSE_FILE"
 export COMPOSE_EXTRA_FILE="$TEST_OVERRIDE"
 export COMPOSE_PROJECT_NAME="$PROJECT"
+snapshot_id=$(dc --profile maintenance run --rm --no-deps -T backup sh -ec \
+  'restic snapshots --json | jq -er "if length == 1 then .[0].short_id else error end"')
 RESTORE_TARGET_DATABASE="$TARGET" \
 RESTORE_CONFIRM="RESTORE_$TARGET" \
-  "$DEPLOY_DIR/scripts/restore-from-backup.sh" --start-api
+  "$DEPLOY_DIR/scripts/restore-from-backup.sh" --snapshot "$snapshot_id" --start-api
 
 assert_eq "$(psql_admin "$TARGET" -tAc "SELECT note FROM transactions WHERE id = 'transaction-deploy-test'")" "deploy-test-marker" "business row restored"
 assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM product_metrics_events')" "0" "usage excluded from backup"
