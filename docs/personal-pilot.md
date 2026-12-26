@@ -6,6 +6,8 @@
 **Тест** работает на Mac с одноразовыми базами `trippocket_test*`.
 Постоянный адрес для друзей потребует отдельного окружения с настоящей
 почтой. Подробности в [инструкции для пилота](pilot-https.md).
+Выбран домашний сервер. См. [бюджет на 2027 год](home-pilot-budget.md)
+и [отчёт о проверках защиты](security-review-2026-12-26.md).
 
 ## Когда переходить с Expo Go
 
@@ -196,12 +198,17 @@ HTML-отчёты и создать свежий зашифрованный сн
 - Из корня запустить `npm run typecheck`, `npm run test:sync`,
   `npm run test:security` и `npm run build:web:pilot`. В `server/` запустить
   `npm run typecheck`, `npm test` и `npm run build`. Проверить обе установки
-  зависимостей через `npm audit`. Набор защиты повторно запускает часть общих
-  тестов, охватывает вход, ограничения запросов, сессии, разделение кошельков,
-  PIN, статистику, содержимое PWA и шифрование серверного хранения.
+  зависимостей через `npm audit` и `npm audit signatures`. Набор защиты
+  повторно запускает часть общих тестов, охватывает вход, ограничения запросов,
+  сессии, разделение кошельков, PIN, ключ доступа, статистику, содержимое PWA
+  и шифрование серверного хранения.
 - В одноразовом PostgreSQL последовательно выполнить серверный
   `npm run test:integration`, затем из корня `npm run test:sync:e2e`,
-  `npm run test:web:e2e` и `PWA_BROWSER=webkit npm run test:web:e2e`.
+  `npm run test:web:e2e`, `PWA_WEBAUTHN=1 npm run test:web:e2e`
+  и `PWA_BROWSER=webkit npm run test:web:e2e`. Если совместимого WebKit
+  ещё нет, из корня выполнить `node_modules/.bin/playwright-core install webkit`.
+  Режим WebAuthn включает виртуальный аутентификатор Chrome на localhost
+  без ключей пользователя.
   Для матрицы размеров задать `PWA_RESPONSIVE=1` отдельно для каждого браузера.
   Проверить, что тесты с PostgreSQL действительно выполнились без пропусков.
 - Запустить `bash deploy/tests/scripts/run-all.sh` и

@@ -4,7 +4,8 @@
  * It serves the production `dist-web-pilot/` export and proxies `/api/*` to a
  * real Fastify app backed by the disposable `trippocket_test` database. The
  * pages run in local Chrome by default. PWA_BROWSER=webkit selects a local
- * Playwright WebKit installation with a fresh temporary profile.
+ * Playwright WebKit installation with a fresh temporary profile. Set
+ * PWA_WEBAUTHN=1 for Chrome's virtual platform authenticator on localhost.
  *
  * Run `npm run build:web:pilot` first, then `npm run test:web:e2e`.
  */
@@ -42,10 +43,12 @@ process.loadEnvFile(path.join(process.cwd(), 'server/.env'));
 
 const STATIC_PORT = 8787;
 const API_PORT = 8788;
-const STATIC_ORIGIN = `http://127.0.0.1:${STATIC_PORT}`;
+const useDeviceKey = process.env.PWA_WEBAUTHN === '1';
+const STATIC_ORIGIN = `http://${useDeviceKey ? 'localhost' : '127.0.0.1'}:${STATIC_PORT}`;
 const DIST = path.join(process.cwd(), 'dist-web-pilot');
 const useWebKit = process.env.PWA_BROWSER === 'webkit';
-const ARTIFACTS = path.join(process.cwd(), 'artifacts', useWebKit ? 'pwa-webkit' : 'pwa-smoke');
+assert.ok(!useDeviceKey || !useWebKit, 'The virtual WebAuthn fixture requires Chrome');
+const ARTIFACTS = path.join(process.cwd(), 'artifacts', useDeviceKey ? 'pwa-passkey' : useWebKit ? 'pwa-webkit' : 'pwa-smoke');
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 // Exercise the exact production CSP, not a more permissive test-only policy.
 let securityPolicies: { login: string; app: string };
@@ -379,6 +382,16 @@ async function main(): Promise<void> {
       context = await browser.newContext(options);
     }
     const page = await context.newPage();
+    const cdp = useDeviceKey ? await context.newCDPSession(page) : null;
+    let authenticatorId = '';
+    if (cdp) {
+      await cdp.send('WebAuthn.enable');
+      const virtual = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
+        protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
+        hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+      } });
+      authenticatorId = virtual.authenticatorId;
+    }
     // Install before the production transport captures its fetch function.
     await page.addInitScript(() => {
       const original = window.fetch.bind(window);
@@ -815,7 +828,7 @@ async function main(): Promise<void> {
     await page.getByTestId('metrics-details').click();
 
     console.log('3a. checking manual sync after a previous success');
-    await page.getByText('Сервер · 127.0.0.1:8787', { exact: true }).waitFor();
+    await page.getByText('Сервер · ' + new URL(STATIC_ORIGIN).host, { exact: true }).waitFor();
     await context.setOffline(true);
     await page.getByText('Синхронизировать', { exact: true }).click();
     await page.getByText('Нет связи. Изменения сохранены на устройстве.', { exact: true }).waitFor();
@@ -967,6 +980,29 @@ async function main(): Promise<void> {
     await page.getByText('Повторите PIN').waitFor();
     await enterPin('0123');
     await page.getByText('Заблокировать', { exact: true }).waitFor();
+    if (cdp) {
+      console.log('3f. registering, disconnecting and registering a new virtual platform passkey');
+      const settings = page.getByTestId('device-settings');
+      const connected = settings.filter({ hasText: 'Отключить ключ доступа' });
+      await settings.click();
+      await enterPin('7654');
+      await page.getByText('Неверный PIN.').waitFor();
+      assert.equal(await page.getByTestId('create-device-key').count(), 0);
+      await enterPin('0123');
+      await page.getByTestId('create-device-key').click();
+      await connected.waitFor();
+      await connected.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: path.join(ARTIFACTS, 'passkey-settings.png'), animations: 'disabled' });
+      await connected.click();
+      await enterPin('0123');
+      await settings.filter({ hasText: 'Подключить ключ доступа' }).click();
+      await enterPin('0123');
+      await page.getByTestId('create-device-key').click();
+      await connected.waitFor();
+    } else {
+      await page.getByTestId('device-needs-domain').waitFor();
+      assert.equal(await page.getByTestId('device-settings').count(), 0);
+    }
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
     assert.equal(await page.evaluate(() => document.body.style.opacity), '0');
     await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
@@ -985,8 +1021,25 @@ async function main(): Promise<void> {
     });
     await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
     await page.getByText('Введите PIN').waitFor();
+    if (cdp) await page.getByTestId('device-unlock').waitFor();
+    else assert.equal(await page.getByTestId('device-unlock').count(), 0);
     await page.screenshot({ path: path.join(ARTIFACTS, 'pin-lock.png') });
     assert.equal(await tab(page, 'Журнал').count(), 0);
+    if (cdp) {
+      console.log('3g. dismissing a pending platform request when the app is backgrounded');
+      await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: false });
+      await page.getByTestId('device-unlock').click();
+      await page.locator('[data-testid="device-unlock"][aria-disabled="true"]').waitFor();
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event('pagehide'));
+        window.dispatchEvent(new Event('pageshow'));
+      });
+      await page.getByTestId('device-pin').waitFor();
+      await page.waitForFunction(() => document.body.style.opacity === '' &&
+        !document.querySelector('[data-testid="device-pin"]')?.hasAttribute('disabled'));
+      await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true });
+      assert.equal(await tab(page, 'Журнал').count(), 0);
+    }
     await enterPin('1111');
     await page.getByText('Неверный PIN.').waitFor();
     await enterPin('0123');
@@ -994,7 +1047,8 @@ async function main(): Promise<void> {
     await page.getByText('Browser smoke').waitFor();
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText('Введите PIN').waitFor();
-    await enterPin('0123');
+    if (cdp) await page.getByTestId('device-unlock').click();
+    else await enterPin('0123');
     await tab(page, 'Добавить').waitFor();
     console.log('4. writing offline, reloading offline, then pushing online');
     assert.equal(manualCount(await eventCounts()), manualCount(counts), 'import and edits do not count as activity');
@@ -1003,7 +1057,8 @@ async function main(): Promise<void> {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText('Введите PIN').waitFor();
     assert.equal(await tab(page, 'Журнал').count(), 0);
-    await enterPin('0123');
+    if (cdp) await page.getByTestId('device-unlock').click();
+    else await enterPin('0123');
     await page.getByText('Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
     await tab(page, 'Журнал').click();
     await page.getByText('Offline smoke').waitFor({ timeout: 30_000 });
@@ -1040,9 +1095,12 @@ async function main(): Promise<void> {
     await page.getByText('Выйти', { exact: true }).click();
     await page.waitForURL('**/login/**');
     await login(page, mailer, emailA, true);
+    if (cdp) await page.getByTestId('device-unlock').waitFor();
     await page.getByText('Забыл PIN', { exact: true }).click();
     await page.waitForURL('**/login/?reason=pin');
     await login(page, mailer, emailA);
+    assert.ok(await page.evaluate(owner =>
+      localStorage.getItem('trippocket.pin.v1.' + owner) === null, me.user.id), 'Fresh owner OTP removes the local binding');
     await tab(page, 'Журнал').click();
     await page.getByText('Offline smoke').waitFor();
     await page.getByRole('button', { name: 'Настройки', exact: true }).click();

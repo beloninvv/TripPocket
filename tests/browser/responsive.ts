@@ -72,7 +72,9 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
           if (!item.clientWidth || item.scrollWidth <= item.clientWidth + 2) continue;
           problems.push((item.className || item.tagName) + ' overflows by ' + (item.scrollWidth - item.clientWidth));
         }
-        if (root.matches('.tp-entry,.tp-journal,.report,.tp-trips,.tp-funds') || location.pathname === '/settings') {
+        if (root.matches('[data-testid="wallet-locked"]')) {
+          if (document.querySelector('.tp-dock')) problems.push('dock visible while locked');
+        } else if (root.matches('.tp-entry,.tp-journal,.report,.tp-trips,.tp-funds') || location.pathname === '/settings') {
           const tabs = document.querySelectorAll<HTMLElement>('.tp-dock button');
           if (tabs.length !== 5) problems.push('missing tabs');
           for (const item of tabs) {
@@ -284,6 +286,30 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await visible('This device').waitFor();
   await visible('Enable PIN').tap();
   await check('en-security', page.getByTestId('device-pin'), 'action');
+  const submitPin = async () => {
+    await page.getByTestId('device-pin').fill('0123');
+    await page.getByTestId('submit-pin').tap();
+  };
+  await submitPin();
+  await visible('Confirm PIN').waitFor();
+  await submitPin();
+  if (process.env.PWA_WEBAUTHN === '1') {
+    await check('en-passkey-settings', page.getByTestId('device-settings'), 'action');
+    await page.getByTestId('device-settings').tap();
+    await submitPin();
+    await check('en-passkey-create', page.getByTestId('create-device-key'), 'action');
+    await page.getByTestId('create-device-key').tap();
+    await visible('Disconnect passkey').waitFor();
+  } else {
+    await page.getByTestId('device-needs-domain').waitFor();
+  }
+  await visible('Lock now').tap();
+  await check('en-locked', page.getByTestId('device-pin'), 'action');
+  if (process.env.PWA_WEBAUTHN === '1') {
+    await check('en-unlock', page.getByTestId('device-unlock'), 'action');
+    await page.getByTestId('device-unlock').tap();
+  } else await submitPin();
+  await page.getByRole('tab', { name: 'Journal', exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log('Responsive suite passed, ' + captures + ' screenshots in ' + directory);
 }

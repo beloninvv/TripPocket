@@ -13,6 +13,18 @@
     "enable": "Enable PIN",
     "lock": "Lock now",
     "disable": "Disable PIN",
+    "deviceEnable": "Connect passkey",
+    "deviceUnavailable": "Device verification is unavailable. Use your PIN.",
+    "deviceDisable": "Disconnect passkey",
+    "deviceHint": "Use Face ID, Touch ID or your device passcode on iPhone, or fingerprint or screen lock on Android. Your PIN still works.",
+    "deviceSetup": "Create a passkey for this wallet. Your system may save it in a password manager. Signing in to your account still requires an email code.",
+    "createKey": "Create passkey",
+    "authorize": "Confirm your PIN",
+    "useDevice": "Unlock with passkey",
+    "deviceFallback": "Could not verify. Try again or enter your PIN.",
+    "deviceSetupFailed": "Passkey not connected. Try again or keep using your PIN.",
+    "revokeHint": "This passkey will no longer open this wallet on this device. You can remove it from your password manager separately.",
+    "domain": "Face ID and other device unlock methods require an HTTPS site with a domain name. Use your PIN here.",
     "new": "Choose a 4-digit PIN",
     "confirm": "Confirm PIN",
     "enter": "Enter PIN",
@@ -23,7 +35,7 @@
     "next": "Continue",
     "unlock": "Unlock wallet",
     "forgot": "Forgot PIN",
-    "resetConfirm": "Reset PIN on this device? Connect to the network and sign in to the same account with a new email code. Local records will be kept."
+    "resetConfirm": "Reset the PIN and disconnect the passkey on this device? Connect to the network and sign in to the same account with a new email code. Local records will be kept."
   },
   "tabs": {
     "add": "Add",

@@ -12,7 +12,7 @@ const groups = [
     'sync-guard', 'test-database-guard', 'turnstile',
   ].map(name => 'tests/unit/' + name + '.test.ts')],
   ['.', 'Offline accounts, identity, PIN and private pilot data', [
-    'account', 'accountGuard', 'auth-api', 'device-pin', 'productActivity',
+    'account', 'accountGuard', 'auth-api', 'device-pin', 'device-key', 'productActivity',
   ].map(name => 'tests/client-sync/' + name + '.test.ts')],
   ['.', 'LAN test scope and release privacy', [
     'tests/manual/phone-security.test.ts', 'tests/release/web-artifacts.test.mjs',
