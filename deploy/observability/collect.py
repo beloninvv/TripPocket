@@ -11,8 +11,10 @@ import time
 OUT = Path('/var/lib/home-observability')
 STATUS = Path('/var/lib/home-server-monitor/status.json')
 BACKUP = Path('/var/lib/docker/volumes/trippocket-stage_backup_state/_data/last-success-epoch')
+PILOT_BACKUP = Path('/var/lib/docker/volumes/trippocket-pilot_backup_state/_data/last-success-epoch')
 BASE = Path('/opt/trippocket-stage/deploy')
 CHECKS = 'disk ram time filter docker postgres api caddy https tls dbtls timer backup'.split()
+PILOT_CHECKS = 'pilot_postgres pilot_api pilot_caddy pilot_timers pilot_backup pilot_ops'.split()
 
 
 def read_checks(now):
@@ -20,7 +22,10 @@ def read_checks(now):
         state = json.loads(STATUS.read_text())
         if not 0 <= now - int(state['checked']) < 900:
             return {}
-        return {key: int(state['checks'][key] is True) for key in CHECKS}
+        checks = {key: int(state['checks'][key] is True) for key in CHECKS}
+        checks.update({key: int(state['checks'][key] is True) for key in PILOT_CHECKS
+                       if key in state['checks']})
+        return checks
     except (OSError, KeyError, ValueError, TypeError):
         return {}
 
@@ -49,12 +54,14 @@ def collect(now):
                 cpu_idle_ticks_total=cpu[3]+cpu[4], memory_bytes=memory['MemTotal'],
                 available_memory_bytes=memory['MemAvailable'], disk_bytes=disk.total,
                 free_disk_bytes=disk.free, monitor_fresh=int(bool(checks)), https_up=0)
-    try:
-        stamp = int(BACKUP.read_text())
-        if 0 < stamp <= now:
-            data['backup_timestamp_seconds'] = stamp
-    except (OSError, ValueError):
-        pass
+    for metric, file in (('backup_timestamp_seconds', BACKUP),
+                         ('pilot_backup_timestamp_seconds', PILOT_BACKUP)):
+        try:
+            stamp = int(file.read_text())
+            if 0 < stamp <= now:
+                data[metric] = stamp
+        except (OSError, ValueError):
+            pass
     try:
         expiry, delay = probe()
         data.update(tls_expiry_seconds=expiry, https_duration_seconds=delay, https_up=1)

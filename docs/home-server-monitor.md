@@ -102,12 +102,60 @@ Kuma проверяет /api, /postgres, /https, /ubuntu и /backup каждую
 ответы `http://172.31.58.4:9100/https` и остальных проб Kuma с текущим
 значением `timestamp(up{job="home"})`. Не удалять историю мониторинга.
 
+## Закрытый пилот
+
+Для [пилота](pilot-https.md#регулярные-копии-до-публикации) проверять отдельно
+проект Compose `trippocket-pilot`. Доступ к Windows и публикация сайта для этих
+проверок не требуются. Копии создаёт Ubuntu, в том числе при выключенном Mac.
+
+| Показатель в Grafana | Что проверяет Ubuntu |
+| --- | --- |
+| Пилот · API | Статус контейнера и внутренний ответ `/readyz` |
+| Пилот · База | Готовность PostgreSQL |
+| Пилот · Вход | Статус Caddy и `/healthz` через локальный порт 8080 |
+| Пилот · Расписание | Автозапуск и активность трёх таймеров, результат очистки и проверки целостности за последние 8 суток. На первый запуск также отводится 8 суток |
+| Пилот · Архив | Результат выгрузки за 36 часов и успешная проверка не старше 2 часов. Сама проверка читает последний подходящий снимок из restic каждый час |
+| Пилот · Возраст копии | Часы с окончания последней успешной выгрузки из Ubuntu |
+
+Установка на уже работающем HomeServer выполняется от root. Проверить, что
+образы и расположение томов совпадают с Compose. Установить `monitor.py` из
+`deploy/monitor` в `/usr/local/lib/home-server`. Из `deploy/observability` обновить
+`collect.py`, `serve.py`, `kuma.cjs` и `dashboards/home.json` в соответствующих
+каталогах `/opt/home-observability`. Сохранить владельца root и права 0644.
+Файл включения создаётся однократно, его дата нужна до первого успешного
+запуска очистки. Применить настройки и проверить результаты.
+
+```bash
+cd /opt/home-observability
+test -e /etc/home-server/pilot-enabled || install -m 600 /dev/null /etc/home-server/pilot-enabled
+systemctl start home-server-monitor.service
+systemctl start home-observability.service
+docker compose up -d --no-deps --force-recreate --pull never samples
+curl -fsS http://172.31.58.4:9100/pilot-status
+docker compose exec -T kuma node -e "$(cat kuma.cjs)" -- --pilot < /etc/home-observability/kuma
+```
+
+Kuma раз в минуту проверяет `/pilot` и `/pilot-backup`. Отсутствие свежей
+выборки приводит к HTTP 503. Внутренний `/pilot-status` передаёт Mac только
+два логических признака. Команда для Kuma добавляет только отсутствующие
+проверки. Для установки без пилота пропустить флаг `--pilot` и маркеры.
+Внешний HTTPS, получение письма и синхронизацию с телефона проверять отдельно.
+
+Если не прошла проверка архива, сопоставить результат
+`systemctl list-timers 'trippocket-*'` и журнал
+`journalctl -u trippocket-backup -u trippocket-ops-check -u trippocket-prune-backups`.
+Проверить место на диске и квоту хранилища. После устранения причины повторить
+неудавшуюся операцию, затем `systemctl start trippocket-ops-check.service`.
+Не менять метки времени вручную. Полное восстановление проверять на отдельной
+пустой базе по [инструкции](pilot-https.md).
+
 ## Доступ и сопровождение
 
 - Для отдельной системной учётной записи homepanels без оболочки к концу
   /etc/ssh/sshd_config добавлен Include /etc/ssh/home-observability.conf.
   [Условия доступа](../deploy/observability/sshd-panels.conf) разрешают только
-  три конечных адреса. Ограничения продублированы у открытого ключа
+  три адреса панелей и внутренний сборщик `172.31.58.4:9100` для пилота.
+  Ограничения продублированы у открытого ключа
   /etc/home-observability-panels.pub через restrict,port-forwarding и permitopen.
   MaxSessions 0 запрещает shell, exec и SFTP. Проверять изменения через sshd -t
   и sshd -T -C перед reload. Политика serveradmin осталась прежней.
@@ -118,10 +166,22 @@ Kuma проверяет /api, /postgres, /https, /ubuntu и /backup каждую
   `docker compose exec -T kuma node -e "$(cat kuma.cjs)" -- --setup < /etc/home-observability/kuma`
   в оболочке root. При повторном запуске убрать `--setup`. Новые мониторы добавятся
   по отсутствующим адресам. После обновления Kuma перепроверить совместимость Socket.IO.
-- В macOS LaunchAgent local.homeserver.watch раз в пять минут запускает
-  ~/Applications/HomeServer Watch.app. [AppleScript](../deploy/observability/watch.applescript)
-  вызывает [watch.py](../deploy/observability/watch.py) из каталога HomeServer
-  в Application Support. Там же лежат panels.py, open.command, ssh_config,
+- Для пилота в списке параметров ключа добавить ровно
+  `permitopen="172.31.58.4:9100"`. Сохранить прежние ограничения и сам ключ.
+  На Mac проверка выполняет короткое подключение `ssh -W` по профилю
+  `home-panels`. Дополнительного слушающего порта на Mac нет.
+  После проверки доступа создать пустой файл `pilot-enabled` в каталоге
+  `~/Library/Application Support/HomeServer` на Mac.
+- В macOS действующий LaunchAgent `local.homeserver.watch` раз в пять минут
+  запускает [watch.py](../deploy/observability/watch.py) напрямую. В массиве
+  `ProgramArguments` пять элементов — `/opt/homebrew/bin/python3`, `-I`, `-B`,
+  абсолютный путь к `watch.py` и `--background`. Интервал 300 секунд.
+  Сохранить прежний Label и перечитать существующее задание после изменения.
+  Приложение `~/Applications/HomeServer Watch.app` запускается только при
+  смене состояния или недоставленном уведомлении. Если появится окно AppleScript,
+  сбор показателей продолжится. [Приложение](../deploy/observability/watch.applescript)
+  читает последнюю сводку через тот же скрипт. В каталоге HomeServer
+  в Application Support также лежат panels.py, open.command, ssh_config,
   ключ panels, known_hosts, stage-ca.pem и результат watch.json.
   В любой сети с Mac проверяются три панели через SSH и возраст локальной
   копии до 72 часов. При недоступном туннеле формируется одно предупреждение

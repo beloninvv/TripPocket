@@ -10,6 +10,9 @@ def render(sample, path, now):
     if not 0 <= now - data['sample_timestamp_seconds'] < 105:
         return 503, 'stale'
     checks = sample['checks']
+    def recent(key):
+        return key in data and 0 <= now - data[key] <= 36 * 3600
+
     if path == '/metrics':
         lines = [f'home_{k} {v}' for k, v in data.items()]
         lines += [f'home_check{{name="{k}"}} {v}' for k, v in checks.items()]
@@ -19,9 +22,19 @@ def render(sample, path, now):
         '/api': checks.get('api'),
         '/postgres': checks.get('postgres'),
         '/https': data['https_up'],
-        '/backup': checks.get('backup') and checks.get('timer') and
-                   0 <= now - data.get('backup_timestamp_seconds', 0) <= 36 * 3600,
+        '/backup': checks.get('backup') and checks.get('timer') and recent('backup_timestamp_seconds'),
+        '/pilot': all(checks.get(k) for k in ('pilot_api', 'pilot_postgres', 'pilot_caddy')),
+        '/pilot-backup': all(checks.get(k) for k in ('pilot_backup', 'pilot_timers', 'pilot_ops'))
+                         and recent('pilot_backup_timestamp_seconds'),
     }
+    if path == '/pilot-status':
+        # Two bits for the Mac watcher. No logs, credentials or application data.
+        if not data.get('monitor_fresh') or not all(
+                name in checks for name in ('pilot_api', 'pilot_postgres', 'pilot_caddy',
+                                             'pilot_backup', 'pilot_timers', 'pilot_ops')):
+            return 503, 'missing'
+        return 200, json.dumps({'pilot': bool(targets['/pilot']),
+                                'pilot_backup': bool(targets['/pilot-backup'])})
     if path not in targets:
         return 404, 'unknown'
     return (200, 'ok') if targets[path] else (503, 'failed')

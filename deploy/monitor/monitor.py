@@ -15,6 +15,9 @@ DEPLOY = Path('/opt/trippocket-stage/deploy')
 STATE = Path('/var/lib/home-server-monitor/status.json')
 CONFIG = Path('/etc/home-server/telegram.json')
 TRACKER = Path('/etc/home-server/heartbeat')
+PILOT = Path('/etc/home-server/pilot-enabled')
+PILOT_STATE = Path('/var/lib/docker/volumes/trippocket-pilot_backup_state/_data')
+PILOT_VERIFIED = Path('/var/lib/trippocket-ops-check/success')
 WARNINGS = {'tls', 'dbtls'}
 ORIGIN = '192.168.1.245:8443'
 COMPOSE = ['docker', 'compose', '--env-file', 'compose.env', '-f', 'compose.yaml',
@@ -33,24 +36,67 @@ LABELS = {
     'dbtls': 'Проверь TLS PostgreSQL, до окончания может оставаться менее 30 дней',
     'timer': 'Таймер копирования выключен или запуск завершился ошибкой',
     'backup': 'Проверь снимок restic, БД и диск копий. Допустимый возраст снимка 36 ч',
+    'pilot_postgres': 'Пилот · PostgreSQL не готов',
+    'pilot_api': 'Пилот · API не готов',
+    'pilot_caddy': 'Пилот · локальный вход через Caddy недоступен',
+    'pilot_timers': 'Пилот · проверь расписание и еженедельную проверку архива',
+    'pilot_backup': 'Пилот · сбой копирования или нет свежей копии за 36 ч',
+    'pilot_ops': 'Пилот · проверка сервера и архива не прошла или старше 2 ч',
 }
 
 
-def run(*cmd, timeout=6):
-    result = subprocess.run(cmd, cwd=DEPLOY, stdin=subprocess.DEVNULL,
+def run(*cmd, timeout=6, cwd=DEPLOY):
+    result = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL,
                             capture_output=True, timeout=timeout, check=True, text=True)
     return result.stdout.strip()
 
 
-def healthy(name):
+def healthy(name, *, pilot=False):
+    container = ('trippocket-pilot-' if pilot else 'trippocket-stage-') + name + '-1'
     value = run('docker', 'inspect', '--format', '{{.State.Health.Status}}',
-                'trippocket-stage-' + name + '-1')
+                container, cwd='/')
     if value != 'healthy':
         return False
     if name == 'api':
-        run(*COMPOSE, 'exec', '-T', 'api', 'node', '-e',
-            "fetch('http://127.0.0.1:8787/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))")
+        run('docker', 'exec', container, 'node', '-e',
+            "fetch('http://127.0.0.1:8787/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+            cwd='/')
+    if pilot and name == 'caddy':
+        body = run('curl', '--noproxy', '*', '--fail', '--silent', '--max-time', '5',
+                   'http://127.0.0.1:8080/healthz', cwd='/')
+        return json.loads(body).get('status') == 'ok'
     return True
+
+
+def job_ok(name):
+    # Missing oneshot units can still report a default Result=success.
+    props = run('systemctl', 'show', '-p', 'LoadState', '-p', 'Result',
+                'trippocket-' + name + '.service', cwd='/')
+    return set(props.splitlines()) == {'LoadState=loaded', 'Result=success'}
+
+
+def pilot_timers(now):
+    for name in ('backup', 'prune-backups', 'ops-check'):
+        timer = 'trippocket-' + name + '.timer'
+        if (run('systemctl', 'is-enabled', timer, cwd='/') != 'enabled' or
+                run('systemctl', 'is-active', timer, cwd='/') != 'active'):
+            return False
+    # Allow the first weekly run to come due, even across a reboot.
+    prune = PILOT_STATE / 'last-prune'
+    last = (prune if prune.exists() else PILOT).stat().st_mtime
+    return job_ok('prune-backups') and 0 <= now - int(last) <= 8 * 86400
+
+
+def pilot_backup(now):
+    # Local upload success and the hourly remote verification are independent.
+    stamp = int((PILOT_STATE / 'last-success-epoch').read_text())
+    return (0 < stamp <= now and now - stamp <= 36 * 3600 and
+            not (PILOT_STATE / 'last-failure').exists() and job_ok('backup'))
+
+
+def pilot_ops(now):
+    return (job_ok('ops-check') and
+            0 <= now - int(PILOT_VERIFIED.stat().st_mtime) <= 2 * 3600)
 
 
 def cert(path, days):
@@ -82,7 +128,7 @@ def checks(state, now, force=False):
     def check(key, fn):
         try:
             results[key] = bool(fn())
-        except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError):
+        except (OSError, ValueError, KeyError, IndexError, AttributeError, TypeError, subprocess.SubprocessError):
             results[key] = False
 
     check('disk', lambda: shutil.disk_usage('/').free >= 5 * 1024**3)
@@ -106,6 +152,13 @@ def checks(state, now, force=False):
         state['backup_checked'] = now
     else:
         results['backup'] = True
+    # An explicit opt-in survives a missing deployment or a deleted timer.
+    if PILOT.is_file():
+        for name in ('postgres', 'api', 'caddy'):
+            check('pilot_' + name, lambda: healthy(name, pilot=True))
+        check('pilot_timers', lambda: pilot_timers(now))
+        check('pilot_backup', lambda: pilot_backup(now))
+        check('pilot_ops', lambda: pilot_ops(now))
     return results
 
 

@@ -18,6 +18,9 @@ TITLE = {
     'pwa': 'TripPocket по HTTPS', 'grafana': 'Grafana', 'kuma': 'Uptime Kuma',
     'analytics': 'TripPocket Analytics', 'tunnel': 'Соединение с HomeServer',
     'backup': 'Копия на Mac старше 72 ч или недоступна',
+    'pilot_monitor': 'Проверка пилота недоступна',
+    'pilot': 'TripPocket · сервисы пилота',
+    'pilot_backup': 'Пилот · копия в Яндексе или её проверка',
 }
 
 
@@ -52,6 +55,11 @@ def fresh(path, now):
         return False
 
 
+def message_for(active):
+    return ('Проверьте · ' + ', '.join(TITLE[key] for key in active)
+            if active else 'Все локальные проверки снова проходят')
+
+
 def advance(old, checks):
     # A skipped probe is neither a failure nor proof of recovery.
     misses = {}
@@ -62,11 +70,33 @@ def advance(old, checks):
         misses[key] = count
     active = sorted(key for key, count in misses.items() if count == 2)
     previous = set(old.get('active', []))
-    text = ''
-    if set(active) != previous:
-        text = ('Проверьте · ' + ', '.join(TITLE[key] for key in active)
-                if active else 'Все локальные проверки снова проходят')
+    text = message_for(active) if set(active) != previous else ''
     return {'active': active, 'misses': misses}, text
+
+
+def pilot_checks(connected):
+    results = dict.fromkeys(('pilot_monitor', 'pilot', 'pilot_backup'))
+    if not connected:
+        return results
+    results['pilot_monitor'] = False
+    # A short, host-key-pinned stdio connection. No listening port, privileged
+    # shell, Grafana login or Yandex credentials are needed on the Mac.
+    raw = panels.run('/usr/bin/ssh', '-F', BASE / 'ssh_config', '-S', 'none', '-T',
+                     '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                     '-o', 'ControlMaster=no', '-o', 'ClearAllForwardings=yes',
+                     '-W', '172.31.58.4:9100', 'home-panels', timeout=12,
+                     data=b'GET /pilot-status HTTP/1.0\r\nHost: samples\r\nConnection: close\r\n\r\n')
+    header, _, body = (raw or b'').partition(b'\r\n\r\n')
+    if not header.startswith((b'HTTP/1.0 200 ', b'HTTP/1.1 200 ')):
+        return results
+    try:
+        status = json.loads(body)
+    except ValueError:
+        return results
+    if (isinstance(status, dict) and set(status) == {'pilot', 'pilot_backup'}
+            and all(isinstance(v, bool) for v in status.values())):
+        results.update(status, pilot_monitor=True)
+    return results
 
 
 def collect_checks(now):
@@ -80,38 +110,55 @@ def collect_checks(now):
         'tunnel': connected, 'pwa': local_https(), 'backup': fresh(BACKUP, now),
         **{name: (ok is True if connected else None) for name, ok in results.items()},
     }
+    if (BASE / 'pilot-enabled').is_file():
+        checks.update(pilot_checks(connected))
     return checks, action
 
 
-def main():
+def main(background=False):
     os.umask(0o077)
-    # One-shot manual rehearsal. Keep synthetic failures out of watch.json.
-    try:
-        (BASE / 'test-notification.once').unlink()
-    except FileNotFoundError:
-        pass
-    else:
-        state, _ = advance({}, {'pwa': False})
-        _, message = advance(state, {'pwa': False})
-        print('Тест · ' + message + '. Сбой смоделирован.')
-        return
     now = int(time.time())
     status = BASE / 'watch.json'
+    pending = BASE / 'notification.pending'
     try:
         old = json.loads(status.read_text())
     except (OSError, ValueError):
         old = {}
     if not isinstance(old, dict) or not isinstance(old.get('misses', {}), dict):
         old = {}
+    if not background:
+        # The existing signed applet delivers a prepared alert without running
+        # the checks a second time. Rebuild text only from known labels.
+        if pending.is_file():
+            pending.unlink(missing_ok=True)
+            keys = old.get('active')
+            checked = old.get('checked')
+            if (isinstance(checked, int) and 0 <= now - checked < 900 and
+                    isinstance(keys, list) and all(isinstance(k, str) and k in TITLE for k in keys)):
+                print(message_for(keys))
+            return
+        # Never turn the manual rehearsal into a real incident.
+        rehearsal = BASE / 'test-notification.once'
+        if rehearsal.is_file():
+            rehearsal.unlink(missing_ok=True)
+            print('Тест · ' + message_for(['pwa']) + '. Сбой смоделирован.')
+            return
     checks, action = collect_checks(now)
     state, msg = advance(old, checks)
     state.update(checked=now, checks=checks, tunnel_action=action)
     tmp = BASE / 'watch.tmp'
     tmp.write_text(json.dumps(state))
     tmp.replace(status)
-    if msg:
+    if background:
+        # A modal AppleScript startup dialog must not block the next check.
+        # If delivery stalled, request the current state again on the next run.
+        if msg:
+            pending.touch()
+        if pending.is_file():
+            run('/usr/bin/open', '-gj', str(Path.home() / 'Applications/HomeServer Watch.app'))
+    elif msg:
         print(msg)
 
 
 if __name__ == '__main__':
-    main()
+    main(background=sys.argv[1:] == ['--background'])

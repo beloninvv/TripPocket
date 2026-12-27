@@ -1,6 +1,9 @@
 import unittest
 from unittest.mock import patch
 import subprocess
+import os
+from pathlib import Path
+import tempfile
 import monitor as m
 
 
@@ -100,6 +103,90 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue(m.heartbeat())
         connect.assert_called_once_with('hb.tracker.ru', timeout=10)
         connect.return_value.request.assert_called_once_with('GET', '/ping/'+'a'*32)
+
+
+class PilotTests(unittest.TestCase):
+    def setUp(self):
+        private = tempfile.TemporaryDirectory()
+        self.addCleanup(private.cleanup)
+        root = Path(private.name)
+        self.now = 1800000000
+        self.state = root
+        self.marker, self.verified = root / 'enabled', root / 'verified'
+        for key, path in [('PILOT_STATE', root), ('PILOT', self.marker),
+                          ('PILOT_VERIFIED', self.verified)]:
+            p = patch.object(m, key, path)
+            p.start()
+            self.addCleanup(p.stop)
+        self.stamp(self.marker)
+        self.stamp(self.verified)
+        (root / 'last-success-epoch').write_text(str(self.now))
+
+    def stamp(self, path, age=0):
+        path.touch()
+        os.utime(path, (self.now - age, self.now - age))
+
+    @staticmethod
+    def systemctl(*cmd, **kwargs):
+        return {'is-active': 'active', 'is-enabled': 'enabled',
+                'show': 'Result=success\nLoadState=loaded'}[cmd[1]]
+
+    def test_components_and_errors(self):
+        with patch.object(m, 'run', side_effect=['healthy', '', 'healthy', '{"status":"ok"}']) as run:
+            self.assertTrue(m.healthy('api', pilot=True))
+            self.assertTrue(m.healthy('caddy', pilot=True))
+            self.assertIn('trippocket-pilot-api-1', run.call_args_list[1].args)
+            self.assertIn('/readyz', run.call_args_list[1].args[-1])
+            self.assertEqual(run.call_args.args[-1], 'http://127.0.0.1:8080/healthz')
+        with patch.object(m, 'run', side_effect=['healthy', '{"status":"failed"}']):
+            self.assertFalse(m.healthy('caddy', pilot=True))
+
+    def test_independent_backup_and_verification(self):
+        with patch.object(m, 'run', side_effect=self.systemctl):
+            self.assertTrue(m.pilot_backup(self.now + 36 * 3600))
+            self.assertFalse(m.pilot_backup(self.now + 36 * 3600 + 1))
+            self.assertFalse(m.pilot_backup(self.now - 1))
+            self.assertTrue(m.pilot_ops(self.now + 7200))
+            self.assertFalse(m.pilot_ops(self.now + 7201))
+            self.assertFalse(m.pilot_ops(self.now - 1))
+            (self.state / 'last-failure').touch()
+            self.assertFalse(m.pilot_backup(self.now))
+            self.assertTrue(m.pilot_ops(self.now))
+        for result in ('Result=exit-code\nLoadState=loaded', 'Result=success\nLoadState=not-found'):
+            with patch.object(m, 'run', return_value=result):
+                self.assertFalse(m.pilot_ops(self.now))
+
+    def test_weekly_run_and_each_timer_required(self):
+        with patch.object(m, 'run', side_effect=self.systemctl):
+            self.assertTrue(m.pilot_timers(self.now))
+            self.stamp(self.marker, 9 * 86400)
+            self.assertFalse(m.pilot_timers(self.now))
+            self.stamp(self.state / 'last-prune', 7 * 86400)
+            self.assertTrue(m.pilot_timers(self.now))
+            self.stamp(self.state / 'last-prune', 9 * 86400)
+            self.assertFalse(m.pilot_timers(self.now))
+        self.stamp(self.state / 'last-prune')
+        for job in ['ops-check', 'backup', 'prune-backups']:
+            for action in ['is-active', 'is-enabled']:
+                def missing(*cmd, **kwargs):
+                    if cmd[1] == action and cmd[-1] == f'trippocket-{job}.timer':
+                        return 'inactive'
+                    return self.systemctl(*cmd)
+                with patch.object(m, 'run', side_effect=missing):
+                    self.assertFalse(m.pilot_timers(self.now))
+
+    def test_partial_outage_and_missing_files(self):
+        self.verified.unlink()
+        (self.state / 'last-success-epoch').write_text('invalid')
+        state = {'checks': {'backup': True}, 'backup_checked': self.now}
+        with patch.object(m, 'run', side_effect=OSError('private')), \
+                patch.object(m, 'healthy', return_value=True):
+            results = m.checks(state, self.now)
+            self.assertTrue(results['backup'] and results['pilot_api'])
+            self.assertFalse(results['pilot_ops'] or results['pilot_backup'] or results['pilot_timers'])
+            self.assertFalse(set(results) - set(m.LABELS))
+            self.marker.unlink()
+            self.assertFalse(any(k.startswith('pilot_') for k in m.checks(state, self.now)))
 
 
 if __name__ == '__main__':

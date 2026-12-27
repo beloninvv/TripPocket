@@ -77,6 +77,65 @@ class PanelsTest(unittest.TestCase):
         _, msg = watch.advance(third, {'pwa': True})
         self.assertIn('снова', msg)
 
+    def test_pilot_tiles_have_separate_slots_and_freshness_guards(self):
+        board = json.loads((Path(__file__).parent / 'dashboards/home.json').read_text())
+        tiles = [p for p in board['panels'] if p['title'].startswith('Пилот ·')]
+        self.assertEqual(len(tiles), 6)
+        used = set()
+        for panel in board['panels']:
+            pos = panel['gridPos']
+            cells = {(x, y) for x in range(pos['x'], pos['x']+pos['w'])
+                     for y in range(pos['y'], pos['y']+pos['h'])}
+            self.assertFalse(cells & used)
+            used |= cells
+        exprs = [p['targets'][0]['expr'] for p in tiles]
+        for check in collect.PILOT_CHECKS:
+            self.assertIn(f'name="{check}"', ' '.join(exprs))
+        for expr in exprs:
+            self.assertIn('up{job="home"} == 1', expr)
+            self.assertIn('time() - timestamp(up{job="home"}) < 105', expr)
+            if 'home_check' in expr:
+                self.assertTrue(expr.endswith('or on() vector(-1)'))
+
+    def test_pilot_is_independent_and_copy_expires(self):
+        sample = self.sample
+        self.assertEqual(serve.render(sample, '/pilot-status', self.now)[0], 503)
+        sample['checks'].update(dict.fromkeys(collect.PILOT_CHECKS, 1))
+        sample['metrics']['pilot_backup_timestamp_seconds'] = self.now - 36*3600
+        def result(path, delta=0):
+            return serve.render(sample, path, self.now + delta)
+        self.assertEqual(result('/pilot-backup')[0], 200)
+        self.assertEqual(result('/pilot-backup', 1)[0], 503)
+        self.assertEqual(result('/backup', 1)[0], 200)
+        self.assertEqual(result('/pilot-status', 105)[0], 503)
+        for key in collect.PILOT_CHECKS:
+            with self.subTest(key=key):
+                sample['checks'][key] = 0
+                app_ok = key in ('pilot_timers', 'pilot_backup', 'pilot_ops')
+                self.assertEqual(result('/pilot')[0], 200 if app_ok else 503)
+                self.assertEqual(result('/pilot-backup')[0], 503 if app_ok else 200)
+                self.assertEqual(json.loads(result('/pilot-status')[1]),
+                                 {'pilot': app_ok, 'pilot_backup': not app_ok})
+                self.assertEqual(result('/api')[0], 200)
+                self.assertEqual(result('/backup')[0], 200)
+                sample['checks'][key] = 1
+        del sample['metrics']['pilot_backup_timestamp_seconds']
+        self.assertEqual(result('/pilot-backup')[0], 503)
+        del sample['checks']['pilot_ops']
+        self.assertEqual(result('/pilot-status')[0], 503)
+
+    def test_optional_pilot_allowlist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / 'status'
+            values = dict.fromkeys(collect.CHECKS + collect.PILOT_CHECKS, True)
+            values.update(pilot_unknown='private', pilot_ops='true')
+            status.write_text(json.dumps({'checked': self.now, 'checks': values}))
+            with patch.object(collect, 'STATUS', status):
+                checks = collect.read_checks(self.now)
+            self.assertEqual(set(checks), set(collect.CHECKS + collect.PILOT_CHECKS))
+            self.assertEqual(checks['pilot_ops'], 0)
+            self.assertEqual(checks['pilot_backup'], 1)
+
     def test_backup_age_uses_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'status'
@@ -90,6 +149,42 @@ SILENT = dict.fromkeys(panels.TARGETS)
 
 
 class MacWatchTest(unittest.TestCase):
+    def setUp(self):
+        # Ignore the operator's installed pilot flag. These tests never use the network.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = patch.object(watch, 'BASE', Path(temp.name))
+        base.start()
+        self.addCleanup(base.stop)
+
+    @patch.object(panels, 'run')
+    def test_pilot_probe_uses_only_two_flags_and_no_listening_port(self, run):
+        (watch.BASE / 'pilot-enabled').touch()
+        run.return_value = b'HTTP/1.0 200 OK\r\n\r\n{"pilot":true,"pilot_backup":false}'
+        with patch.object(panels, 'ensure', return_value=(HEALTHY, 'connected')), \
+                patch.object(watch, 'local_https', return_value=None), \
+                patch.object(watch, 'fresh', return_value=True):
+            checks, _ = watch.collect_checks(123)
+        self.assertEqual(checks['pilot_monitor'], True)
+        self.assertEqual(checks['pilot'], True)
+        self.assertIs(checks['pilot_backup'], False)
+        self.assertEqual(run.call_args.args[-3:], ('-W', '172.31.58.4:9100', 'home-panels'))
+        self.assertIn('StrictHostKeyChecking=yes', run.call_args.args)
+        self.assertIn(b'GET /pilot-status ', run.call_args.kwargs['data'])
+        first, _ = watch.advance({}, checks)
+        second, msg = watch.advance(first, checks)
+        self.assertEqual(second['active'], ['pilot_backup'])
+        self.assertIn('Яндекс', msg)
+        for bad in (None, b'HTTP/1.0 503 Service Unavailable\r\n\r\nmissing',
+                    b'HTTP/1.0 200 OK\r\n\r\n{"pilot":1,"pilot_backup":false}',
+                    b'HTTP/1.0 200 OK\r\n\r\n{"pilot":true,"pilot_backup":true,"more":1}'):
+            run.return_value = bad
+            self.assertEqual(watch.pilot_checks(True),
+                             {'pilot_monitor': False, 'pilot': None, 'pilot_backup': None})
+        run.reset_mock()
+        self.assertEqual(set(watch.pilot_checks(False).values()), {None})
+        run.assert_not_called()
+
     def test_remote_network_checks_services_and_backup_without_lan_request(self):
         with patch.object(watch, 'run', return_value=None) as local, \
                 patch.object(panels, 'ensure', return_value=(HEALTHY, 'connected')), \
@@ -166,6 +261,42 @@ class MacWatchTest(unittest.TestCase):
             self.assertIn('смоделирован', output.getvalue())
             self.assertEqual(status.read_bytes(), before)
             collect_checks.assert_called_once()
+
+    def test_blocked_notification_does_not_suspend_checks(self):
+        old_mask = os.umask(0o077)
+        self.addCleanup(os.umask, old_mask)
+        with patch.object(watch, 'collect_checks', return_value=({'pilot_backup': False}, 'connected')) as run, \
+                patch.object(watch, 'run', return_value=None) as notify, \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            watch.main(background=True)
+            notify.assert_not_called()
+            watch.main(background=True)
+            watch.main(background=True)
+            self.assertEqual(notify.call_count, 2)
+            self.assertNotIn('-gjW', notify.call_args.args)
+            self.assertTrue((watch.BASE / 'notification.pending').exists())
+            watch.main()
+            self.assertEqual(run.call_count, 3)
+            self.assertIn('Яндекс', output.getvalue())
+            self.assertFalse((watch.BASE / 'notification.pending').exists())
+            watch.main(background=True)
+            self.assertEqual(notify.call_count, 2)
+            run.return_value = ({'pilot_backup': True}, 'connected')
+            watch.main(background=True)
+            watch.main()
+            self.assertIn('снова', output.getvalue())
+            self.assertEqual(run.call_count, 5)
+
+    def test_delayed_or_invalid_notice_is_suppressed(self):
+        old_mask = os.umask(0o077)
+        self.addCleanup(os.umask, old_mask)
+        with patch.object(watch.time, 'time', return_value=1000), \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            for checked, active in ((100, ['pilot']), (900, ['private']), (1100, [])):
+                (watch.BASE / 'notification.pending').touch()
+                (watch.BASE / 'watch.json').write_text(json.dumps({'checked': checked, 'active': active}))
+                watch.main()
+                self.assertEqual(output.getvalue(), '')
 
 
 class TunnelTest(unittest.TestCase):

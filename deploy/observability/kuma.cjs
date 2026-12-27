@@ -7,6 +7,10 @@ const monitors = {
   api:'TripPocket · API', https:'TripPocket · HTTPS', postgres:'PostgreSQL',
   ubuntu:'Ubuntu и Docker', backup:'Резервная копия VM',
 };
+if (process.argv.includes('--pilot')) {
+  monitors.pilot = 'Пилот · API, PostgreSQL и Caddy';
+  monitors['pilot-backup'] = 'Пилот · копия в Яндексе и расписание';
+}
 let seen;
 socket.on('monitorList', list => { seen = Object.values(list); });
 const rpc = (name, ...args) => new Promise((resolve,reject) => {
@@ -31,9 +35,9 @@ socket.once('info', async () => {
       console.log('Configured',key);
     }
     await rpc('getMonitorList');
-    const count=seen.filter(m=>Object.keys(monitors).some(k=>m.url==='http://samples:9100/'+k)).length;
+    const count=Object.keys(monitors).filter(k=>seen.some(m=>m.active && m.url==='http://samples:9100/'+k)).length;
     console.log('Monitors:',count);
-    if (count!==5) process.exitCode=1;
+    if (count!==Object.keys(monitors).length) process.exitCode=1;
   } catch(e) {
     console.error(e.message.slice(0,120));
     process.exitCode=1;

@@ -3,7 +3,7 @@
   "uid": "home-server",
   "timezone": "Europe/Moscow",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "30s",
   "time": {
     "from": "now-1h",
@@ -850,11 +850,500 @@
       ]
     },
     {
+      "title": "Пилот · API",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 4,
+        "h": 3
+      },
+      "id": 16,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "home-prom"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "Нет данных",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "СБОЙ",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ ДАННЫХ",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "home-prom"
+          },
+          "refId": "A",
+          "legendFormat": "Пилот · API",
+          "expr": "((home_check{name=\"pilot_api\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "description": "Готовность API и соединения с базой через /readyz внутри контейнера."
+    },
+    {
+      "title": "Пилот · База",
+      "type": "stat",
+      "gridPos": {
+        "x": 4,
+        "y": 7,
+        "w": 4,
+        "h": 3
+      },
+      "id": 17,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "home-prom"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "Нет данных",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "СБОЙ",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ ДАННЫХ",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "home-prom"
+          },
+          "refId": "A",
+          "legendFormat": "Пилот · База",
+          "expr": "((home_check{name=\"pilot_postgres\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "description": "Готовность PostgreSQL в отдельном контейнере пилота."
+    },
+    {
+      "title": "Пилот · Вход",
+      "type": "stat",
+      "gridPos": {
+        "x": 8,
+        "y": 7,
+        "w": 4,
+        "h": 3
+      },
+      "id": 18,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "home-prom"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "Нет данных",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "СБОЙ",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ ДАННЫХ",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "home-prom"
+          },
+          "refId": "A",
+          "legendFormat": "Пилот · Вход",
+          "expr": "((home_check{name=\"pilot_caddy\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "description": "Ответ /healthz через Caddy внутри Ubuntu. Внешний HTTPS проверяется отдельно."
+    },
+    {
+      "title": "Пилот · Расписание",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 4,
+        "h": 3
+      },
+      "id": 19,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "home-prom"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "Нет данных",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "СБОЙ",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ ДАННЫХ",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "home-prom"
+          },
+          "refId": "A",
+          "legendFormat": "Пилот · Расписание",
+          "expr": "((home_check{name=\"pilot_timers\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "description": "Три таймера включены, еженедельная проверка не просрочена."
+    },
+    {
+      "title": "Пилот · Архив",
+      "type": "stat",
+      "gridPos": {
+        "x": 16,
+        "y": 7,
+        "w": 4,
+        "h": 3
+      },
+      "id": 20,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "home-prom"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "Нет данных",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "СБОЙ",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ ДАННЫХ",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "home-prom"
+          },
+          "refId": "A",
+          "legendFormat": "Пилот · Архив",
+          "expr": "((home_check{name=\"pilot_backup\"} * on() home_check{name=\"pilot_ops\"} * on() (((time() - home_pilot_backup_timestamp_seconds <= bool 129600) * on() (time() - home_pilot_backup_timestamp_seconds >= bool 0)) or on() vector(0))) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "description": "Последняя выгрузка, доступность архива и результат ежечасной проверки. Пределы возраста копии и проверки составляют 36 и 2 часа."
+    },
+    {
+      "title": "Пилот · Возраст копии",
+      "type": "stat",
+      "gridPos": {
+        "x": 20,
+        "y": 7,
+        "w": 4,
+        "h": 3
+      },
+      "id": 21,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "home-prom"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "noValue": "Нет данных",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 26
+              },
+              {
+                "color": "red",
+                "value": 36
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "home-prom"
+          },
+          "refId": "A",
+          "legendFormat": "Пилот · Возраст копии",
+          "expr": "((time()-home_pilot_backup_timestamp_seconds)/3600) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "description": "Время после последней завершённой выгрузки в Яндекс. Восстановление проверяется отдельно."
+    },
+    {
       "title": "Ресурсы Ubuntu",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 7,
+        "y": 10,
         "w": 12,
         "h": 8
       },
@@ -932,7 +1421,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 7,
+        "y": 10,
         "w": 12,
         "h": 8
       },
@@ -988,7 +1477,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 18,
         "w": 12,
         "h": 7
       },
@@ -1044,7 +1533,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 15,
+        "y": 18,
         "w": 12,
         "h": 7
       },
