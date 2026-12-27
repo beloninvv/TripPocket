@@ -6,9 +6,13 @@
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f4fa" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#08090b" />
     <meta name="robots" content="noindex" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="TripPocket" />
     <title>TripPocket — вход</title>
-    <link rel="icon" href="/pwa-icon.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <style>
       :root {
         color-scheme: light dark;
@@ -201,8 +205,8 @@
               required
             />
           </div>
-          <div id="turnstile" class="turnstile"></div>
-          <button id="request-btn" type="submit" data-i18n="requestCode">Получить код</button>
+          <div class="turnstile"></div>
+          <button id="request-btn" type="submit" data-i18n="requestCode" disabled>Получить код</button>
           <div id="email-status" class="status" role="status" aria-live="polite"></div>
         </form>
         <div id="email-error" class="error" role="alert"></div>

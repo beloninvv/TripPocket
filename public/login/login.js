@@ -110,9 +110,11 @@
   const changeEmailBtn = $('change-email-btn');
   const notice = $('notice');
   const sentEmail = $('sent-email');
-  const turnstileContainer = $('turnstile');
+  // An id of "turnstile" also creates window.turnstile in Safari and Chrome.
+  // Keep the widget container separate from the provider's global API.
+  const turnstileContainer = document.querySelector('.turnstile');
 
-  let config = { challengeRequired: false, siteKey: null, action: 'trippocket-otp' };
+  let config = null;
   let turnstileWidget = null;
   let turnstileToken = null;
   let busy = false;
@@ -196,9 +198,10 @@
     }
   }
   function requireChallenge() {
+    if (!config) return false;
     if (!config.challengeRequired) return true;
     if (!turnstileToken) {
-      showError(emailError, t('challengeRequired'));
+      showError(codeStep.hidden ? emailError : codeError, t('challengeRequired'));
       return false;
     }
     return true;
@@ -361,7 +364,10 @@
   });
 
   async function loadTurnstile() {
-    if (!config.challengeRequired) return;
+    if (!config.challengeRequired) {
+      requestBtn.disabled = false;
+      return;
+    }
     if (!config.siteKey) {
       showError(emailError, t('challengeConfig'));
       requestBtn.disabled = true;
@@ -370,7 +376,7 @@
     emailStatus.textContent = t('turnstileLoading');
     try {
       await new Promise((resolve, reject) => {
-        if (window.turnstile) return resolve();
+        if (typeof window.turnstile?.render === 'function') return resolve();
         const script = document.createElement('script');
         script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
         script.async = true;
@@ -382,13 +388,19 @@
       turnstileWidget = window.turnstile.render(turnstileContainer, {
         sitekey: config.siteKey,
         action: config.action,
+        size: emailForm.clientWidth < 300 ? 'compact' : 'flexible',
         callback: (token) => { turnstileToken = token; clearError(emailError); },
         'expired-callback': () => { turnstileToken = null; },
-        'error-callback': () => { turnstileToken = null; }
+        'error-callback': () => {
+          turnstileToken = null;
+          showError(emailError, t('turnstileFailed'));
+        }
       });
       emailStatus.textContent = '';
+      requestBtn.disabled = false;
     } catch (_) {
       emailStatus.textContent = '';
+      requestBtn.disabled = true;
       showError(emailError, t('turnstileFailed'));
     }
   }
@@ -400,7 +412,7 @@
         cache: 'no-store',
         headers: { accept: 'application/json' }
       });
-      if (!response.ok) throw new Error('config');
+      if (!response.ok || typeof data?.challengeRequired !== 'boolean') throw new Error('config');
       config = {
         challengeRequired: data.challengeRequired === true,
         siteKey: typeof data.siteKey === 'string' ? data.siteKey : null,

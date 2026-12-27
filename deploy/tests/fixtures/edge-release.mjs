@@ -137,6 +137,8 @@ const worker = readFileSync('/export/service-worker.js', 'utf8');
 const paths = JSON.parse(worker.match(/^const FILES = (.*);$/m)[1]);
 const walletResources = JSON.parse(worker.match(/^const WALLET_RESOURCES = (.*);$/m)[1]);
 assert.equal(paths.length, new Set(paths).size);
+assert.ok(paths.includes('/manifest.json') && paths.includes('/apple-touch-icon.png'));
+assert.ok(!paths.some(p => p.startsWith('/login/')), 'sign-in must stay network-only');
 assert.ok(Object.keys(walletResources).length >= 2 && Object.keys(walletResources).every(p => paths.includes(p)));
 let bytes = 0;
 let compressed = 0;
@@ -152,6 +154,10 @@ for (const path of paths) {
     compressed++;
   }
   sameFile(body, path);
+  if (path === '/manifest.json') {
+    assert.match(headers['content-type'], /^application\/(?:manifest\+)?json\b/);
+    assert.equal(JSON.parse(body).start_url, '/');
+  }
   if (walletResources[path]) {
     assert.equal('sha256-' + createHash('sha256').update(body).digest('base64'), walletResources[path], path);
   }

@@ -26,6 +26,7 @@ import { withTenant } from '../../server/src/db/tenant';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
 import { checkWalletStartup } from './wallet-startup';
+import { checkLoginChallenge } from './login-challenge';
 
 async function approveBackup(page: Page) {
   const preview = page.getByTestId('backup-preview');
@@ -254,6 +255,25 @@ async function waitForController(page: Page): Promise<void> {
   );
 }
 
+// People install from the sign-in page as well as from the wallet. A shortcut
+// to /login/ would need the network even when the wallet is cached.
+async function homeScreenStart(page: Page): Promise<string> {
+  const links = await page.evaluate(() => ({
+    manifests: Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="manifest"]'), link => link.href),
+    icon: document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]')?.href,
+  }));
+  assert.deepEqual(links.manifests, [STATIC_ORIGIN + '/manifest.json']);
+  assert.equal(links.icon, STATIC_ORIGIN + '/apple-touch-icon.png');
+  const response = await page.request.get(links.manifests[0]!, { maxRedirects: 0 });
+  assert.equal(response.status(), 200);
+  const manifest = await response.json();
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.scope, '/');
+  assert.equal(manifest.id, '/');
+  assert.equal(manifest.start_url, '/');
+  return new URL(manifest.start_url, response.url()).href;
+}
+
 async function main(): Promise<void> {
   const caddy = await readFile(path.join(process.cwd(), 'deploy/Caddyfile'), 'utf8');
   const policies = [...caddy.matchAll(/Content-Security-Policy "([^"\n]+)"/g)];
@@ -379,6 +399,7 @@ async function main(): Promise<void> {
       });
       context = await browser.newContext(options);
     }
+    if (!responsive) await checkLoginChallenge(context, STATIC_ORIGIN);
     const page = await context.newPage();
     const cdp = useDeviceKey ? await context.newCDPSession(page) : null;
     let authenticatorId = '';
@@ -413,11 +434,13 @@ async function main(): Promise<void> {
     await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
     await page.waitForURL('**/login/**', { timeout: 60_000 });
     await page.locator('#email').waitFor({ timeout: 60_000 });
+    const installedStart = await homeScreenStart(page);
     await page.locator('#metrics-notice').filter({ hasText: 'В пилоте' }).waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png'), animations: 'disabled' });
     if (responsive) return await runResponsiveSuite(page, path.join(ARTIFACTS, 'responsive'), () => login(page, mailer, emailA));
     await login(page, mailer, emailA);
     await page.getByTestId('metrics-notice').waitFor();
+    assert.equal(await homeScreenStart(page), installedStart);
     await page.screenshot({ path: path.join(ARTIFACTS, 'metrics-notice.png'), animations: 'disabled' });
     await page.getByTestId('metrics-notice-dismiss').click();
     await page.getByTestId('metrics-notice').waitFor({ state: 'detached' });
@@ -1072,7 +1095,7 @@ async function main(): Promise<void> {
     await page.evaluate(() => sessionStorage.setItem('test-hang-me', 'once'));
     // Drop the old document and open the manifest start URL, as a Home Screen launch does.
     await page.goto('about:blank');
-    await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
+    await page.goto(installedStart, { waitUntil: 'domcontentloaded' });
     await page.getByText('Введите PIN').waitFor({ timeout: 8000 });
     assert.equal(await page.evaluate(() => performance.getEntriesByName('test-me-stalled').length), 1);
     assert.equal(await tab(page, 'Журнал').count(), 0);
