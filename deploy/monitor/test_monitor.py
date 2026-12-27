@@ -113,7 +113,7 @@ class PilotTests(unittest.TestCase):
         self.now = 1800000000
         self.state = root
         self.marker, self.verified = root / 'enabled', root / 'verified'
-        for key, path in [('PILOT_STATE', root), ('PILOT', self.marker),
+        for key, path in [('PILOT_STATE', root), ('PILOT', self.marker), ('PILOT_FUNNEL', root / 'funnel'),
                           ('PILOT_VERIFIED', self.verified)]:
             p = patch.object(m, key, path)
             p.start()
@@ -155,6 +155,20 @@ class PilotTests(unittest.TestCase):
         for result in ('Result=exit-code\nLoadState=loaded', 'Result=success\nLoadState=not-found'):
             with patch.object(m, 'run', return_value=result):
                 self.assertFalse(m.pilot_ops(self.now))
+
+    def test_public_funnel_failure_is_visible_even_when_local_api_is_healthy(self):
+        self.stamp(m.PILOT_FUNNEL)
+        with patch.object(m, 'run', side_effect=['healthy', '{"status":"ok"}', '']) as run:
+            self.assertTrue(m.healthy('caddy', pilot=True))
+            self.assertEqual(run.call_args.args[-1], 'funnel-health')
+        def commands(*cmd, **kwargs):
+            if cmd[-1] == 'funnel-health':
+                raise subprocess.TimeoutExpired(cmd, 32)
+            return '{"status":"ok"}' if cmd[0] == 'curl' else 'healthy'
+        with patch.object(m, 'run', side_effect=commands):
+            results = m.checks({}, self.now)
+            self.assertFalse(results['pilot_caddy'])
+            self.assertTrue(results['pilot_api'] and results['caddy'])
 
     def test_weekly_run_and_each_timer_required(self):
         with patch.object(m, 'run', side_effect=self.systemctl):

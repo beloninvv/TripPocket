@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse the direct HTTPS path with a real export and no host listeners."""
+"""Exercise both HTTPS ingress layouts with a real export, without host listeners."""
 import json
 import os
 from pathlib import Path
@@ -29,11 +29,13 @@ def check_isolation(model, root):
     expected = {'NODE_ENV': 'production', 'AUTH_TEST_MODE': 'false',
                 'PUBLIC_ORIGIN': 'https://trippocket.test',
                 'SYNC_WRAPPING_KEY_FILE': '/run/trippocket/wrapping.key'}
-    if (services['direct']['environment']['PUBLIC_HOSTNAME'] != 'trippocket.test' or
+    if (any(services[k]['environment']['PUBLIC_HOSTNAME'] != 'trippocket.test'
+            for k in ('direct', 'funnel')) or
             not expected.items() <= services['api']['environment'].items() or
             services['migrate']['image'] != f'{root.name}-server:local'):
         raise SystemExit('Unexpected test API or HTTPS settings')
     for service, target, source in [('direct', '/etc/caddy/Caddyfile', 'Caddyfile.local'),
+                                    ('funnel', '/etc/caddy/Caddyfile', DEPLOY / 'Caddyfile.funnel'),
                                     ('caddy', '/srv', 'export'),
                                     ('api', '/run/trippocket/wrapping.key', 'active.key')]:
         if not any(v['target'] == target and v['source'] == str(root / source) and v.get('read_only')
@@ -63,20 +65,21 @@ def main():
     def compose(*args, **kwargs):
         return run('docker', 'compose', '--env-file', root / 'stack.env', '-p', root.name,
                    '-f', 'compose.yaml', '-f', 'compose.protected.yaml', '-f', 'compose.direct.yaml',
-                   '-f', FIXTURES / 'compose.test.yaml', '-f', root / 'private.yaml',
-                   '--profile', 'direct', *args, **kwargs)
+                   '-f', 'compose.funnel.yaml', '-f', FIXTURES / 'compose.test.yaml', '-f', root / 'private.yaml',
+                   '--profile', 'direct', '--profile', 'funnel', *args, **kwargs)
 
-    def probe():
+    def probe(edge='direct', *, limits=False):
         ids = compose('ps', '-q', '--status', 'running', capture=True).split()
         if not ids or run('docker', 'inspect', '-f', '{{range .NetworkSettings.Ports}}{{if .}}published{{end}}{{end}}',
                           *ids, capture=True):
             raise SystemExit('Expected running containers without published ports')
         run('docker', 'run', '--rm', '-i', '--network', root.name + '_edge',
+            '-e', f'EDGE={edge}', '-e', f'TEST_LIMITS={int(limits)}',
             '--read-only', '--user', '10001:10001', '--cap-drop', 'ALL',
             '--security-opt', 'no-new-privileges:true', '--memory', '256m', '--pids-limit', '50',
             '-v', f'{root}/trust.crt:/trust.crt:ro', '-v', f'{root}/export:/export:ro',
             settings['NODE_IMAGE'], 'node', '--input-type=module', '-',
-            input=(FIXTURES / 'direct-release.mjs').read_text())
+            input=(FIXTURES / 'edge-release.mjs').read_text())
 
     started = False
     try:
@@ -108,6 +111,8 @@ services:
     ports: !reset []
     volumes:
       - "${TEST_CADDYFILE}:/etc/caddy/Caddyfile:ro"
+  funnel:
+    ports: !reset []
 networks:
   edge:
     internal: true
@@ -150,6 +155,14 @@ networks:
         compose('stop', 'direct')
         if compose('ps', '-q', '--status', 'running', 'direct', capture=True):
             raise SystemExit('Direct HTTPS is still running')
+        # The same trusted /32 is occupied by only one ingress at a time.
+        compose('up', '-d', '--no-deps', 'funnel')
+        probe('funnel', limits=True)
+        compose('up', '-d', '--no-deps', '--force-recreate', 'funnel')
+        probe('funnel')
+        compose('stop', 'funnel')
+        if compose('ps', '-q', '--status', 'running', 'funnel', capture=True):
+            raise SystemExit('Funnel listener is still running')
         compose('exec', '-T', 'api', 'node', '-e',
                 "fetch('http://127.0.0.1:8787/readyz').then(r=>process.exit(r.ok?0:1))")
     finally:
@@ -160,7 +173,7 @@ networks:
                     run('docker', 'image', 'rm', tag)
         finally:
             shutil.rmtree(root)
-    print('ok: direct HTTPS, persistent certificate storage and private API after shutdown')
+    print('ok: direct HTTPS, Funnel, persistent certificate storage and private API after shutdown')
 
 
 if __name__ == '__main__':

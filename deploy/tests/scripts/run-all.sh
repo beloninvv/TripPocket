@@ -10,6 +10,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 "$SCRIPT_DIR/test-backup-failures.sh"
 python3 "$SCRIPT_DIR/test-env-literals.py"
 python3 "$SCRIPT_DIR/test-pilot.py"
+python3 -B "$SCRIPT_DIR/test-funnel.py"
 python3 "$SCRIPT_DIR/test-private-report.py"
 python3 "$SCRIPT_DIR/test-analytics.py"
 python3 -B "$SCRIPT_DIR/../../monitor/test_monitor.py"

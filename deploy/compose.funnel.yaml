@@ -1,0 +1,32 @@
+# Tailscale terminates TLS on the host. This listener accepts PROXY frames on
+# loopback only. It shares the trusted edge /32 with the other, exclusive modes.
+services:
+  funnel:
+    profiles: ["funnel"]
+    image: ${CADDY_IMAGE:-caddy:2.11.9}
+    user: "10001:10001"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    tmpfs: [/tmp]
+    environment:
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME:?Funnel DNS hostname required}
+      XDG_DATA_HOME: /tmp/data
+      XDG_CONFIG_HOME: /tmp/config
+    volumes:
+      - ./Caddyfile.funnel:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:944:8944"
+    networks:
+      edge:
+        ipv4_address: ${CLOUDFLARED_IP:-172.28.20.2}
+    depends_on:
+      caddy:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

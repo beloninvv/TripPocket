@@ -112,7 +112,7 @@ Kuma проверяет /api, /postgres, /https, /ubuntu и /backup каждую
 | --- | --- |
 | Пилот · API | Статус контейнера и внутренний ответ `/readyz` |
 | Пилот · База | Готовность PostgreSQL |
-| Пилот · Вход | Статус Caddy и `/healthz` через локальный порт 8080 |
+| Пилот · Вход | Статус Caddy и локальный `/healthz` на 8080. При включённой проверке Funnel также проверяются маршрут, публичный DNS, TLS и ответ `/healthz` через интернет |
 | Пилот · Расписание | Автозапуск и активность трёх таймеров, результат очистки и проверки целостности за последние 8 суток. На первый запуск также отводится 8 суток |
 | Пилот · Архив | Результат выгрузки за 36 часов и успешная проверка не старше 2 часов. Сама проверка читает последний подходящий снимок из restic каждый час |
 | Пилот · Возраст копии | Часы с окончания последней успешной выгрузки из Ubuntu |
@@ -134,6 +134,17 @@ docker compose up -d --no-deps --force-recreate --pull never samples
 curl -fsS http://172.31.58.4:9100/pilot-status
 docker compose exec -T kuma node -e "$(cat kuma.cjs)" -- --pilot < /etc/home-observability/kuma
 ```
+
+Для [Funnel](pilot-https.md#условия-для-funnel) после первой публикации выполните от root на Ubuntu следующие команды.
+
+```sh
+/opt/trippocket/deploy/scripts/pilot.py funnel-health
+test -e /etc/home-server/pilot-funnel-enabled || install -m 600 /dev/null /etc/home-server/pilot-funnel-enabled
+systemctl start home-server-monitor.service
+python3 -I -B /usr/local/lib/home-server/monitor.py --status
+```
+
+Маркер проверки независим от состояния маршрута. Закрытие сайта или потеря конфигурации теперь переводят показатель «Пилот · Вход» в сбой. При окончательном отказе от Funnel после закрытия маршрута удалите только маркер `/etc/home-server/pilot-funnel-enabled`. Тест выполняется из Ubuntu каждые пять минут. Он не проверяет доставку кода и не заменяет проверку с другого провайдера.
 
 Kuma раз в минуту проверяет `/pilot` и `/pilot-backup`. Отсутствие свежей
 выборки приводит к HTTP 503. Внутренний `/pilot-status` передаёт Mac только

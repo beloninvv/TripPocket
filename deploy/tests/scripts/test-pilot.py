@@ -34,6 +34,12 @@ settings = dict(defaults, COMPOSE_PROJECT_NAME=pilot.PROJECT, RESTIC_BACKUP_HOST
                 RESTIC_REPOSITORY='s3:https://storage.wallet.org/pilot',
                 AWS_ACCESS_KEY_ID='synthetic-user', AWS_SECRET_ACCESS_KEY='synthetic-password')
 pilot.validate_operator(settings, defaults)
+funnel = dict(settings, PILOT_EDGE='funnel', PUBLIC_ORIGIN='https://pilot.wallet.ts.net',
+              PUBLIC_HOSTNAME='pilot.wallet.ts.net')
+pilot.validate_operator(funnel, defaults)
+for host in ('pilot.wallet.org', 'wallet.ts.net', 'a.b.c.ts.net', 'a.b.ts.net.local',
+             'wallet.ts.net.attacker.org', 'app.wallet.ts.net:443'):
+    refused(pilot.validate_operator, dict(funnel, PUBLIC_HOSTNAME=host, PUBLIC_ORIGIN='https://' + host), defaults)
 pilot.validate_operator(dict(settings, PILOT_EDGE='direct', RESTIC_REPOSITORY='rest:https://storage.wallet.org',
                              RESTIC_REST_USERNAME='test', RESTIC_REST_PASSWORD='synthetic-password'), defaults)
 for field, value in (
@@ -132,12 +138,12 @@ with tempfile.TemporaryDirectory(prefix='trippocket-pilot-') as name:
 
     # Resolve the real production model without running any public service.
     pilot.DEPLOY = temp
-    for filename in ('compose.yaml', 'compose.protected.yaml', 'compose.direct.yaml'):
+    for filename in ('compose.yaml', 'compose.protected.yaml', 'compose.direct.yaml', 'compose.funnel.yaml'):
         shutil.copy(deploy / filename, temp)
     for name in ('runtime', 'backup', 'migrator'):
         (temp / f'secrets/{name}.env').touch()
     (temp / 'compose.env').write_text(f'COMPOSE_PROJECT_NAME={pilot.PROJECT}\n')
-    for edge in ('direct', 'tunnel'):
+    for edge in ('direct', 'tunnel', 'funnel'):
         model = json.loads(pilot.dc(*pilot.ingress({'PILOT_EDGE': edge}), '--profile', 'restore',
                                     'config', '--format', 'json', capture=True,
                                     PUBLIC_HOSTNAME=settings['PUBLIC_HOSTNAME'],
@@ -148,12 +154,24 @@ with tempfile.TemporaryDirectory(prefix='trippocket-pilot-') as name:
         assert services['api']['environment']['SYNC_WRAPPING_KEY_FILE'] == '/run/trippocket/wrapping.key'
         assert ('direct' in services) == (edge == 'direct')
         assert ('cloudflared' in services) == (edge == 'tunnel')
+        assert ('funnel' in services) == (edge == 'funnel')
         for service, spec in services.items():
             for port in spec.get('ports', []):
                 if service == 'caddy':
                     assert port['host_ip'] == '127.0.0.1'
+                elif service == 'funnel':
+                    assert port['host_ip'] == '127.0.0.1' and port['published'] == str(pilot.FUNNEL_PORT)
+                    assert port['target'] == 8944 and port['protocol'] == 'tcp'
                 else:
                     assert service == 'direct' and port['published'] in ('80', '443')
+        if edge == 'funnel':
+            proxy = services['funnel']
+            assert proxy['read_only'] and proxy['cap_drop'] == ['ALL'] and proxy['user'] == '10001:10001'
+            assert proxy['restart'] == 'unless-stopped' and len(proxy['ports']) == 1
+            assert set(proxy['networks']) == {'edge'}
+            assert proxy['networks']['edge']['ipv4_address'] == defaults['CLOUDFLARED_IP']
+            assert len(proxy['volumes']) == 1 and proxy['volumes'][0]['read_only']
+            assert proxy['volumes'][0]['source'].endswith('/Caddyfile.funnel')
         if edge == 'direct':
             direct = services['direct']
             assert set(direct['networks']) == {'edge'}
@@ -196,4 +214,4 @@ with tempfile.TemporaryDirectory(prefix='trippocket-pilot-') as name:
         assert result == '127.0.0.1|https|'
     finally:
         subprocess.run(['docker', 'rm', '-f', container], check=True, stdout=subprocess.DEVNULL)
-print('ok: isolated pilot configuration, PWA, direct TLS and tunnel profiles')
+print('ok: isolated pilot configuration, PWA, direct TLS, Funnel and tunnel profiles')

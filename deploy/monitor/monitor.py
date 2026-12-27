@@ -16,6 +16,7 @@ STATE = Path('/var/lib/home-server-monitor/status.json')
 CONFIG = Path('/etc/home-server/telegram.json')
 TRACKER = Path('/etc/home-server/heartbeat')
 PILOT = Path('/etc/home-server/pilot-enabled')
+PILOT_FUNNEL = Path('/etc/home-server/pilot-funnel-enabled')
 PILOT_STATE = Path('/var/lib/docker/volumes/trippocket-pilot_backup_state/_data')
 PILOT_VERIFIED = Path('/var/lib/trippocket-ops-check/success')
 WARNINGS = {'tls', 'dbtls'}
@@ -38,7 +39,7 @@ LABELS = {
     'backup': 'Проверь снимок restic, БД и диск копий. Допустимый возраст снимка 36 ч',
     'pilot_postgres': 'Пилот · PostgreSQL не готов',
     'pilot_api': 'Пилот · API не готов',
-    'pilot_caddy': 'Пилот · локальный вход через Caddy недоступен',
+    'pilot_caddy': 'Пилот · проверь Caddy и внешний вход через HTTPS',
     'pilot_timers': 'Пилот · проверь расписание и еженедельную проверку архива',
     'pilot_backup': 'Пилот · сбой копирования или нет свежей копии за 36 ч',
     'pilot_ops': 'Пилот · проверка сервера и архива не прошла или старше 2 ч',
@@ -64,7 +65,13 @@ def healthy(name, *, pilot=False):
     if pilot and name == 'caddy':
         body = run('curl', '--noproxy', '*', '--fail', '--silent', '--max-time', '5',
                    'http://127.0.0.1:8080/healthz', cwd='/')
-        return json.loads(body).get('status') == 'ok'
+        if json.loads(body).get('status') != 'ok':
+            return False
+        # Opt in separately from publish. Losing the route or deployment must
+        # not silently turn the public check back into a loopback-only check.
+        if PILOT_FUNNEL.is_file():
+            run('/usr/bin/python3', '-I', '-B', '/opt/trippocket/deploy/scripts/pilot.py',
+                'funnel-health', cwd='/', timeout=32)
     return True
 
 

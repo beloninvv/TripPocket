@@ -561,8 +561,8 @@ python3 deploy/tests/scripts/test-env-literals.py # credentials end to end
 deploy/tests/scripts/test-stack.sh    # TLS, RLS, local + network restore, Linux uid permissions
 # After npm run build:web:pilot, also serve the actual export through Caddy:
 TEST_REAL_WEB_BUNDLE=1 deploy/tests/scripts/test-stack.sh
-# Optional rehearsal of the direct edge with the same export:
-python3 -B deploy/tests/scripts/test-direct-release.py
+# Optional rehearsal of the direct and Tailscale edges with the same export:
+python3 -B deploy/tests/scripts/test-edge-release.py
 deploy/tests/scripts/run-all.sh
 ```
 
@@ -583,11 +583,13 @@ loopback, so it makes no real email or Turnstile request. It asserts:
 
 With `TEST_REAL_WEB_BUNDLE=1`, it also serves the actual Expo export and checks
 the app document, login split, install manifest and SQLite WASM through Caddy.
-The optional direct test uses a local Docker context, internal networks and no
+The optional edge test uses a local Docker context, internal networks and no
 published ports. A client container trusts only the disposable Caddy CA for
 `trippocket.test`. It checks HTTPS, redirects, API access and all offline files
 before and after recreating the outer proxy, then verifies that stopping the
-proxy leaves the private API ready. The host trust store stays unchanged.
+proxy leaves the private API ready. The same test exercises a local PROXY v2
+client, per-IP admission limits and the [Funnel listener](pilot-https.md#условия-для-funnel).
+The host trust store and Tailscale configuration stay unchanged.
 The separate root `npm run test:web:e2e` exercises browser flows with the CSP
 read from `deploy/Caddyfile`. Also test real SMTP,
 Turnstile, public HTTPS and installation on physical iOS/Android phones.

@@ -24,6 +24,7 @@ with tarfile.open(target, 'w:gz') as archive:
         '.dockerignore', 'server/Dockerfile', 'server/package.json', 'server/package-lock.json',
         'server/tsconfig.json', 'server/tsconfig.build.json', 'server/src/**/*.ts', 'server/migrations/*.sql',
         'deploy/compose.yaml', 'deploy/compose.protected.yaml', 'deploy/compose.direct.yaml',
+        'deploy/compose.funnel.yaml', 'deploy/Caddyfile.funnel',
         'deploy/Caddyfile', 'deploy/Caddyfile.direct', 'deploy/cloudflared/config.yml.example',
         'deploy/.env.example', 'deploy/backup/Dockerfile', 'deploy/backup/*.sh',
         'deploy/scripts/*.sh', 'deploy/scripts/pilot.py', 'deploy/sql', 'deploy/sql/init',
