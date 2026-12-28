@@ -74,7 +74,7 @@
     "amountPlaceholder": "0",
     "linkTrip": "Add to trip",
     "incomeNote": "Where did it come from?",
-    "backspace": "Delete last digit",
+    "backspace": "Delete the selection or the character before the cursor",
     "yesterday": "Yesterday",
     "chooseDate": "Choose date and time",
     "closeDate": "Close calendar",

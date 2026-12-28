@@ -1,5 +1,5 @@
 import type { SphereRow } from '../db/types';
-import { addMonths, daysInMonth, startOfDay, startOfMonth } from '../lib/date';
+import { addMonths, daysInMonth, endOfMonth, startOfDay, startOfMonth } from '../lib/date';
 import type { TransactionWithCategory } from '../repositories/transactionsRepo';
 import { computeMonthlyOverview, homeAmount, type CategoryStat } from './analytics';
 
@@ -12,15 +12,35 @@ function shiftDay(day: number, offset: number) {
 }
 
 // Both windows use local calendar dates, including on 23/25-hour days.
-export function spendingReport(
-  rows: TransactionWithCategory[], spheres: SphereRow[], home: string,
-  period: Period, anchor: number, filter: SpendingFilter
-) {
+function spendingWindow(period: Period, anchor: number) {
   const calendar = period === 'month';
   const from = calendar ? startOfMonth(anchor) : shiftDay(startOfDay(anchor), 1 - period);
   const days = calendar ? daysInMonth(from) : period;
   const to = calendar ? addMonths(from, 1) : shiftDay(from, days);
   const before = calendar ? from : shiftDay(from, -days);
+  return { calendar, from, to, days, before };
+}
+
+/**
+ * Inclusive SQLite bounds. Keep the two adjacent months and both rolling
+ * windows together so switching the common tabs doesn't re-read the database.
+ * The detailed calendar also needs arbitrary comparisons and recurring rows.
+ */
+export function overviewRange(period: Period, month: number, today: number, detailed: boolean) {
+  if (period === 'month' && detailed) return undefined;
+  const previous = addMonths(today, -1);
+  const end = endOfMonth(today);
+  if (period === 'month' && (month < previous || month > end)) {
+    return { from: startOfMonth(month), to: endOfMonth(month) };
+  }
+  return { from: Math.min(previous, spendingWindow(30, today).before), to: end };
+}
+
+export function spendingReport(
+  rows: TransactionWithCategory[], spheres: SphereRow[], home: string,
+  period: Period, anchor: number, filter: SpendingFilter
+) {
+  const { calendar, from, to, days, before } = spendingWindow(period, anchor);
   const current: TransactionWithCategory[] = [];
   const previous: TransactionWithCategory[] = [];
   for (const tx of rows) {

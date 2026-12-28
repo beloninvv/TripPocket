@@ -8,6 +8,8 @@
  * PWA_WEBAUTHN=1 for Chrome's virtual platform authenticator on localhost.
  * PWA_HANDOFF=1 runs only the two-profile WebKit to Chrome transfer check.
  * PWA_SIGNUP=1 exercises enrollment with a test challenge and in-memory mail.
+ * PWA_HISTORY=1 imports a synthetic multi-year wallet and exercises its reports.
+ * PWA_UPGRADE_FROM points at the previous local dist-web-pilot for an offline update.
  *
  * Run `npm run build:web:pilot` first, then `npm run test:web:e2e`.
  */
@@ -27,6 +29,8 @@ import { createPool } from '../../server/src/db/pool';
 import { withTenant } from '../../server/src/db/tenant';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
+import { checkLongHistory } from './long-history';
+import { checkUpgrade, upgradeVersions } from './upgrade';
 import { checkWalletStartup } from './wallet-startup';
 import { challengeFixture, checkLoginChallenge } from './login-challenge';
 import { checkEmbeddedWallet, checkOfflineRetry, simulateEmbeddedBrowser } from './offline-hint';
@@ -51,9 +55,16 @@ const STATIC_PORT = 8787;
 const API_PORT = 8788;
 const useDeviceKey = process.env.PWA_WEBAUTHN === '1';
 const STATIC_ORIGIN = `http://${useDeviceKey ? 'localhost' : '127.0.0.1'}:${STATIC_PORT}`;
-const DIST = path.join(process.cwd(), 'dist-web-pilot');
+const currentDist = path.join(process.cwd(), 'dist-web-pilot');
+const upgradeFrom = process.env.PWA_UPGRADE_FROM;
+let servedDist = path.resolve(upgradeFrom || currentDist);
 const handoff = process.env.PWA_HANDOFF === '1';
 const signup = process.env.PWA_SIGNUP === '1';
+const history = process.env.PWA_HISTORY === '1';
+assert.ok(!upgradeFrom || (!handoff && !history && !signup && !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
+  'Run the upgrade separately from the other browser scenarios');
+assert.ok(!history || (!handoff && !signup && !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
+  'Run synthetic history separately from the other browser scenarios');
 assert.ok(!signup || (!handoff && !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
   'Run synthetic signup separately from the other browser scenarios');
 const useWebKit = handoff || process.env.PWA_BROWSER === 'webkit';
@@ -147,14 +158,14 @@ function isLoginPath(pathname: string): boolean {
   return pathname === '/login' || pathname === '/login/' || pathname.startsWith('/login/');
 }
 
-function resolveStatic(pathname: string): string {
-  if (pathname === '/') return path.join(DIST, 'index.html');
+function resolveStatic(pathname: string, root: string): string {
+  if (pathname === '/') return path.join(root, 'index.html');
   if (pathname === '/login' || pathname === '/login/') {
-    return path.join(DIST, 'login', 'index.html');
+    return path.join(root, 'login', 'index.html');
   }
   const clean = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
-  const candidate = path.join(DIST, clean);
-  if (!candidate.startsWith(DIST)) return path.join(DIST, 'index.html');
+  const candidate = path.join(root, clean);
+  if (!candidate.startsWith(root + path.sep)) return path.join(root, 'index.html');
   return candidate;
 }
 
@@ -172,13 +183,14 @@ async function serveStatic(
     req.socket.destroy();
     return;
   }
-  let file = resolveStatic(decodeURIComponent(url.pathname));
+  const root = servedDist;
+  let file = resolveStatic(decodeURIComponent(url.pathname), root);
   try {
     const info = await stat(file);
     if (!info.isFile()) throw new Error('not a file');
   } catch {
     // SPA fallback for application routes; /login already resolved above.
-    file = path.join(DIST, 'index.html');
+    file = path.join(root, 'index.html');
   }
   let source = await readFile(file);
   if (url.pathname === changedAsset?.path) source = Buffer.concat([source, Buffer.from('\n')]);
@@ -382,6 +394,7 @@ async function homeScreenStart(page: Page): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  const versions = upgradeFrom && await upgradeVersions(upgradeFrom, currentDist);
   const caddy = await readFile(path.join(process.cwd(), 'deploy/Caddyfile'), 'utf8');
   const policies = [...caddy.matchAll(/Content-Security-Policy "([^"\n]+)"/g)];
   if (policies.length !== 2) throw new Error('Expected the login and app Caddy security policies');
@@ -489,8 +502,8 @@ async function main(): Promise<void> {
 
     const responsive = process.env.PWA_RESPONSIVE === '1';
     const options = {
-      isMobile: responsive || useWebKit,
-      hasTouch: responsive || useWebKit,
+      isMobile: responsive || useWebKit || history,
+      hasTouch: responsive || useWebKit || history,
       viewport: { width: 390, height: 844 },
       locale: 'ru-RU',
       permissions: [],
@@ -604,6 +617,20 @@ async function main(): Promise<void> {
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
     if (handoff) return await checkDeviceTransfer(page, mailer, emailA);
+    if (history) return await checkLongHistory(page, approveBackup);
+    if (versions) {
+      await waitForController(page);
+      const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
+      return await checkUpgrade(page, installedStart, versions, () => { servedDist = currentDist; },
+        addTransaction, expected => withTenant(runtime, owner, async client => {
+          const rows = await client.query('SELECT amount FROM transactions WHERE owner_id=$1', [owner]);
+          assert.equal(rows.rows.length, expected);
+          if (expected) assert.equal(Number(rows.rows[0].amount), 18.75);
+          const journal = await client.query(
+            "SELECT count(*) AS n FROM sync_journal WHERE owner_id=$1 AND entity='transactions'", [owner]);
+          assert.equal(Number(journal.rows[0].n), expected);
+        }));
+    }
     await checkWalletThemes(page);
     assert.equal(await form.getByRole('switch').count(), 0);
     const amountInput = form.getByLabel('Сумма', { exact: true });
@@ -621,6 +648,11 @@ async function main(): Promise<void> {
     await form.getByRole('button', { name: 'Готово', exact: true }).click();
     await dateButton.click();
     assert.equal(await dayInput.inputValue(), '2026-03-20T14:50');
+    await dayInput.fill('2024-02-29T23:59');
+    await form.getByRole('button', { name: 'Готово', exact: true }).click();
+    assert.match(await dateButton.innerText(), /29\.02\.24/);
+    await dateButton.click();
+    assert.equal(await dayInput.inputValue(), '2024-02-29T23:59');
     await form.getByRole('button', { name: 'Сегодня', exact: true }).click();
     assert.match(await dateButton.innerText(), /Сегодня/);
     assert.equal(await amountInput.getAttribute('inputmode'), 'decimal');
@@ -649,6 +681,19 @@ async function main(): Promise<void> {
     await amountInput.press('End');
     await amountInput.pressSequentially('30');
     await form.getByText('= 180 ₽', { exact: true }).waitFor();
+    // Editing an expression must not append to the wrong end or commit it.
+    await amountInput.evaluate((input: HTMLInputElement) => input.setSelectionRange(3, 4));
+    await form.getByRole('button', { name: '−', exact: true }).click();
+    assert.equal(await amountInput.inputValue(), '150-30');
+    await form.getByText('= 120 ₽', { exact: true }).waitFor();
+    await form.locator('.entry-math button').last().click();
+    assert.equal(await amountInput.inputValue(), '15030');
+    await form.getByRole('button', { name: '+', exact: true }).click();
+    assert.equal(await amountInput.inputValue(), '150+30');
+    await amountInput.press('Enter');
+    assert.ok(await amountInput.evaluate(node => document.activeElement !== node));
+    assert.equal(await amountInput.inputValue(), '150+30');
+    assert.equal(await form.locator('.entry-saved').count(), 0);
     await form.getByText('Еда', { exact: true }).click();
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: path.join(ARTIFACTS, '01-signed-in.png') });

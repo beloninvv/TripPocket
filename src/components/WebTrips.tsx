@@ -24,7 +24,7 @@ type Props = {
 export function WebTrips({ trips, active, loading, onToggle }: Props) {
   const { t, i18n } = useTranslation();
   const router = useRouter();
-  const { transactions, loading: transactionsLoading } = useTransactions();
+  const { transactions, loading: transactionsLoading } = useTransactions({ withTrip: true, type: 'expense' });
   const [busy, setBusy] = useState(false);
   const changing = useRef(false);
   const cards = useMemo(() => {

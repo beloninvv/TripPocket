@@ -26,7 +26,8 @@ import { TextField } from '../../src/components/TextField';
 import { ToggleRow } from '../../src/components/ToggleRow';
 import {
   useActiveTrip,
-  useFunds,
+  useHomeCurrency,
+  usePaymentFunds,
   useCategories,
   useSpheres,
   useTemplates,
@@ -58,8 +59,8 @@ export default function AddTransactionScreen() {
   const { trip, loading: loadingTrip } = useActiveTrip();
   const { categories } = useCategories();
   const { spheres } = useSpheres();
-  const { templates } = useTemplates();
-  const { funds: allFunds, reload: reloadFunds } = useFunds();
+  const { templates } = useTemplates(Platform.OS !== 'web');
+  const { funds: allFunds, reload: reloadFunds } = usePaymentFunds(Platform.OS === 'web');
   const funds = useMemo(() => allFunds.filter(f => !f.is_archived), [allFunds]);
   const [method, setMethod] = useState<PaymentMethod>('card');
   const [paymentFundId, setPaymentFundId] = useState('');
@@ -69,7 +70,7 @@ export default function AddTransactionScreen() {
   const paymentFund = Platform.OS === 'web' && type === 'expense' ? funds.find((f) => f.id === paymentFundId) : undefined;
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('');
-  const [home, setHome] = useState('RUB');
+  const home = useHomeCurrency();
   const [sphereId, setSphereId] = useState<string | null>(null);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [nativeInTrip, setInTrip] = useState(false);
@@ -93,17 +94,13 @@ export default function AddTransactionScreen() {
   const tripTouched = useRef(false);
   const categoryTouched = useRef(false);
 
-  // Сводка месяца для шапки
+  // Only the native entry screen displays monthly totals and templates.
   const monthFrom = startOfMonth(Date.now());
   const { transactions: monthTx, reload: reloadMonth } = useTransactions({
     type: 'expense',
     from: monthFrom,
     to: endOfMonth(monthFrom),
-  });
-
-  useEffect(() => {
-    getSetting('base_currency').then((c) => c && setHome(c));
-  }, []);
+  }, Platform.OS !== 'web');
 
   // Стартовая валюта: последняя использованная, иначе домашняя
   useEffect(() => {
@@ -269,7 +266,6 @@ export default function AddTransactionScreen() {
         setNote('');
         setSpentAt(null);
         setLinked(null);
-        reloadMonth();
         setSavedFlash(true);
         if (flashTimer.current) clearTimeout(flashTimer.current);
         flashTimer.current = setTimeout(() => setSavedFlash(false), 1800);
@@ -311,7 +307,7 @@ export default function AddTransactionScreen() {
         }
       }
       setMethod('card');
-      reloadMonth();
+      if (Platform.OS !== 'web') reloadMonth();
       // Привязка в PWA действует на одну покупку. В Expo Go сохраняем прошлый выбор.
       setAmount('');
       setNote('');

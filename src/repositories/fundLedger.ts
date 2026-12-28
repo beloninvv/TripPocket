@@ -11,7 +11,7 @@ export type FundOperation = 'purchase' | 'deposit' | 'return';
 export async function readFundLedger(db: SyncDatabase, filter: TransactionFilter = {}) {
   const rows: TransactionWithCategory[] = [];
   const unresolved: FundEntryRow[] = [];
-  if (filter.tripId || filter.type === 'income' ||
+  if (filter.tripId || filter.withTrip || filter.type === 'income' ||
       (filter.sphereId && filter.sphereId !== MAJOR_SPHERE_ID)) return { rows, unresolved };
   const transfers = filter.journal && !filter.type && !filter.sphereId && !filter.categoryId;
   const lines = await db.getAllAsync<FundLine>(

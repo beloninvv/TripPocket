@@ -117,13 +117,14 @@ export async function deleteFundEntry(id: string): Promise<void> {
  * в обзоре). Копилка в другой валюте, чем домашняя, в обзор не попадает.
  */
 export async function listOwnDeposits(
-  home: string
+  home: string, range?: { from: number; to: number }
 ): Promise<Pick<FundEntryRow, 'amount' | 'spent_at'>[]> {
   return getDb().getAllAsync<Pick<FundEntryRow, 'amount' | 'spent_at'>>(
     `SELECT CASE WHEN e.is_return = 1 THEN -e.amount ELSE e.amount END AS amount, e.spent_at
      FROM fund_entries e
      JOIN funds f ON f.id = e.fund_id AND f.user_id = e.user_id
-     WHERE (e.type = 'deposit' OR e.is_return = 1) AND e.source = 'me' AND f.currency = ?`,
-    [home]
+     WHERE (e.type = 'deposit' OR e.is_return = 1) AND e.source = 'me' AND f.currency = ?
+     ${range ? 'AND e.spent_at BETWEEN ? AND ?' : ''}`,
+    range ? [home, range.from, range.to] : [home]
   );
 }

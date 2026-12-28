@@ -35,13 +35,13 @@ export function currencySymbol(code: string): string {
   return byCode.get(code)?.symbol ?? code;
 }
 
+// The journal and charts format many values on every redraw.
+const whole = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const fractional = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 /** Форматирует сумму с символом валюты, напр. "1 500 ₽". */
 export function formatAmount(amount: number, code: string): string {
   const rounded = Math.round(amount * 100) / 100;
-  const hasFraction = rounded % 1 !== 0;
-  const formatted = rounded.toLocaleString('ru-RU', {
-    minimumFractionDigits: hasFraction ? 2 : 0,
-    maximumFractionDigits: 2,
-  });
+  const formatted = (rounded % 1 === 0 ? whole : fractional).format(rounded);
   return `${formatted} ${currencySymbol(code)}`;
 }

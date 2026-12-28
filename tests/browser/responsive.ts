@@ -43,11 +43,13 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
       await session?.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, bottom, left: side, right: side } });
-      if (['login', 'entry', 'en-locked'].includes(screen)) await assertViewportTheme(page, colorScheme);
+      // WebKit can acknowledge a resize before the fixed elements are laid out.
+      await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height]);
       await page.evaluate(async () => {
         await document.fonts.ready;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       });
+      if (['login', 'entry', 'en-locked'].includes(screen)) await assertViewportTheme(page, colorScheme);
       const issues = await lastAction.evaluate((action, { width, height, top, bottom, side }) => {
         let root = action.closest<HTMLElement>('.tp-page,.tp-entry,.tp-edit-entry,.tp-trip-form,main');
         if (!root) {

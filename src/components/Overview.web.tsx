@@ -1,21 +1,20 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { FundEntryRow, SphereRow, TripRow } from '../db/types';
-import { useActiveTrip, useOwnDeposits, useSpheres, useTransactions } from '../hooks/data';
+import { useActiveTrip, useSpheres, useTransactions, useWalletReport } from '../hooks/data';
 import { entryRoute, MAJOR_SPHERE_ID } from '../lib/fund';
 import { categoryLabel } from '../lib/category';
 import { formatAmount } from '../lib/currencies';
 import { addMonths, formatDay, formatMonth, formatTime, startOfDay, startOfMonth } from '../lib/date';
-import { getSetting } from '../repositories/settingsRepo';
 import type { TransactionWithCategory as Entry } from '../repositories/transactionsRepo';
 import {
   computeMonthlyHistory, computeMonthlyOverview, computeTripStats, savedByMonth,
-  type CategoryStat, type DayStat, type SphereStat,
+  type CategoryStat, type DayStat, type MonthlyOverview, type SphereStat,
 } from '../services/analytics';
-import { spendingReport, type Period } from '../services/spendingReport';
+import { overviewRange, spendingReport, type Period } from '../services/spendingReport';
 import { RecurringPayments, SpendingInsights } from './SpendingInsights';
 import { MonthNav, ProfileButton } from './WalletUI';
 import { overviewStyles } from './overviewStyles';
@@ -23,12 +22,11 @@ import { overviewStyles } from './overviewStyles';
 const palette = ['#168369', '#c27430', '#497cb7', '#8092c9', '#cb8492', '#a8af70', '#a78ace'];
 const category = (c: CategoryStat) => ({ name: c.name, is_default: c.isDefault });
 
-export function WebOverview() {
+export default function WebOverview() {
   const { t } = useTranslation();
   const router = useRouter();
   const { tripId } = useLocalSearchParams<{ tripId?: string }>();
-  const { trip } = useActiveTrip();
-  const { transactions, loading, unresolved = [] } = useTransactions();
+  const { trip, loading: tripLoading } = useActiveTrip();
   const active = trip && trip.id === tripId ? trip : null;
   const root = useRef<HTMLElement>(null);
   const [detailed, setDetailed] = useState(false);
@@ -76,9 +74,9 @@ export function WebOverview() {
           <option value={trip.id}>{trip.name}</option>
         </select>
       </label>}
-      {loading && transactions.length === 0 ? <p>{t('common.loading')}</p> : active
-        ? <TravelReport key={active.id} trip={active} rows={transactions} />
-        : <WalletReport rows={transactions} unresolved={unresolved} detailed={detailed}
+      {tripId && tripLoading && !trip ? <p>{t('common.loading')}</p> : active
+        ? <TravelReport key={active.id} trip={active} />
+        : <WalletReport detailed={detailed}
           filters={filters} sphere={sphere} spheres={spheres} setSphereId={setSphereId} skipTrips={skipTrips} skipMajor={skipMajor}
           setSkipTrips={setSkipTrips} setSkipMajor={setSkipMajor}
           showDetails={showDetails} toTop={() => root.current?.scrollTo({ top: 0 })} />}
@@ -86,9 +84,9 @@ export function WebOverview() {
   </section>;
 }
 
-function WalletReport({ rows, unresolved, toTop, detailed, filters, sphere, spheres, setSphereId, skipTrips, skipMajor,
+function WalletReport({ toTop, detailed, filters, sphere, spheres, setSphereId, skipTrips, skipMajor,
   setSkipTrips, setSkipMajor, showDetails }: {
-  rows: Entry[]; unresolved: FundEntryRow[]; toTop: () => void;
+  toTop: () => void;
   sphere?: SphereRow; spheres: SphereRow[]; setSphereId: (id: string) => void;
   detailed: boolean; filters: boolean; skipTrips: boolean; skipMajor: boolean;
   setSkipTrips: (value: boolean) => void; setSkipMajor: (value: boolean) => void;
@@ -96,26 +94,25 @@ function WalletReport({ rows, unresolved, toTop, detailed, filters, sphere, sphe
 }) {
   const { t, i18n } = useTranslation();
   const router = useRouter();
-  const [home, setHome] = useState('RUB');
   const [today, setToday] = useState(() => startOfDay(Date.now()));
   const [period, setPeriod] = useState<Period>('month');
-  const [month, setMonth] = useState<number | null>(null);
-  const deposits = useOwnDeposits(home);
+  const [month, setPickedMonth] = useState<number | null>(null);
   useFocusEffect(useCallback(() => {
-    let open = true;
-    getSetting('base_currency').then(code => { if (open && code) setHome(code); });
     const refresh = () => setToday(startOfDay(Date.now()));
     refresh();
     document.addEventListener('visibilitychange', refresh);
     const timer = setInterval(refresh, 60_000);
     return () => {
-      open = false;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
   }, []));
   const calendar = period === 'month';
-  const selected = month ?? startOfMonth(today);
+  const currentMonth = startOfMonth(today);
+  const selected = month ?? currentMonth;
+  const setMonth = (next: number) => setPickedMonth(next === currentMonth ? null : next);
+  const wallet = useWalletReport(overviewRange(period, selected, today, detailed));
+  const { transactions: rows = [], unresolved = [], deposits = [], home = 'RUB' } = wallet ?? {};
   const includesFunds = !skipMajor && (!sphere || sphere.id === MAJOR_SPHERE_ID);
   const reportRows = useMemo(() => skipMajor ? rows.filter(row => row.sphere_id !== MAJOR_SPHERE_ID) : rows,
     [rows, skipMajor]);
@@ -136,6 +133,8 @@ function WalletReport({ rows, unresolved, toTop, detailed, filters, sphere, sphe
   const filterLabel = [sphere?.name, skipTrips && t('report.noTrips'), skipMajor && t('appleReport.noMajor')].filter(Boolean).join(' · ');
   const filtered = !!filterLabel;
   const largest = pending.length ? null : data.biggest;
+
+  if (!wallet) return <p role="status">{t('common.loading')}</p>;
 
   return <>
     {filters && <section id="report-filters" className="report-tools" aria-label={t('report.filters')}>
@@ -247,8 +246,9 @@ function WalletReport({ rows, unresolved, toTop, detailed, filters, sphere, sphe
           <b>{cash(largest.value)} ›</b>
         </button>}
       </section>}
-      {calendar && !filtered && selected === startOfMonth(today) && <RecurringPayments rows={rows} today={today} />}
-      <Statement unresolved={unresolved} month={calendar ? selected : null} from={data.from} to={data.to} rows={rows} spheres={spheres} home={home}
+      {calendar && !filtered && selected === currentMonth && <RecurringPayments rows={rows} today={today} />}
+      <Statement statement={statement} deposits={deposits} unresolved={unresolved}
+        month={calendar ? selected : null} from={data.from} to={data.to} rows={rows} spheres={spheres} home={home}
         pick={value => { setMonth(value); toTop(); }} />
     </div>}
   </>;
@@ -260,10 +260,21 @@ function DayChart({ days, rows, currency, calendar }: {
   const { i18n, t } = useTranslation();
   const [selected, select] = useState<number | null>(null);
   const [grid, setGrid] = useState(false);
-  const drag = useRef<{ start: number; moved: boolean } | null>(null);
+  const drag = useRef<{
+    id: number; x: number; y: number; moved: boolean; previous: number | null;
+  } | null>(null);
+  const suppressClick = useRef(false);
   const peak = days.reduce((best, d) => d.total >= best.total ? d : best);
   const current = days.find(d => d.day === selected);
   const label = (day: number) => formatDay(day, i18n.language);
+  const barLabels = useMemo(() => days.map(d =>
+    formatDay(d.day, i18n.language) + ', ' + formatAmount(d.total, currency)), [days, currency, i18n.language]);
+  function endDrag(event: PointerEvent<HTMLDivElement>, cancelled: boolean) {
+    const active = drag.current;
+    if (!active || active.id !== event.pointerId) return;
+    if (cancelled && active.moved) select(active.previous);
+    drag.current = null;
+  }
   return <>
     {calendar && <div className="chart-choice">
       <button aria-pressed={!grid} onClick={() => setGrid(false)}>{t('insights.bars')}</button>
@@ -274,7 +285,7 @@ function DayChart({ days, rows, currency, calendar }: {
         {new Date(2024, 0, i + 1).toLocaleDateString(i18n.language, { weekday: 'short' })}
       </small>)}
       {days.map((d, i) => <button key={d.day} aria-pressed={current === d}
-        aria-label={label(d.day) + ', ' + formatAmount(d.total, currency)}
+        aria-label={barLabels[i]}
         style={{ gridColumnStart: i === 0 ? (new Date(d.day).getDay() + 6) % 7 + 1 : undefined,
           background: d.total > 0 ? `color-mix(in srgb,var(--accent) ${14 + 86 * d.total / peak.total}%,var(--paper))` : 'var(--wash)',
           color: d.total > peak.total * .57 ? 'var(--on-accent)' : 'var(--ink)' }}
@@ -282,24 +293,38 @@ function DayChart({ days, rows, currency, calendar }: {
     </div> : <div className="report-bars" role="group" aria-label={t('analytics.byDay')}
       style={{ touchAction: days.length <= 31 ? 'pan-y pinch-zoom' : 'auto' }}
       onPointerDown={event => {
-        drag.current = null;
-        if (!event.isPrimary || event.button !== 0 || days.length > 31) return;
-        drag.current = { start: event.clientX, moved: false };
+        if (!event.isPrimary || event.button !== 0) return;
+        suppressClick.current = false;
+        if (days.length > 31) return;
+        drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, previous: selected };
       }}
-      onPointerCancel={() => { drag.current = null; }}
+      onPointerUp={event => endDrag(event, false)}
+      onPointerCancel={event => endDrag(event, true)}
+      onLostPointerCapture={event => {
+        // A child bar loses its implicit touch capture when the chart takes it.
+        if (event.target === event.currentTarget) endDrag(event, true);
+      }}
       onPointerMove={event => {
-        if (!drag.current || !event.isPrimary || !(event.buttons & 1)) return;
-        if (Math.abs(event.clientX - drag.current.start) < 5 && !drag.current.moved) return;
-        drag.current.moved = true;
+        const active = drag.current;
+        if (!active || event.pointerId !== active.id || !(event.buttons & 1)) return;
+        if (!active.moved) {
+          const dx = Math.abs(event.clientX - active.x);
+          const dy = Math.abs(event.clientY - active.y);
+          if (Math.max(dx, dy) < 6) return;
+          suppressClick.current = true;
+          if (dy >= dx) { drag.current = null; return; }
+          active.moved = true;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
         const { left, width } = event.currentTarget.getBoundingClientRect();
         const index = Math.floor((event.clientX - left) / width * days.length);
         select(days[Math.max(0, Math.min(days.length - 1, index))].day);
       }}>
-      {days.map(d => <button key={d.day} aria-pressed={current === d}
-        aria-label={label(d.day) + ', ' + formatAmount(d.total, currency)}
+      {days.map((d, i) => <button key={d.day} aria-pressed={current === d}
+        aria-label={barLabels[i]}
         onClick={event => {
-          if (!event.detail || !drag.current?.moved) select(current === d ? null : d.day);
-          drag.current = null;
+          if (!event.detail || !suppressClick.current) select(current === d ? null : d.day);
+          suppressClick.current = false;
         }}>
         <i className={(current ?? peak) === d && d.total ? 'peak' : ''}
           style={{ height: (peak.total ? d.total / peak.total * 100 : 0) + '%' }} />
@@ -403,19 +428,15 @@ function Weekdays({ totals, currency }: { totals: number[]; currency: string }) 
   </section>;
 }
 
-function Statement({ rows, unresolved, spheres, home, month, from, to, pick }: {
+function Statement({ rows, unresolved, spheres, home, month, from, to, pick, statement: m, deposits }: {
+  statement: MonthlyOverview;
+  deposits: Pick<FundEntryRow, 'amount' | 'spent_at'>[];
   unresolved: FundEntryRow[];
   rows: Entry[]; spheres: SphereRow[]; home: string; month: number | null; from: number; to: number; pick: (month: number) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const deposits = useOwnDeposits(home);
   const [metric, setMetric] = useState('expense');
   const saved = useMemo(() => savedByMonth(deposits), [deposits]);
-  const m = useMemo(() => {
-    const own = deposits.reduce((sum, d) => sum + (d.spent_at >= from && d.spent_at < to ? d.amount : 0), 0);
-    return computeMonthlyOverview(startOfMonth(from),
-      rows.filter(r => r.spent_at >= from && r.spent_at < to), spheres, home, own);
-  }, [rows, from, to, spheres, home, deposits]);
   const showMonths = month != null;
   const history = useMemo(() => showMonths ? computeMonthlyHistory(rows, home, saved).slice(-12) : [],
     [rows, home, saved, showMonths]);
@@ -453,10 +474,9 @@ function Statement({ rows, unresolved, spheres, home, month, from, to, pick }: {
       {month != null && m.bySphere.map(s => <div key={JSON.stringify(s.sphereId)} className="report-line">
         <span>{s.name ?? t('overview.noSphere')}
           <small>{cash(s.avgPerDay)} / {t('overview.day')}</small>
-          {s.dailyLimit != null && <small>{t('overview.limit')} · {cash(s.dailyLimit)} / {t('overview.day')}</small>}
         </span>
         <b>{cash(s.total)}{s.monthlyLimit != null && <small>{t('overview.limit')} · {cash(s.monthlyLimit)}</small>}
-          {s.overLimit && <small className="up">{t('overview.overLimit')}</small>}</b>
+          {s.monthlyLimit != null && s.total > s.monthlyLimit && <small className="up">{t('overview.overLimit')}</small>}</b>
       </div>)}
     </section>
     {history.length > 1 && <section className="report-section">
@@ -476,13 +496,14 @@ function Statement({ rows, unresolved, spheres, home, month, from, to, pick }: {
   </>;
 }
 
-function TravelReport({ trip, rows }: { trip: TripRow; rows: Entry[] }) {
+function TravelReport({ trip }: { trip: TripRow }) {
   const { t } = useTranslation();
-  const expenses = useMemo(() => rows.filter(r => r.trip_id === trip.id && r.type === 'expense'), [rows, trip.id]);
+  const { transactions: expenses, loading } = useTransactions({ tripId: trip.id, type: 'expense' });
   const stats = useMemo(() => computeTripStats(trip, expenses), [trip, expenses]);
   const [cumulative, setCumulative] = useState(false);
   const cash = (n: number) => formatAmount(n, stats.base);
   const series = cumulative ? stats.cumulative : stats.byDay;
+  if (loading && !expenses.length) return <p role="status">{t('common.loading')}</p>;
   return <>
     <div className="report-summary">
       <p>{trip.name} · {t('analytics.spent')}</p>

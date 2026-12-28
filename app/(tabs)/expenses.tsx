@@ -1,13 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { WebJournal } from '../../src/components/WebJournal';
 import { Screen } from '../../src/components/Screen';
 import { TextField } from '../../src/components/TextField';
-import { useSpheres, useTransactions } from '../../src/hooks/data';
+import { useHomeCurrency, useSpheres, useTransactions } from '../../src/hooks/data';
 import type { TransactionType } from '../../src/db/types';
 import { entryRoute } from '../../src/lib/fund';
 import { deleteFundEntry, FundUnavailableError } from '../../src/repositories/fundsRepo';
@@ -23,7 +23,6 @@ import {
 } from '../../src/lib/date';
 import type { TransactionWithCategory } from '../../src/repositories/transactionsRepo';
 import { deleteTransaction } from '../../src/repositories/transactionsRepo';
-import { getSetting } from '../../src/repositories/settingsRepo';
 import { confirmAction, notify } from '../../src/components/feedback';
 import {
   assertWriteIdentity,
@@ -39,13 +38,11 @@ export default function JournalScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { spheres } = useSpheres();
 
-  const [month, setMonth] = useState(() => startOfMonth(Date.now()));
-  const [home, setHome] = useState('RUB');
-  useFocusEffect(useCallback(() => {
-    let open = true;
-    getSetting('base_currency').then(code => { if (open && code) setHome(code); });
-    return () => { open = false; };
-  }, []));
+  const [picked, setPicked] = useState<number | null>(null);
+  const current = startOfMonth(Date.now());
+  const month = picked ?? current;
+  const setMonth = (next: number) => setPicked(next === current ? null : next);
+  const home = useHomeCurrency();
   const [typeFilter, setTypeFilter] = useState<TransactionType | null>(null);
   const [sphereFilter, setSphereFilter] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -61,16 +58,19 @@ export default function JournalScreen() {
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return transactions;
+    const matches = new Map<string, boolean>();
     return transactions.filter((tx) => {
-      const label = categoryLabel(
-        { name: tx.category_name, is_default: tx.category_is_default },
-        t
-      ).toLowerCase();
-      return (tx.note ?? '').toLowerCase().includes(q) || label.includes(q);
+      if (tx.note?.toLowerCase().includes(q)) return true;
+      const key = tx.category_is_default + ':' + tx.category_name;
+      if (!matches.has(key)) {
+        const label = categoryLabel({ name: tx.category_name, is_default: tx.category_is_default }, t);
+        matches.set(key, label.toLowerCase().includes(q));
+      }
+      return matches.get(key);
     });
   }, [transactions, query, t]);
 
-  const isCurrentMonth = month === startOfMonth(Date.now());
+  const isCurrentMonth = month === current;
 
   async function confirmDelete(tx: TransactionWithCategory) {
     const identity = captureWriteIdentity();
@@ -119,14 +119,14 @@ export default function JournalScreen() {
     <Screen title={t('expenses.title')}>
       {/* Навигация по месяцам */}
       <View style={styles.monthRow}>
-        <Pressable hitSlop={10} onPress={() => setMonth((m) => addMonths(m, -1))}>
+        <Pressable hitSlop={10} onPress={() => setMonth(addMonths(month, -1))}>
           <Ionicons name="chevron-back" size={22} color={colors.textMuted} />
         </Pressable>
         <Text style={styles.monthLabel}>{formatMonth(month, i18n.language)}</Text>
         <Pressable
           hitSlop={10}
           disabled={isCurrentMonth}
-          onPress={() => setMonth((m) => addMonths(m, 1))}
+          onPress={() => setMonth(addMonths(month, 1))}
         >
           <Ionicons
             name="chevron-forward"

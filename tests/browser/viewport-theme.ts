@@ -19,6 +19,7 @@ export async function assertViewportTheme(page: Page, scheme: Scheme) {
         .filter(el => el !== null).map(el => getComputedStyle(el).backgroundColor),
       meta: metas.filter(tag => !tag.media || matchMedia(tag.media).matches).map(tag => tag.content.toLowerCase()),
       scheme: getComputedStyle(document.documentElement).colorScheme,
+      edge: { width: innerWidth, height: innerHeight, box: box?.toJSON() },
       fullWidthEdge: !!edge && !!box && box.top === 0 && box.left === 0 && box.right >= innerWidth - 1 &&
         box.height > 10 && getComputedStyle(edge).position === 'fixed' && getComputedStyle(edge).pointerEvents === 'none',
     };
@@ -27,7 +28,7 @@ export async function assertViewportTheme(page: Page, scheme: Scheme) {
   assert.deepEqual(result.colors, Array(page.url().includes('/login/') ? 3 : 4).fill(color));
   assert.deepEqual(result.meta, [expected]);
   assert.equal(result.scheme, scheme);
-  assert.ok(result.fullWidthEdge, 'the top edge must remain fixed without taking touch input');
+  assert.ok(result.fullWidthEdge, 'the top edge must remain fixed without taking touch input ' + JSON.stringify(result.edge));
 }
 
 export async function checkWalletThemes(page: Page) {

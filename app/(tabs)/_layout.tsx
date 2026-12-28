@@ -50,6 +50,8 @@ export default function TabsLayout() {
     >
       {routes.map(([name, label, icon]) => (
         <Tabs.Screen key={name} name={name} options={{
+          // Warm up the two most-used reports. Data is still read only on focus.
+          lazy: Platform.OS !== 'web' || (name !== 'analytics' && name !== 'expenses'),
           title: t(`tabs.${label}`),
           tabBarIcon: ({ color, size }) => <Ionicons name={name === 'analytics' && Platform.OS !== 'web'
             ? 'pie-chart-outline' : icon} color={color as string} size={size} />,

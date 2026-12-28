@@ -1,9 +1,10 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { useAccount } from '../providers/auth/context';
 
 import { listCategories } from '../repositories/categoriesRepo';
 import { listSpheres } from '../repositories/spheresRepo';
+import { getSetting } from '../repositories/settingsRepo';
 import {
   loadTransactions,
   TransactionFilter,
@@ -22,26 +23,44 @@ import type {
 } from '../db/types';
 
 /** Перезагружает данные каждый раз, когда экран получает фокус. */
-function useFocusLoader<T>(loader: () => Promise<T>, initial: T) {
-  const [data, setData] = useState<T>(initial);
+function useFocusLoader<T>(loader: () => Promise<T>, initial: T,
+  { revision, enabled = true }: { revision?: string; enabled?: boolean } = {}) {
+  const [result, setResult] = useState({ loader, data: initial });
   const [loading, setLoading] = useState(true);
+  const request = useRef(0);
+  const active = useRef<typeof loader | null>(null);
 
   const reload = useCallback(async () => {
+    // A previous screen's async edit can finish after a new filter has loaded.
+    if (active.current !== loader) return;
+    const id = ++request.current;
     setLoading(true);
     try {
-      setData(await loader());
+      const data = await loader();
+      if (request.current === id) setResult({ loader, data });
     } finally {
-      setLoading(false);
+      if (request.current === id) setLoading(false);
     }
   }, [loader]);
 
   useFocusEffect(
     useCallback(() => {
+      if (!enabled) return;
+      active.current = loader;
       reload();
-    }, [reload])
+      // A late query must not replace the month/filter selected since it began.
+      return () => { active.current = null; request.current++; };
+    }, [loader, reload, revision, enabled])
   );
 
-  return { data, loading, reload };
+  return { data: result.data, current: result.loader === loader, loading: enabled && loading, reload };
+}
+
+const getHome = async () => (await getSetting('base_currency')) || 'RUB';
+
+export function useHomeCurrency() {
+  const revision = useAccount()?.status?.cursor;
+  return useFocusLoader(getHome, 'RUB', { revision }).data;
 }
 
 export function useActiveTrip() {
@@ -63,13 +82,21 @@ export function useCategories() {
 }
 
 export function useSpheres() {
-  const { data, loading, reload } = useFocusLoader<SphereRow[]>(listSpheres, []);
+  const revision = useAccount()?.status?.cursor;
+  const { data, loading, reload } = useFocusLoader<SphereRow[]>(listSpheres, [], { revision });
   return { spheres: data, loading, reload };
 }
 
-export function useTemplates() {
-  const { data, loading, reload } = useFocusLoader<TemplateRow[]>(listTemplates, []);
+export function useTemplates(enabled = true) {
+  const { data, loading, reload } = useFocusLoader<TemplateRow[]>(listTemplates, [], { enabled });
   return { templates: data, loading, reload };
+}
+
+/** The payment picker needs only fund names and currencies, not their history. */
+export function usePaymentFunds(enabled: boolean) {
+  const revision = useAccount()?.status?.cursor;
+  const { data, reload } = useFocusLoader<FundRow[]>(listFunds, [], { enabled, revision });
+  return { funds: data, reload };
 }
 
 /** Все копилки с записями — для списка. */
@@ -109,7 +136,22 @@ export function useOwnDeposits(home: string) {
   return data;
 }
 
-export function useTransactions(filter?: TransactionFilter) {
+/** Publish amounts, deposits and their currency together, for the same range. */
+export function useWalletReport(range?: { from: number; to: number }) {
+  const revision = useAccount()?.status?.cursor;
+  const loader = useCallback(async () => {
+    const [home, ledger] = await Promise.all([getHome(), loadTransactions(range)]);
+    const deposits = await listOwnDeposits(home, range);
+    return { ...ledger, home, deposits };
+  }, [range?.from, range?.to]);
+  const { data, current } = useFocusLoader(loader, null, { revision });
+  return current ? data : null;
+}
+
+const emptyLedger = { transactions: [] as TransactionWithCategory[], unresolved: [] as FundEntryRow[] };
+
+export function useTransactions(filter?: TransactionFilter, enabled = true) {
+  const revision = useAccount()?.status?.cursor;
   const loader = useCallback(
     () => loadTransactions(filter),
     [
@@ -117,13 +159,12 @@ export function useTransactions(filter?: TransactionFilter) {
       filter?.type,
       filter?.sphereId,
       filter?.tripId,
+      filter?.withTrip,
       filter?.categoryId,
       filter?.from,
       filter?.to,
     ]
   );
-  const { data, loading, reload } = useFocusLoader<{
-    transactions: TransactionWithCategory[]; unresolved: FundEntryRow[];
-  }>(loader, { transactions: [], unresolved: [] });
-  return { ...data, loading, reload };
+  const { data, current, loading, reload } = useFocusLoader(loader, emptyLedger, { revision, enabled });
+  return { ...(enabled && current ? data : emptyLedger), loading: enabled && (loading || !current), reload };
 }

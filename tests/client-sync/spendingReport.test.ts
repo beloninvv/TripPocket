@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { TransactionWithCategory } from '../../src/repositories/transactionsRepo';
 import { compareSpending, monthProjection, monthRanges, recurringCandidates } from '../../src/services/spendingInsights';
-import { spendingReport, type Period } from '../../src/services/spendingReport';
+import { overviewRange, spendingReport, type Period } from '../../src/services/spendingReport';
+import { addMonths, endOfMonth, startOfMonth } from '../../src/lib/date';
+import { currencySymbol, formatAmount } from '../../src/lib/currencies';
 
 const day = (n: number) => new Date(2026, 2, n).getTime();
 function tx(date: number, amount: number, extra: Partial<TransactionWithCategory> = {}): TransactionWithCategory {
@@ -17,6 +19,42 @@ const report = (rows: TransactionWithCategory[], period: Period = 7, anchor = da
   spendingReport(rows, [], 'RUB', period, anchor, { skipTrips: false, sphere: null });
 
 describe('spending windows', () => {
+  it('keeps the previous month and both rolling windows without reading older history', () => {
+    for (const today of [day(1), day(31), new Date(2024, 1, 29).getTime(), new Date(2026, 10, 4).getTime()]) {
+      const month = startOfMonth(today);
+      const range = overviewRange('month', month, today, false)!;
+      assert.equal(range.to, endOfMonth(today));
+      assert.ok(range.from >= addMonths(month, -2));
+      assert.deepEqual(range, overviewRange('month', addMonths(month, -1), today, false));
+      for (const period of ['month', 30, 7, 1] as const) {
+        const { from, to, before } = report([], period, today);
+        const rows = [before - 1, before, from - 1, from, to - 1, to]
+          .map((ts, i) => tx(ts, i + 1));
+        const inRange = rows.filter(r => r.spent_at >= range.from && r.spent_at <= range.to);
+        assert.deepEqual(report(inRange, period, today), report(rows, period, today));
+        if (period !== 'month') {
+          assert.deepEqual(overviewRange(period, addMonths(month, -8), today, true), range);
+        }
+      }
+    }
+  });
+  it('loads one older month through its last millisecond and full history for details', () => {
+    const feb = new Date(2024, 1, 1).getTime();
+    assert.deepEqual(overviewRange('month', feb, day(10), false),
+      { from: feb, to: new Date(2024, 2, 1).getTime() - 1 });
+    assert.equal(overviewRange('month', feb, day(10), true), undefined);
+  });
+  it('retains the original currency display for fractions, negatives and custom codes', () => {
+    for (const value of [0, -0.003, -1234, 0.01, 1.1, 29.995, -15.099, 1_234_567.8]) {
+      const rounded = Math.round(value * 100) / 100;
+      const old = rounded.toLocaleString('ru-RU', {
+        minimumFractionDigits: rounded % 1 ? 2 : 0, maximumFractionDigits: 2,
+      });
+      for (const code of ['RUB', 'EUR', 'AAA']) {
+        assert.equal(formatAmount(value, code), old + ' ' + currencySymbol(code));
+      }
+    }
+  });
   it('uses adjacent local calendar windows across a month and DST boundary', () => {
     const result = report([tx(day(-3), 2), tx(day(-4), 500), tx(day(3), 2),
       tx(day(4), 5), tx(day(11) - 1, 3), tx(day(11), 9), tx(day(5), 99, { type: 'income' })]);

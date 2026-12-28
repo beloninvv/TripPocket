@@ -53,6 +53,7 @@ export function WebJournal(p: Props) {
   const [deleting, setDeleting] = useState<string | null>(null);
   const filtered = p.typeFilter !== null || p.sphereFilter !== null || p.query.trim().length > 0;
   const pending = p.transactions.some(tx => tx.fund_operation === 'purchase' && tx.fund_share == null);
+  const awaitingRows = p.loading && p.transactions.length === 0;
   const { days, expenses, income, missing } = useMemo(() => {
     const grouped = new Map<number, Day>();
     let expenseTotal = 0;
@@ -119,14 +120,14 @@ export function WebJournal(p: Props) {
           <h1>{t('expenses.title')}</h1>
           <div className="journal-head-actions"><MonthNav month={p.month} onChange={p.onMonth} /><ProfileButton /></div>
         </header>
-        <div className="journal-summary" aria-label={t('expenses.visibleTotals')}>
+        <div className="journal-summary" aria-label={t('expenses.visibleTotals')} aria-busy={awaitingRows}>
           <div>
             <span>{t('payment.totals')}</span>
-            <strong>{formatAmount(expenses, p.home)}</strong>
+            <strong>{awaitingRows ? '…' : formatAmount(expenses, p.home)}</strong>
           </div>
           <div>
             <span>{t('overview.income')}</span>
-            <strong className="journal-positive">+{formatAmount(income, p.home)}</strong>
+            <strong className="journal-positive">{awaitingRows ? '…' : '+' + formatAmount(income, p.home)}</strong>
           </div>
         </div>
         {filtered && <div className="journal-summary-caption"><button className="journal-reset" onClick={p.onReset}>{t('expenses.reset')}</button></div>}
@@ -136,7 +137,7 @@ export function WebJournal(p: Props) {
           {t('expenses.missingRates', { count: missing })}
         </p>}
         <div className="journal-tools">
-          <span>{t(filtered ? 'expenses.filteredCount' : 'expenses.entryCount', { count: p.transactions.length })}</span>
+          <span>{awaitingRows ? '…' : t(filtered ? 'expenses.filteredCount' : 'expenses.entryCount', { count: p.transactions.length })}</span>
           <div>
             <button type="button" className="journal-tool" aria-label={t('appleJournal.searchToggle')}
               aria-expanded={searchOpen || !!p.query} aria-controls="journal-search"
@@ -169,7 +170,7 @@ export function WebJournal(p: Props) {
             {sphere.name}
           </button>)}
         </div>}
-        {p.loading && p.transactions.length === 0 ? <div className="journal-loading" role="status">
+        {awaitingRows ? <div className="journal-loading" role="status">
           {t('common.loading')}
         </div> : p.transactions.length === 0 ? <div className="journal-empty">
           <span className="journal-empty-icon"><Ionicons name={filtered ? 'search-outline' : 'receipt-outline'}
@@ -246,7 +247,9 @@ function SwipeRecord({ opened, disabled, readOnly, onReveal, onEdit, onDelete, d
   children: ReactNode;
 }) {
   const { t } = useTranslation();
-  const gesture = useRef<{ x: number; y: number; initial: number; direction: 'pending' | 'horizontal' | 'vertical' } | null>(null);
+  const gesture = useRef<{
+    id: number; x: number; y: number; initial: number; direction: 'pending' | 'horizontal' | 'vertical';
+  } | null>(null);
   const skipClick = useRef(false);
   const [offset, setOffset] = useState<number | null>(null);
   if (readOnly) return <article className="journal-row">
@@ -254,22 +257,23 @@ function SwipeRecord({ opened, disabled, readOnly, onReveal, onEdit, onDelete, d
   </article>;
   function move(event: PointerEvent<HTMLButtonElement>) {
     const active = gesture.current;
-    if (!active || active.direction === 'vertical') return;
+    if (!active || active.id !== event.pointerId || active.direction === 'vertical') return;
     const dx = event.clientX - active.x;
     const dy = event.clientY - active.y;
     if (active.direction === 'pending') {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
+      // Some browsers still send a click at the end of a short scroll.
+      skipClick.current = true;
       if (Math.abs(dx) <= Math.abs(dy) * 1.3) { active.direction = 'vertical'; return; }
       active.direction = 'horizontal';
-      event.currentTarget.setPointerCapture(event.pointerId);
     }
-    skipClick.current = true;
     setOffset(Math.max(-84, Math.min(0, active.initial + dx)));
   }
   function finish(event: PointerEvent<HTMLButtonElement>, cancelled = false) {
     const active = gesture.current;
-    if (active?.direction === 'horizontal') {
-      onReveal(cancelled ? opened : active.initial + event.clientX - active.x < -38);
+    if (!active || active.id !== event.pointerId) return;
+    if (!cancelled && active.direction === 'horizontal') {
+      onReveal(active.initial + event.clientX - active.x < -38);
     }
     gesture.current = null;
     setOffset(null);
@@ -279,18 +283,22 @@ function SwipeRecord({ opened, disabled, readOnly, onReveal, onEdit, onDelete, d
       aria-hidden={!opened} disabled={disabled || !opened} onClick={onDelete}>{t('common.delete')}</button>
     <button type="button" className="journal-record" style={offset === null ? undefined : { transform: `translateX(${offset}px)` }}
       onPointerDown={(event) => {
-        if (!event.isPrimary || event.button !== 0) return;
+        if (!event.isPrimary || event.button !== 0 || disabled) return;
         skipClick.current = false;
-        gesture.current = { x: event.clientX, y: event.clientY, initial: opened ? -84 : 0, direction: 'pending' };
+        gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, initial: opened ? -84 : 0, direction: 'pending' };
+        event.currentTarget.setPointerCapture(event.pointerId);
       }} onPointerMove={move} onPointerUp={event => finish(event)} onPointerCancel={event => finish(event, true)}
+      onLostPointerCapture={event => {
+        if (event.target === event.currentTarget) finish(event, true);
+      }}
       onContextMenu={event => { event.preventDefault(); onReveal(true); }}
       onKeyDown={event => {
         if (event.key === 'Delete' || event.key === 'Backspace' || event.key === 'ArrowLeft') {
           event.preventDefault(); onReveal(true);
         } else if (event.key === 'Escape' || event.key === 'ArrowRight') onReveal(false);
       }}
-      onClick={() => {
-        if (skipClick.current) { skipClick.current = false; return; }
+      onClick={event => {
+        if (disabled || (event.detail > 0 && skipClick.current)) { skipClick.current = false; return; }
         if (opened) onReveal(false); else onEdit();
       }}>{children}</button>
   </article>;

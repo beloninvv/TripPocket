@@ -35,7 +35,8 @@ it('projects purchases once, journal transfers never enter personal spending, ed
     assert.equal(computeMonthlyOverview(day, rows, [], 'RUB').expense, 2000);
     assert.deepEqual(entryRoute(rows[0]), { pathname: '/fund/entry', params: { fundId: 'wedding', entryId: 'shared' } });
     assert.equal((await readFundLedger(db, { journal: true, sphereId: 'sphere_major' })).rows.length, 2);
-    for (const filter of [{ type: 'income' as const }, { tripId: 'trip' }, { sphereId: 'sphere_daily' }, { to: day - 1 }, { from: day + 1 }]) {
+    for (const filter of [{ type: 'income' as const }, { tripId: 'trip' }, { withTrip: true },
+      { sphereId: 'sphere_daily' }, { to: day - 1 }, { from: day + 1 }]) {
       assert.equal((await readFundLedger(db, filter)).rows.length, 0);
     }
     await writeFundEntry(db, 'shared', { ...payment, personalAmount: 2500 }, true);

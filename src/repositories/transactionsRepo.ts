@@ -39,6 +39,7 @@ export type TransactionFilter = {
   type?: TransactionType;
   sphereId?: string;
   tripId?: string;
+  withTrip?: boolean;
   categoryId?: string;
   from?: number;
   to?: number;
@@ -50,6 +51,7 @@ export async function loadTransactions(filter?: TransactionFilter) {
   if (filter?.type) { where.push('tx.type = ?'); params.push(filter.type); }
   if (filter?.sphereId) { where.push('tx.sphere_id = ?'); params.push(filter.sphereId); }
   if (filter?.tripId) { where.push('tx.trip_id = ?'); params.push(filter.tripId); }
+  else if (filter?.withTrip) where.push('tx.trip_id IS NOT NULL');
   if (filter?.categoryId) { where.push('tx.category_id = ?'); params.push(filter.categoryId); }
   if (filter?.from != null) { where.push('tx.spent_at >= ?'); params.push(filter.from); }
   if (filter?.to != null) { where.push('tx.spent_at <= ?'); params.push(filter.to); }

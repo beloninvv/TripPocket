@@ -75,13 +75,30 @@ export function WebEntryForm(p: Props) {
   const sphere = p.spheres.find((s) => s.id === p.sphereId);
   const currentDay = p.spentAt == null || startOfDay(p.spentAt) === startOfDay(Date.now());
   const previousDay = p.spentAt != null && startOfDay(p.spentAt) === startOfDay(yesterday.getTime());
-  const date = currentDay ? t('common.today') : previousDay ? t('add.yesterday') : formatDay(p.spentAt!, i18n.language);
+  const chosen = new Date(p.spentAt ?? Date.now());
+  const date = currentDay ? t('common.today') : previousDay ? t('add.yesterday') :
+    chosen.getFullYear() === new Date().getFullYear() ? formatDay(chosen.getTime(), i18n.language) :
+    chosen.toLocaleDateString(i18n.language, { day: '2-digit', month: '2-digit', year: '2-digit' });
   const icon = (name: keyof typeof Ionicons.glyphMap, color = colors.textMuted, size = 18) =>
     <Ionicons name={name} color={color} size={size} />;
   const [calculator, setCalculator] = useState(false);
   // Keep the draft blocked until the user explicitly picks another source.
   const missingFund = expense && !!p.paymentFundId && !fund;
   const payment = missingFund ? '' : fund ? 'fund:' + fund.id : p.paymentMethod;
+  function mathKey(operator: string) {
+    const input = amountInput.current;
+    if (!input || input !== document.activeElement) {
+      p.onAmount(operator ? p.amount + operator : p.amount.slice(0, -1));
+      return;
+    }
+    // Keep the numeric keyboard open and respect a cursor or selection in
+    // the middle of an expression. An empty operator is the backspace key.
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    const from = !operator && start === end ? Math.max(0, start - 1) : start;
+    input.setRangeText(operator, from, end, 'end');
+    p.onAmount(input.value);
+  }
   function changePayment(next: string) {
     if (next === 'cash' || next === 'card') {
       p.onPaymentFund('');
@@ -132,6 +149,12 @@ export function WebEntryForm(p: Props) {
               if (event.target === event.currentTarget) amountInput.current?.focus();
             }}>
               <input ref={amountInput} aria-label={t('common.amount')} inputMode="decimal" enterKeyHint="done" autoComplete="off" spellCheck={false}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    event.currentTarget.blur();
+                  }
+                }}
                 value={p.amount} placeholder={t('add.amountPlaceholder')} onChange={e => {
                   // Reject the whole edit so pasted text cannot silently change the amount.
                   if (/^[0-9.,+*/()\s-]*$/.test(e.target.value)) p.onAmount(e.target.value);
@@ -167,18 +190,18 @@ export function WebEntryForm(p: Props) {
               </label>}
               <button className="entry-calculator" aria-label={t('payment.calculator')} aria-expanded={calculator}
                 onPointerDown={event => {
-                  if (document.activeElement?.getAttribute('inputmode') === 'decimal') event.preventDefault();
+                  if (document.activeElement === amountInput.current) event.preventDefault();
                 }}
                 onClick={() => setCalculator(!calculator)}>{icon('calculator-outline', colors.text, 21)}</button>
             </div>
             {missingFund && <div role="alert" className="entry-preview">{t('funds.unavailable')}</div>}
             {calculator && <div className="entry-math" onPointerDown={(event) => {
                 // Pressing a math key should not close the phone's numeric keyboard.
-                if (document.activeElement?.getAttribute('inputmode') === 'decimal') event.preventDefault();
+                if (document.activeElement === amountInput.current) event.preventDefault();
             }}>
               {Object.entries({ '+': '+', '-': '−', '*': '×', '/': '÷' }).map(([op, label]) =>
-                <button key={op} onClick={() => p.onAmount(p.amount + op)}>{label}</button>)}
-              <button aria-label={t('add.backspace')} onClick={() => p.onAmount(p.amount.slice(0, -1))}>
+                <button key={op} onClick={() => mathKey(op)}>{label}</button>)}
+              <button aria-label={t('add.backspace')} onClick={() => mathKey('')}>
                 {icon('backspace-outline', colors.textMuted, 21)}
               </button>
             </div>}
