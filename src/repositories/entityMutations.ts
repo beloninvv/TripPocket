@@ -1,5 +1,7 @@
 import { LOCAL_USER_ID } from '../db/migrations';
-import { serializedTransaction, type SyncDatabase } from '../sync/db';
+import { runSerialized, serializedTransaction, type SyncDatabase } from '../sync/db';
+import { settleMatchingSettings } from '../sync/settingMatches';
+import { isSyncedSetting, type SettingKey } from '../sync/types';
 
 /**
  * Multi-statement business mutations kept free of Expo imports so they can be
@@ -7,6 +9,23 @@ import { serializedTransaction, type SyncDatabase } from '../sync/db';
  * serialized transaction, so its row changes and sync-capture triggers are
  * atomic with respect to remote apply and other writes.
  */
+
+/** In the PWA a new local choice may itself settle an earlier conflict offline. */
+export async function writeSetting(
+  db: SyncDatabase, key: SettingKey, value: string, accountMode: boolean
+): Promise<void> {
+  const sql = `INSERT INTO settings (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    WHERE settings.value IS NOT excluded.value`;
+  if (!accountMode || !isSyncedSetting(key)) {
+    await runSerialized(db, sql, [key, value]);
+    return;
+  }
+  await serializedTransaction(db, async tx => {
+    const result = await tx.runAsync(sql, [key, value]);
+    if (result.changes) await settleMatchingSettings(tx, Date.now(), key);
+  });
+}
 
 /** Deletes a trip and all of its journal entries, then repairs active trip. */
 export async function deleteTripRows(db: SyncDatabase, id: string): Promise<void> {

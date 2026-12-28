@@ -1,4 +1,4 @@
-import { SETTINGS_KEYS, type SyncEntity } from './types';
+import { SYNCED_SETTING_KEYS, type SyncEntity } from './types';
 import type { SyncDatabase } from './db';
 
 /** Business tables captured by SQLite triggers, in dependency order. */
@@ -16,7 +16,7 @@ export const ENTITY_TABLES: Record<SyncEntity, string> = {
 
 export const SYNC_SCHEMA_VERSION = 1;
 
-const SETTINGS_LIST = SETTINGS_KEYS.map((key) => `'${key}'`).join(', ');
+const SETTINGS_LIST = SYNCED_SETTING_KEYS.map((key) => `'${key}'`).join(', ');
 
 type TriggerSpec = {
   entity: SyncEntity;

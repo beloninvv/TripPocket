@@ -2,6 +2,8 @@ import { assertSameOwner, bootstrapAccount, isBootstrapComplete } from './bootst
 import { serializedTransaction, flushWrites, type SyncDatabase } from './db';
 import { SyncHttpError, SyncNetworkError, type SyncTransport } from './transport';
 import { ensureSyncSchema, getMeta, setMeta } from './schema';
+import { clearDeviceSettingSyncState } from './store';
+import { settleMatchingSettings } from './settingMatches';
 import { SyncEngine, type SyncEngineOptions } from './engine';
 import {
   AccountIdentityMismatchError,
@@ -271,6 +273,12 @@ export async function openAccountSync(options: OpenAccountOptions): Promise<Acco
     } else if (existingOrigin === null) {
       await serializedTransaction(db, (tx) => setMeta(tx, 'bootstrap_origin', origin));
     }
+
+    // Reconcile legacy settings before either bootstrap or offline resume.
+    await serializedTransaction(db, async (tx) => {
+      await clearDeviceSettingSyncState(tx, now());
+      await settleMatchingSettings(tx, now());
+    });
 
     const transport = resolveTransport(deps, serverUserId);
     const resumePolicy = options.resumePolicy ?? deps.resumePolicy ?? 'revalidate';

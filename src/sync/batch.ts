@@ -10,7 +10,7 @@ import {
   listOutbox,
   setOutboxStatus,
 } from './store';
-import type { JsonObject, SyncEntity, SyncOutboxEntry, WireOperation } from './types';
+import { isSyncedSetting, type JsonObject, type SyncEntity, type SyncOutboxEntry, type WireOperation } from './types';
 
 export const DEFAULT_BATCH_MAX_OPERATIONS = 100;
 export const DEFAULT_BATCH_MAX_BYTES = 512 * 1024;
@@ -73,6 +73,10 @@ function keyOf(entity: SyncEntity, key: string): string {
   return `${entity}\u0000${key}`;
 }
 
+function isPushable({ entity, key }: { entity: SyncEntity; key: string }): boolean {
+  return entity !== 'settings' || isSyncedSetting(key);
+}
+
 function assertOperationId(value: string): string {
   if (!value || value.length > 128 || /[\u0000-\u001f\u007f]/.test(value)) {
     throw new Error('Generated operation id is invalid');
@@ -116,8 +120,10 @@ export async function prepareBatch(options: PrepareBatchOptions): Promise<Prepar
 
   return serializedTransaction(options.db, async (tx) => {
     const db = tx;
-    const dirty = await listDirty(db);
-    const existingOutbox = await listOutbox(db);
+    // Legacy dirty rows and retries can exist independently. Skipping either
+    // here must not acknowledge it or mutate its stored operation.
+    const dirty = (await listDirty(db)).filter(isPushable);
+    const existingOutbox = (await listOutbox(db)).filter(isPushable);
     const byKey = new Map(existingOutbox.map((entry) => [keyOf(entry.entity, entry.key), entry]));
     const seen = new Set<string>();
     const candidates: Candidate[] = [];

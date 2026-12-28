@@ -1,9 +1,10 @@
-import { applyPullPage } from './apply';
+import { applyPullPage, type PullSettingMatches } from './apply';
 import { prepareBatch, type PreparedBatch } from './batch';
 import { assertSameOwner, isBootstrapComplete, SyncAccountChangedError } from './bootstrap';
 import { serializedTransaction, type SyncDatabase, withReadLock } from './db';
 import { applyEntityDelete, applyEntityPut, readEntityRow, rowToWireData } from './mapping';
-import { getMeta, setMeta } from './schema';
+import { getMeta } from './schema';
+import { sameSharedSetting } from './settingMatches';
 import {
   clearDirtyIfGeneration,
   countOpenConflicts,
@@ -13,6 +14,7 @@ import {
   deleteOutbox,
   deleteShadow,
   getConflict,
+  getDirty,
   getShadow,
   installCaptureGuard,
   listConflicts,
@@ -42,9 +44,9 @@ import type {
   WireOperation,
   WirePushResponse,
 } from './types';
-import { SYNC_ENTITIES } from './types';
+import { isSyncedSetting, SYNC_ENTITIES } from './types';
 import { RequestTimeout } from '../lib/requestDeadline';
-import { isVersionString } from './decimal';
+import { compareVersion, isVersionString } from './decimal';
 import { ConflictChangedError } from './errors';
 import { validateEntityData, validateEntityKey } from './validate';
 import { SyncProtocolError, validatePullResponse, validatePushResponse } from './wire';
@@ -118,6 +120,8 @@ function parseConflictBody(body: unknown, sent: WireOperation[]): ParsedConflict
   // id that exists somewhere in the batch.
   const operation = sent.find((item) => item.operationId === body.operationId);
   if (!operation || operation.entity !== entity || operation.key !== key) return null;
+  if (entity === 'settings' && isSyncedSetting(key) && body.currentVersion !== '0' &&
+      compareVersion(body.currentVersion, operation.baseVersion) <= 0) return null;
 
   try {
     validateEntityKey(entity, key);
@@ -404,7 +408,10 @@ export class SyncEngine {
         if (error instanceof SyncHttpError && error.status === 409) {
           const conflict = parseConflictBody(error.body, prepared.operations);
           if (conflict) {
-            await this.recordPushConflict(prepared, conflict);
+            const converged = await this.recordPushConflict(prepared, conflict);
+            // A 409 rolled back the rest of the batch. Retry its immutable
+            // operations now instead of leaving a purchase waiting for a poll.
+            if (converged) continue;
             break;
           }
         }
@@ -470,13 +477,13 @@ export class SyncEngine {
   private async recordPushConflict(
     prepared: PreparedBatch,
     conflict: ParsedConflict
-  ): Promise<void> {
+  ): Promise<boolean> {
     const entry = prepared.entries.find((item) => item.entry.operationId === conflict.operationId);
     if (!entry) {
       await this.markBatchFailed(prepared, new SyncProtocolError('Conflict names an unknown operation'));
       throw new SyncProtocolError('Conflict names an unknown operation');
     }
-    await serializedTransaction(this.db, async (tx) => {
+    return serializedTransaction(this.db, async (tx) => {
       for (const item of prepared.entries) {
         if (item.entry.operationId === conflict.operationId) {
           await deleteOutbox(tx, item.entry.operationId);
@@ -492,6 +499,17 @@ export class SyncEngine {
       }
       const shadow = await getShadow(tx, conflict.entity, conflict.key);
       const row = await readEntityRow(tx, conflict.entity, conflict.key);
+      // Only a validated 409 naming this operation is authoritative. Compare
+      // with the live setting, since the user can edit it during the request.
+      if (conflict.entity === 'settings' &&
+          conflict.currentVersion !== '0' &&
+          (!shadow || compareVersion(conflict.currentVersion, shadow.version) > 0) &&
+          sameSharedSetting(conflict.key, row?.value, conflict.data)) {
+        await upsertShadow(tx, 'settings', conflict.key, conflict.currentVersion, false, conflict.data, this.now());
+        const dirty = await getDirty(tx, 'settings', conflict.key);
+        if (dirty) await clearDirtyIfGeneration(tx, 'settings', conflict.key, dirty.generation);
+        return true;
+      }
       let localData: JsonObject | null = null;
       if (row) {
         try {
@@ -528,6 +546,7 @@ export class SyncEngine {
       } else {
         await deleteShadow(tx, conflict.entity, conflict.key);
       }
+      return false;
     });
   }
 
@@ -539,14 +558,11 @@ export class SyncEngine {
   private async pullLoop(signal: AbortSignal): Promise<number> {
     let cursor = (await getMeta(this.db, 'pull_cursor')) ?? '0';
     let pulled = 0;
+    const matches: PullSettingMatches = new Map();
     for (;;) {
       const raw = await this.transport.pull(cursor, this.pullPageLimit, signal);
       const page = validatePullResponse(raw, cursor);
-      if (page.changes.length > 0) {
-        await applyPullPage(this.db, page.changes, page.nextCursor, this.now());
-      } else {
-        await serializedTransaction(this.db, (tx) => setMeta(tx, 'pull_cursor', page.nextCursor));
-      }
+      await applyPullPage(this.db, page.changes, page.nextCursor, this.now(), { hasMore: page.hasMore, matches });
       pulled += page.changes.length;
       cursor = page.nextCursor;
       if (!page.hasMore) break;

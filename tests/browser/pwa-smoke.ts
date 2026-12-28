@@ -9,8 +9,8 @@
  * PWA_HANDOFF=1 runs only the two-profile WebKit to Chrome transfer check.
  * PWA_SIGNUP=1 exercises enrollment with a test challenge and in-memory mail.
  * PWA_HISTORY=1 imports a synthetic multi-year wallet and exercises its reports.
- * PWA_CONFLICTS=1 edits the same preference in two separate signed-in profiles.
- * With PWA_UPGRADE_FROM it carries two unresolved preferences across a real worker upgrade.
+ * PWA_CONFLICTS=1 checks device preferences and shared settings in two signed-in profiles.
+ * With PWA_UPGRADE_FROM it checks offline cleanup of three legacy conflicts after a worker upgrade.
  * PWA_UPGRADE_FROM points at the previous local dist-web-pilot for an offline update.
  *
  * Run `npm run build:web:pilot` first, then `npm run test:web:e2e`.
@@ -627,10 +627,10 @@ async function main(): Promise<void> {
     if (conflicts) {
       const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
       return await checkSettingConflicts(page, CHROME, ARTIFACTS, p => login(p, mailer, emailA), addTransaction,
-        () => withTenant(runtime, owner, async client => {
+        (entity, key) => withTenant(runtime, owner, async client => {
           const journal = await client.query(
-            "SELECT count(*) AS n FROM sync_journal WHERE owner_id=$1 AND entity='settings' AND record_key='theme'",
-            [owner]);
+            'SELECT count(*) AS n FROM sync_journal WHERE owner_id=$1 AND entity=$2 AND ($3::text IS NULL OR record_key=$3)',
+            [owner, entity, key ?? null]);
           return Number(journal.rows[0].n);
         }), versions ? { ...versions, serve: () => { servedDist = currentDist; } } : undefined);
     }

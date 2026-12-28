@@ -1,4 +1,4 @@
-import { applyPullPage } from './apply';
+import { applyPullPage, type PullSettingMatches } from './apply';
 import { serializedTransaction, type SyncDatabase } from './db';
 import { SyncAccountChangedError, SyncBootstrapRequiredError } from './errors';
 import { getMeta, setMeta } from './schema';
@@ -109,13 +109,10 @@ export async function bootstrapAccount(options: BootstrapOptions): Promise<Boots
 
   let cursor = (await getMeta(db, 'pull_cursor')) ?? '0';
   const pageLimit = options.pullPageLimit ?? 100;
+  const matches: PullSettingMatches = new Map();
   for (;;) {
     const page = validatePullResponse(await transport.pull(cursor, pageLimit, options.signal), cursor);
-    if (page.changes.length > 0) {
-      await applyPullPage(db, page.changes, page.nextCursor, now());
-    } else {
-      await serializedTransaction(db, (tx) => setMeta(tx, 'pull_cursor', page.nextCursor));
-    }
+    await applyPullPage(db, page.changes, page.nextCursor, now(), { hasMore: page.hasMore, matches });
     cursor = page.nextCursor;
     if (!page.hasMore) break;
   }

@@ -34,6 +34,23 @@ export const SETTINGS_KEYS = [
 
 export type SettingKey = (typeof SETTINGS_KEYS)[number];
 
+// Older clients and backups still use all eight keys on the wire.
+export const DEVICE_SETTING_KEYS = ['theme', 'language', 'last_category'] as const satisfies readonly SettingKey[];
+type DeviceSettingKey = (typeof DEVICE_SETTING_KEYS)[number];
+export type SyncedSettingKey = Exclude<SettingKey, DeviceSettingKey>;
+
+export function isDeviceSetting(key: string): key is DeviceSettingKey {
+  return DEVICE_SETTING_KEYS.some((deviceKey) => deviceKey === key);
+}
+
+export const SYNCED_SETTING_KEYS: readonly SyncedSettingKey[] = SETTINGS_KEYS.filter(
+  (key): key is SyncedSettingKey => !isDeviceSetting(key)
+);
+
+export function isSyncedSetting(key: string): key is SyncedSettingKey {
+  return SYNCED_SETTING_KEYS.some((name) => name === key);
+}
+
 /** A JSON-safe wire value. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 

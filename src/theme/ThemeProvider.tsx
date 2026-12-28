@@ -35,8 +35,6 @@ type ThemeContextValue = {
   mode: ThemeMode;
   isDark: boolean;
   setMode: (mode: ThemeMode) => void;
-  /** Reflect a value already committed by sync without queuing a new edit. */
-  applyStoredMode: (mode: ThemeMode) => void;
 };
 
 const ThemeContext = createContext<ThemeContextValue>({
@@ -44,7 +42,6 @@ const ThemeContext = createContext<ThemeContextValue>({
   mode: 'system',
   isDark: false,
   setMode: () => {},
-  applyStoredMode: () => {},
 });
 
 export function useTheme() {
@@ -98,7 +95,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [colors.background, isDark]);
 
   const value = useMemo(
-    () => ({ colors, mode, isDark, setMode, applyStoredMode: setModeState }),
+    () => ({ colors, mode, isDark, setMode }),
     [colors, mode, isDark]
   );
 

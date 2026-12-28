@@ -1,6 +1,14 @@
 import { compareVersion } from './decimal';
 import type { SyncDatabase, SqlValue } from './db';
-import { SETTINGS_KEYS, type JsonObject, type SyncConflictReason, type SyncConflictRecord, type SyncEntity, type SyncOutboxEntry } from './types';
+import {
+  DEVICE_SETTING_KEYS,
+  SYNCED_SETTING_KEYS,
+  type JsonObject,
+  type SyncConflictReason,
+  type SyncConflictRecord,
+  type SyncEntity,
+  type SyncOutboxEntry,
+} from './types';
 import { ENTITY_MAPPINGS } from './mapping';
 
 export type ShadowRecord = {
@@ -358,7 +366,7 @@ type ConflictRow = {
   resolved_at: number | null;
 };
 
-// A setting may be changed again after the collision (e.g. the last category
+// A setting may be changed again after the collision (e.g. the last currency
 // used). "Keep local" keeps the current value, not the historical snapshot.
 // The same query is used when rendering and inside the resolution transaction.
 const conflictSelect = `SELECT c.*, s.value AS current_setting FROM sync_conflicts c
@@ -418,7 +426,20 @@ export async function clearSyncState(db: SyncDatabase): Promise<void> {
   `);
 }
 
-const SETTINGS_PLACEHOLDERS = SETTINGS_KEYS.map(() => '?').join(', ');
+const SETTINGS_PLACEHOLDERS = SYNCED_SETTING_KEYS.map(() => '?').join(', ');
+const DEVICE_PLACEHOLDERS = DEVICE_SETTING_KEYS.map(() => '?').join(', ');
+
+/** Retire legacy sync metadata inside the verified account's open transaction. */
+export async function clearDeviceSettingSyncState(db: SyncDatabase, now: number): Promise<void> {
+  const where = `entity = 'settings' AND key IN (${DEVICE_PLACEHOLDERS})`;
+  for (const table of ['sync_dirty', 'sync_outbox', 'sync_shadow']) {
+    await db.runAsync(`DELETE FROM ${table} WHERE ${where}`, [...DEVICE_SETTING_KEYS]);
+  }
+  await db.runAsync(
+    `UPDATE sync_conflicts SET resolved_at = ? WHERE resolved_at IS NULL AND ${where}`,
+    [now, ...DEVICE_SETTING_KEYS]
+  );
+}
 
 /**
  * Marks every locally syncable record dirty. Only manual rates are included;
@@ -441,7 +462,7 @@ export async function markAllSyncableDirty(db: SyncDatabase): Promise<void> {
     if (entity === 'settings') {
       const rows = await db.getAllAsync<{ key: string }>(
         `SELECT key FROM settings WHERE key IN (${SETTINGS_PLACEHOLDERS})`,
-        [...SETTINGS_KEYS]
+        [...SYNCED_SETTING_KEYS]
       );
       for (const row of rows) await markDirty(db, entity, row.key);
       continue;
@@ -456,7 +477,7 @@ export async function markAllSyncableDirty(db: SyncDatabase): Promise<void> {
   }
 }
 
-/** Removes every business row before restoring a non-empty cloud account. */
+/** Reset the cloud baseline while retaining this account's device preferences. */
 export async function clearBusinessTables(db: SyncDatabase): Promise<void> {
   await db.execAsync(`
     DELETE FROM fund_entries;
@@ -467,8 +488,11 @@ export async function clearBusinessTables(db: SyncDatabase): Promise<void> {
     DELETE FROM categories;
     DELETE FROM spheres;
     DELETE FROM rates;
-    DELETE FROM settings;
   `);
+  await db.runAsync(
+    `DELETE FROM settings WHERE key NOT IN (${DEVICE_PLACEHOLDERS})`,
+    [...DEVICE_SETTING_KEYS]
+  );
 }
 
 export async function installCaptureGuard(db: SyncDatabase, reason: string): Promise<void> {

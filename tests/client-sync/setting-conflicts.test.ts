@@ -9,7 +9,7 @@ import { serializedTransaction } from '../../src/sync/db';
 import { SyncEngine } from '../../src/sync/engine';
 import { ConflictChangedError } from '../../src/sync/errors';
 import { getDirty } from '../../src/sync/store';
-import { SETTINGS_KEYS, type SettingKey, type SyncConflictRecord } from '../../src/sync/types';
+import { SYNCED_SETTING_KEYS, type SettingKey, type SyncedSettingKey, type SyncConflictRecord } from '../../src/sync/types';
 import { FakeSyncServer, FakeTransport } from './helpers/fakeServer';
 import {
   createLocalDb, dbPath, insertCategory, insertTransaction, makeClock, makeUuid, tempDir,
@@ -31,18 +31,26 @@ function setting(key: SettingKey, local: string | null, remote: string | null): 
 }
 
 describe('readable setting conflicts', () => {
+  it('uses the right number form for outstanding changes', () => {
+    for (const [count, noun] of [[1, 'изменение'], [2, 'изменения'], [5, 'изменений'],
+      [11, 'изменений'], [21, 'изменение']] as const) {
+      assert.equal(t('account.pendingOnDevice', { count }), `${count} ${noun} пока только на этом устройстве`);
+    }
+    const english = i18n.getFixedT('en');
+    assert.equal(english('account.pendingOnDevice', { count: 1 }), '1 change is only on this device');
+    assert.equal(english('account.pendingOnDevice', { count: 2 }), '2 changes are only on this device');
+  });
+
   it('names every synced preference and shows its two values in both languages', async () => {
-    const values: Record<SettingKey, [string, string, string, string]> = {
-      theme: ['light', 'dark', 'Светлая', 'Тёмная'],
-      language: ['ru', 'en', 'Русский', 'English'],
+    const values: Record<SyncedSettingKey, [string, string, string, string]> = {
       last_in_trip: ['1', '0', 'Добавлять в поездку', 'Без поездки'],
       base_currency: ['RUB', 'EUR', 'RUB', 'EUR'],
       last_currency: ['GEL', 'CNY', 'GEL', 'CNY'],
-      last_category: ['one', 'two', 'Транспорт', 'Кофе'],
       last_sphere: ['three', 'four', 'Дом', 'Спорт'],
       active_trip_id: ['five', 'six', 'Май', 'Июнь'],
     };
-    for (const key of SETTINGS_KEYS) {
+    assert.deepEqual([...SYNCED_SETTING_KEYS].sort(), Object.keys(values).sort());
+    for (const key of SYNCED_SETTING_KEYS) {
       const [a, b, local, server] = values[key];
       for (const language of ['ru', 'en']) {
         const preview = await describeSettingConflict(setting(key, a, b), i18n.getFixedT(language),
@@ -54,8 +62,9 @@ describe('readable setting conflicts', () => {
           assert.ok(label.trim());
           assert.doesNotMatch(label, /^(settings\.|conflicts\.|—$)/);
         }
-        assert.equal(preview.identical, false);
-        if (language === 'ru') assert.deepEqual([preview.local, preview.server], [local, server]);
+        const expected = language === 'en' && key === 'last_in_trip'
+          ? ['Add to trip', 'No trip'] : [local, server];
+        assert.deepEqual([preview.local, preview.server], expected);
       }
     }
   });
@@ -65,32 +74,26 @@ describe('readable setting conflicts', () => {
     const current = await describeSettingConflict(remoteDelete, t, noName);
     assert.equal(current.local, 'Не выбрано');
     assert.equal(current.server, 'Настройка удалена');
-    assert.equal(current.identical, false);
     const missing = await describeSettingConflict({
       ...remoteDelete, remoteVersion: '0', remoteDeleted: false, localData: null,
     }, t, noName);
     assert.equal(missing.local, 'Настройка не задана');
     assert.equal(missing.server, 'Настройки нет на сервере');
-    assert.equal(missing.identical, false);
-    const cleared = await describeSettingConflict(setting('last_category', '', ''), t, noName);
-    assert.equal(cleared.identical, true);
-    assert.equal(cleared.local, 'Не выбрано');
+    const cleared = await describeSettingConflict(setting('last_sphere', null, ''), t, noName);
+    assert.equal(cleared.local, 'Настройка не задана');
+    assert.equal(cleared.server, 'Не выбрано');
   });
 
   it('uses the original IDs even if labels coincide or references disappeared', async () => {
-    const collision = setting('last_category', 'a', 'b');
-    const names = await describeSettingConflict(collision, t, async () => 'Кафе');
-    assert.equal(names.identical, false);
-    assert.deepEqual([names.local, names.server], ['Кафе · a', 'Кафе · b']);
+    const collision = setting('last_sphere', 'a', 'b');
+    const names = await describeSettingConflict(collision, t, async () => 'Дом');
+    assert.deepEqual([names.local, names.server], ['Дом · a', 'Дом · b']);
     const lost = await describeSettingConflict(collision, t, noName);
     assert.deepEqual([lost.local, lost.server], ['Нет в списке · a', 'Нет в списке · b']);
-    const match = await describeSettingConflict(setting('theme', 'system', 'system'), t, noName);
-    assert.equal(match.identical, true);
-    assert.equal(match.local, 'Системная');
   });
 
   it('does not present a missing or malformed server snapshot as a valid choice', async () => {
-    const conflict = setting('theme', 'dark', 'dark');
+    const conflict = setting('last_currency', 'EUR', 'USD');
     for (const patch of [
       { remoteVersion: null }, { remoteDeleted: null }, { remoteDeleted: true },
       { remoteData: null }, { remoteData: { value: 'blue' } }, { key: 'unknown' },
@@ -106,13 +109,13 @@ async function fixture() {
     now: clock.now, uuid: makeUuid(),
   });
   const edit = (value: string) => db.runAsync(
-    "INSERT INTO settings (key, value) VALUES ('theme', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    "INSERT INTO settings (key, value) VALUES ('last_currency', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
     [value]);
   const pull = (version: string, value: string) => applyPullPage(db, [{
-    entity: 'settings', key: 'theme', version, cursor: version, data: { value }, kind: 'put',
+    entity: 'settings', key: 'last_currency', version, cursor: version, data: { value }, kind: 'put',
   }], version, clock.now());
   const current = async () => (await db.getFirstAsync<{value: string}>(
-    "SELECT value FROM settings WHERE key='theme'", []))?.value;
+    "SELECT value FROM settings WHERE key='last_currency'", []))?.value;
   return { db, engine, edit, pull, current };
 }
 
@@ -120,36 +123,37 @@ describe('settings review in a real local database', () => {
   it('reads the committed value when opening review during a queued edit', async () => {
     const { db, edit, pull, engine } = await fixture();
     try {
-      await edit('dark');
-      await pull('1', 'light');
+      await edit('EUR');
+      await pull('1', 'USD');
       const saving = serializedTransaction(db, async tx => {
-        await tx.runAsync("UPDATE settings SET value='system' WHERE key='theme'", []);
+        await tx.runAsync("UPDATE settings SET value='GEL' WHERE key='last_currency'", []);
       });
       const [, [shown]] = await Promise.all([saving, engine.getConflicts()]);
-      assert.equal(shown!.localData?.value, 'system');
-      assert.equal(shown!.remoteData?.value, 'light');
+      assert.equal(shown!.localData?.value, 'GEL');
+      assert.equal(shown!.remoteData?.value, 'USD');
     } finally { await db.closeAsync(); }
   });
 
-  it('prevents an old identical-value confirmation from overwriting a later local edit', async () => {
+  it('rejects both stale choices after a local edit and accepts the refreshed snapshot', async () => {
     const { db, edit, pull, engine, current } = await fixture();
     try {
-      await edit('dark');
-      await pull('1', 'dark');
+      await edit('EUR');
+      await pull('1', 'USD');
       const [before] = await engine.getConflicts();
-      assert.equal((await describeSettingConflict(before!, t, noName)).identical, true);
-      assert.ok(await getDirty(db, 'settings', 'theme'));
-      await edit('system');
-      await assert.rejects(engine.resolveConflict(before!, 'use_remote'), ConflictChangedError);
+      assert.equal(before!.localData?.value, 'EUR');
+      await edit('GEL');
+      for (const choice of ['keep_local', 'use_remote'] as const) {
+        await assert.rejects(engine.resolveConflict(before!, choice), ConflictChangedError);
+      }
       const [next] = await engine.getConflicts();
-      assert.equal(next!.localData?.value, 'system');
-      assert.equal(await current(), 'system');
-      assert.ok(await getDirty(db, 'settings', 'theme'));
+      assert.equal(next!.localData?.value, 'GEL');
+      assert.equal(await current(), 'GEL');
+      assert.ok(await getDirty(db, 'settings', 'last_currency'));
       await engine.resolveConflict(next!, 'keep_local');
-      assert.equal(await current(), 'system');
-      assert.ok(await getDirty(db, 'settings', 'theme'));
+      assert.equal(await current(), 'GEL');
+      assert.ok(await getDirty(db, 'settings', 'last_currency'));
       assert.equal((await engine.getConflicts()).length, 0);
-      assert.equal((await engine.getConflicts(false))[0]!.localData?.value, 'dark');
+      assert.equal((await engine.getConflicts(false))[0]!.localData?.value, 'EUR');
       await assert.rejects(engine.resolveConflict(next!, 'use_remote'), ConflictChangedError);
     } finally { await db.closeAsync(); }
   });
@@ -157,39 +161,41 @@ describe('settings review in a real local database', () => {
   it('rejects both stale choices when a pull updates the same conflict in place', async () => {
     const { db, edit, pull, engine, current } = await fixture();
     try {
-      await edit('system');
-      await pull('1', 'dark');
+      await edit('GEL');
+      await pull('1', 'EUR');
       const [before] = await engine.getConflicts();
-      await pull('2', 'light');
+      await pull('2', 'USD');
       const [after] = await engine.getConflicts();
       assert.equal(after!.id, before!.id);
-      assert.equal(after!.remoteData?.value, 'light');
+      assert.equal(after!.remoteData?.value, 'USD');
       for (const choice of ['keep_local', 'use_remote'] as const) {
         await assert.rejects(engine.resolveConflict(before!, choice), ConflictChangedError);
-        assert.equal(await current(), 'system');
-        assert.ok(await getDirty(db, 'settings', 'theme'));
+        assert.equal(await current(), 'GEL');
+        assert.ok(await getDirty(db, 'settings', 'last_currency'));
       }
       await engine.resolveConflict(after!, 'use_remote');
-      assert.equal(await current(), 'light');
-      assert.equal(await getDirty(db, 'settings', 'theme'), null);
+      assert.equal(await current(), 'USD');
+      assert.equal(await getDirty(db, 'settings', 'last_currency'), null);
     } finally { await db.closeAsync(); }
   });
 
-  it('confirms exact equality only on request, preserving an unrelated unsent expense', async () => {
+  it('clears an exact match automatically, preserving an unrelated unsent expense', async () => {
     const { db, edit, pull, engine, current } = await fixture();
     try {
       await insertCategory(db, 'cat_1');
       await insertTransaction(db, 'expense');
+      const expense = () => db.getFirstAsync("SELECT * FROM transactions WHERE id='expense'", []);
+      const original = await expense();
+      assert.ok(original);
       const pending = await getDirty(db, 'transactions', 'expense');
       assert.ok(pending);
-      await edit('dark');
-      await pull('1', 'dark');
-      const [shown] = await engine.getConflicts();
-      assert.equal((await engine.getStatus()).conflictCount, 1);
-      await engine.resolveConflict(shown!, 'use_remote');
+      await edit('EUR');
+      await pull('1', 'EUR');
+      assert.deepEqual(await engine.getConflicts(), []);
       assert.equal((await engine.getStatus()).conflictCount, 0);
-      assert.equal(await current(), 'dark');
-      assert.equal(await getDirty(db, 'settings', 'theme'), null);
+      assert.equal(await current(), 'EUR');
+      assert.equal(await getDirty(db, 'settings', 'last_currency'), null);
+      assert.deepEqual(await expense(), original);
       assert.deepEqual(await getDirty(db, 'transactions', 'expense'), pending);
     } finally { await db.closeAsync(); }
   });

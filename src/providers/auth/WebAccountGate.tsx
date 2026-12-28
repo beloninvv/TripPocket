@@ -36,7 +36,7 @@ import { WalletLock } from './WalletLock';
 import { browserWorkers } from '../../lib/browserWorkers';
 import { getSetting } from '../../repositories/settingsRepo';
 import { installAccountWriteGuard } from '../../services/accountGuard';
-import { LANGUAGES, Language, setLanguage } from '../../i18n';
+import { DEFAULT_LANGUAGE, LANGUAGES, Language, setLanguage } from '../../i18n';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../../theme';
 import { ThemeProvider, webDark, webLight } from '../../theme/ThemeProvider';
 import {
@@ -149,9 +149,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
       if (suspended.current) return;
       const account = await manager.switchTo(user.ownerId, { resumePolicy });
       const language = await getSetting('language');
-      if (language && LANGUAGES.includes(language as Language)) {
-        setLanguage(language as Language);
-      }
+      setLanguage(LANGUAGES.includes(language as Language) ? language as Language : DEFAULT_LANGUAGE);
       if (suspended.current) {
         await account.stop().catch(() => {});
         return;

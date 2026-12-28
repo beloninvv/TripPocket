@@ -37,7 +37,7 @@ describe('trigger based capture', () => {
     await insertFundEntry(db, 'entry_1', 'fund_1');
     await insertRate(db, 'USD', 'EUR', 0.9, { manual: 1 });
     await insertRate(db, 'RUB', 'USD', 0.011, { manual: 0 });
-    await setSetting(db, 'language', 'en');
+    await setSetting(db, 'last_currency', 'EUR');
     await setSetting(db, 'internal_secret', 'do-not-sync');
 
     const dirty = await listDirty(db);

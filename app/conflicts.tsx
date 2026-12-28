@@ -14,9 +14,6 @@ import { useTranslation } from 'react-i18next';
 import { ModalHeader } from '../src/components/ModalHeader';
 import { confirmAction, notify } from '../src/components/feedback';
 import { useAccount } from '../src/providers/auth/context';
-import { DEFAULT_LANGUAGE, setLanguage } from '../src/i18n';
-import { categoryLabel } from '../src/lib/category';
-import { getCategory } from '../src/repositories/categoriesRepo';
 import { getSphere } from '../src/repositories/spheresRepo';
 import { getTrip } from '../src/repositories/tripsRepo';
 import { describeSettingConflict, type ConflictPreview } from '../src/services/settingConflict';
@@ -69,16 +66,13 @@ async function describeConflict(conflict: SyncConflictRecord, t: TFunction): Pro
   if (conflict.entity === 'settings') {
     return describeSettingConflict(conflict, t, async (key, id) => {
       if (key === 'active_trip_id') return (await getTrip(id))?.name ?? null;
-      if (key === 'last_sphere') return (await getSphere(id))?.name ?? null;
-      const category = await getCategory(id);
-      return category ? categoryLabel(category, t) : null;
+      return (await getSphere(id))?.name ?? null;
     });
   }
   return {
     title: t(ENTITY_KEYS[conflict.entity] ?? 'conflicts.unknownEntity'),
     local: summarize(conflict.localData, null),
     server: summarize(conflict.remoteData, conflict.remoteDeleted),
-    identical: false,
   };
 }
 
@@ -92,7 +86,7 @@ export default function ConflictsScreen() {
   const account = useAccount();
   const router = useRouter();
   const getConflicts = account?.getConflicts;
-  const { colors, applyStoredMode } = useTheme();
+  const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true);
@@ -104,14 +98,17 @@ export default function ConflictsScreen() {
     if (!getConflicts) return;
     const run = ++request.current;
     setLoading(true);
-    setError(notice);
     try {
       const open = await getConflicts(true);
       const next = await Promise.all(open.map(async conflict => ({
         conflict,
         preview: await describeConflict(conflict, t),
       })));
-      if (request.current === run) setReviews(next);
+      if (request.current === run) {
+        setReviews(next);
+        // A later sync may already have cleared the last conflict.
+        setError(next.length > 0 ? notice : null);
+      }
     } catch {
       if (request.current === run) {
         setReviews([]);
@@ -134,7 +131,7 @@ export default function ConflictsScreen() {
     const run = request.current;
     setResolving(conflict.id);
     try {
-      if (resolution === 'use_remote' && !preview.identical) {
+      if (resolution === 'use_remote') {
         const ok = await confirmAction({
           message: conflict.entity === 'settings'
             ? t('conflicts.confirmSetting', { name: preview.title })
@@ -147,16 +144,6 @@ export default function ConflictsScreen() {
       }
       await account.resolveConflict(conflict, resolution);
       if (run !== request.current) return;
-      // These values were already written under the sync capture guard.
-      // Refresh the interface without creating another dirty preference.
-      if (conflict.entity === 'settings') {
-        const value = (resolution === 'use_remote' ? conflict.remoteData : conflict.localData)?.value;
-        if (conflict.key === 'theme') {
-          applyStoredMode(value === 'light' || value === 'dark' ? value : 'system');
-        } else if (conflict.key === 'language') {
-          setLanguage(value === 'en' || value === 'ru' ? value : DEFAULT_LANGUAGE);
-        }
-      }
       notify(t('conflicts.resolved'));
       void account.syncNow().catch(() => {});
       await load();
@@ -188,7 +175,7 @@ export default function ConflictsScreen() {
         <ScrollView contentContainerStyle={styles.body}>
           {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
           {!error && reviews.length === 0 ? <Text style={styles.empty}>{t('conflicts.empty')}</Text> : null}
-          {reviews.some(item => !item.preview.identical) ? (
+          {reviews.length > 0 ? (
             <Text style={styles.hint}>
               {reviews.every(item => item.conflict.entity === 'settings')
                 ? t('conflicts.settingHint') : t('conflicts.hint')}
@@ -204,29 +191,16 @@ export default function ConflictsScreen() {
                   {new Date(conflict.createdAt).toLocaleString(i18n.language)}
                 </Text>
                 <View style={styles.side}>
-                  <Text style={styles.sideLabel}>
-                    {t(preview.identical ? 'conflicts.identical' : 'conflicts.local')}
-                  </Text>
+                  <Text style={styles.sideLabel}>{t('conflicts.local')}</Text>
                   <Text style={styles.sideValue} selectable>{preview.local}</Text>
                 </View>
-                {!preview.identical ? (
-                  <View style={styles.side}>
-                    <Text style={styles.sideLabel}>{t('conflicts.server')}</Text>
-                    <Text style={styles.sideValue} selectable>{preview.server}</Text>
-                  </View>
-                ) : null}
+                <View style={styles.side}>
+                  <Text style={styles.sideLabel}>{t('conflicts.server')}</Text>
+                  <Text style={styles.sideValue} selectable>{preview.server}</Text>
+                </View>
                 <View style={styles.buttonRow}>
                   {resolving === conflict.id ? (
                     <ActivityIndicator style={styles.button} color={colors.primary} />
-                  ) : preview.identical ? (
-                    <Pressable
-                      style={[styles.button, styles.buttonPrimary]}
-                      onPress={() => void resolve(review, 'use_remote')}
-                      disabled={resolving !== null}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.buttonText}>{t('conflicts.confirmMatch')}</Text>
-                    </Pressable>
                   ) : (
                     <>
                       <Pressable

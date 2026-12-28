@@ -1,17 +1,9 @@
-import { getDb } from '../db';
+import { getDb, isAccountMode } from '../db';
 import type { SettingRow } from '../db/types';
-import { runSerialized } from '../sync/db';
+import type { SettingKey } from '../sync/types';
+import { writeSetting } from './entityMutations';
 
-/** Известные ключи настроек. */
-export type SettingKey =
-  | 'language'
-  | 'base_currency'
-  | 'active_trip_id'
-  | 'last_currency'
-  | 'last_sphere'
-  | 'last_category'
-  | 'last_in_trip'
-  | 'theme';
+export type { SettingKey };
 
 export async function getSetting(key: SettingKey): Promise<string | null> {
   const row = await getDb().getFirstAsync<SettingRow>(
@@ -22,12 +14,7 @@ export async function getSetting(key: SettingKey): Promise<string | null> {
 }
 
 export async function setSetting(key: SettingKey, value: string): Promise<void> {
-  await runSerialized(getDb(),
-    `INSERT INTO settings (key, value) VALUES (?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value
-     WHERE settings.value IS NOT excluded.value`,
-    [key, value]
-  );
+  await writeSetting(getDb(), key, value, isAccountMode());
 }
 
 export async function getAllSettings(): Promise<Record<string, string>> {
