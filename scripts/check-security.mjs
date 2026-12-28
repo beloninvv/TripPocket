@@ -1,10 +1,15 @@
 /** Repeatable control checks with synthetic data. No production config, requests
  * to a public service or destructive PostgreSQL setup is required here. */
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+if (existsSync(join(root, '.git'))) {
+  const privacy = spawnSync(process.execPath, ['scripts/check-wallet-exports.mjs'], { cwd: root, stdio: 'inherit' });
+  if (privacy.status !== 0) throw new Error('Review the Git index before publishing.');
+} else console.log('Source tree has no Git index. Skipping the local index check.');
 const groups = [
   ['server', 'Sign-in, request limits, origin, sessions, privacy and protected storage', [
     'abuse-guard', 'auth-config', 'csrf', 'email', 'env', 'ip', 'metrics', 'metrics-report',
@@ -16,6 +21,7 @@ const groups = [
   ].map(name => 'tests/client-sync/' + name + '.test.ts')],
   ['.', 'LAN test scope and release privacy', [
     'tests/manual/phone-security.test.ts', 'tests/release/web-artifacts.test.mjs',
+    'tests/release/wallet-exports.test.mjs',
   ]],
 ];
 
