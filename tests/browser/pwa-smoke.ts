@@ -6,6 +6,7 @@
  * pages run in local Chrome by default. PWA_BROWSER=webkit selects a local
  * Playwright WebKit installation with a fresh temporary profile. Set
  * PWA_WEBAUTHN=1 for Chrome's virtual platform authenticator on localhost.
+ * PWA_HANDOFF=1 runs only the two-profile WebKit to Chrome transfer check.
  *
  * Run `npm run build:web:pilot` first, then `npm run test:web:e2e`.
  */
@@ -49,7 +50,10 @@ const API_PORT = 8788;
 const useDeviceKey = process.env.PWA_WEBAUTHN === '1';
 const STATIC_ORIGIN = `http://${useDeviceKey ? 'localhost' : '127.0.0.1'}:${STATIC_PORT}`;
 const DIST = path.join(process.cwd(), 'dist-web-pilot');
-const useWebKit = process.env.PWA_BROWSER === 'webkit';
+const handoff = process.env.PWA_HANDOFF === '1';
+const useWebKit = handoff || process.env.PWA_BROWSER === 'webkit';
+assert.ok(!handoff || (!process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
+  'Run the synthetic device transfer separately from import and responsive tests');
 assert.ok(!useDeviceKey || !useWebKit, 'The virtual WebAuthn fixture requires Chrome');
 const ARTIFACTS = path.join(process.cwd(), 'artifacts', useDeviceKey ? 'pwa-passkey' : useWebKit ? 'pwa-webkit' : 'pwa-smoke');
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -256,6 +260,97 @@ async function waitForController(page: Page): Promise<void> {
   );
 }
 
+// Neither the browser profiles nor any storage state are copied. The only
+// common resource is the disposable API used by both independently logged-in wallets.
+async function checkDeviceTransfer(first: Page, mailer: FakeMailer, email: string) {
+  const kept = 'Transfer · keep';
+  const removed = 'Transfer · remove offline';
+  const settings = (page: Page) => page.getByRole('button', { name: 'Настройки', exact: true }).click();
+  const enterPin = async (page: Page, digits: string) => {
+    await page.getByTestId('device-pin').fill(digits);
+    await page.getByTestId('submit-pin').click();
+  };
+  const sync = async (page: Page) => {
+    await page.getByText('Синхронизировать', { exact: true }).click();
+    await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 60_000 });
+  };
+  const prepare = async (page: Page, digits: string) => {
+    await waitForController(page);
+    await settings(page);
+    await page.getByText('✓ Можно открыть без интернета', { exact: true }).waitFor();
+    await page.getByText('Включить PIN', { exact: true }).click();
+    await enterPin(page, digits);
+    await page.getByText('Повторите PIN').waitFor();
+    await enterPin(page, digits);
+    await page.getByText('Заблокировать', { exact: true }).waitFor();
+    await sync(page);
+  };
+  const reopen = async (context: BrowserContext, digits: string) => {
+    const page = await context.newPage();
+    await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Введите PIN', { exact: true }).waitFor();
+    assert.equal(await tab(page, 'Журнал').count(), 0);
+    await enterPin(page, digits);
+    await tab(page, 'Добавить').waitFor();
+    return page;
+  };
+  const checkJournal = async (page: Page, expectBoth: boolean) => {
+    await tab(page, 'Журнал').click();
+    const saved = page.locator('.journal-record').filter({ hasText: kept });
+    await saved.waitFor();
+    assert.equal(await saved.count(), 1);
+    assert.match(await saved.locator('.journal-amount').innerText(), /307,45\s*₽/);
+    await page.getByText(removed, { exact: true }).waitFor({ state: expectBoth ? 'visible' : 'detached' });
+    assert.equal(await page.locator('.journal-record').count(), expectBoth ? 2 : 1);
+  };
+
+  const original = first.context();
+  await addTransaction(first, '307,45', kept);
+  await addTransaction(first, '1', removed);
+  await checkJournal(first, true);
+  await prepare(first, '0123');
+  await first.close();
+  console.log('Transfer: first profile closed after syncing both records');
+  const other = await chromium.launch({ executablePath: CHROME, headless: true });
+  try {
+    const clean = await other.newContext({
+      viewport: { width: 412, height: 915 }, locale: 'ru-RU', isMobile: true, hasTouch: true,
+    });
+    const second = await clean.newPage();
+    await second.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
+    await login(second, mailer, email);
+    if (await second.getByTestId('metrics-notice-dismiss').isVisible()) {
+      await second.getByTestId('metrics-notice-dismiss').click();
+    }
+    await checkJournal(second, true);
+    await prepare(second, '8046');
+    await second.close();
+    console.log('Transfer: clean profile restored both records and set its own PIN');
+    await clean.setOffline(true);
+    const offline = await reopen(clean, '8046');
+    offline.on('dialog', dialog => void dialog.accept());
+    await checkJournal(offline, true);
+    await offline.getByText(removed, { exact: true }).click();
+    await offline.getByRole('button', { name: 'Удалить', exact: true }).click();
+    await checkJournal(offline, false);
+    await clean.setOffline(false);
+    await offline.evaluate(() => window.dispatchEvent(new Event('online')));
+    await settings(offline);
+    await sync(offline);
+  } finally {
+    await other.close();
+  }
+  const back = await reopen(original, '0123');
+  await settings(back);
+  await sync(back);
+  await checkJournal(back, false);
+  await back.close();
+  await original.setOffline(true);
+  const final = await reopen(original, '0123');
+  await checkJournal(final, false);
+  console.log('Transfer passed: WebKit → clean Chrome → WebKit, distinct PINs, offline deletion persisted');
+}
+
 // People install from the sign-in page as well as from the wallet. A shortcut
 // to /login/ would need the network even when the wallet is cached.
 async function homeScreenStart(page: Page): Promise<string> {
@@ -451,6 +546,7 @@ async function main(): Promise<void> {
     await page.getByTestId('metrics-notice').waitFor({ state: 'detached' });
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
+    if (handoff) return await checkDeviceTransfer(page, mailer, emailA);
     await checkWalletThemes(page);
     assert.equal(await form.getByRole('switch').count(), 0);
     const amountInput = form.getByLabel('Сумма', { exact: true });
