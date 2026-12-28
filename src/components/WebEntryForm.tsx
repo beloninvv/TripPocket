@@ -227,7 +227,7 @@ export function WebEntryForm(p: Props) {
 const entryStyles = `
 .tp-entry {
   display:flex; flex:1; min-height:0; flex-direction:column; color:var(--ink); background:var(--paper);
-  background-image:linear-gradient(to bottom,var(--paper),transparent env(safe-area-inset-top,0px)),
+  background-image:linear-gradient(to bottom,var(--paper),transparent 48px),
     radial-gradient(ellipse 75% 38% at 20% 12%,color-mix(in srgb,var(--accent) 15%,transparent),transparent),
     radial-gradient(ellipse 65% 35% at 98% 38%,color-mix(in srgb,var(--accent) 6%,transparent),transparent);
   font: 16px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;

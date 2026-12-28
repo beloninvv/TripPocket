@@ -36,8 +36,8 @@ import { WalletLock } from './WalletLock';
 import { getSetting } from '../../repositories/settingsRepo';
 import { installAccountWriteGuard } from '../../services/accountGuard';
 import { LANGUAGES, Language, setLanguage } from '../../i18n';
-import { Colors, darkColors, fontSize, fontWeight, lightColors, radius, spacing } from '../../theme';
-import { ThemeProvider } from '../../theme/ThemeProvider';
+import { Colors, fontSize, fontWeight, radius, spacing } from '../../theme';
+import { ThemeProvider, webDark, webLight } from '../../theme/ThemeProvider';
 import {
   AuthHttpError,
   AuthNetworkError,
@@ -107,7 +107,7 @@ function isUnauthorized(error: unknown): boolean {
 export function WebAccountGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const scheme = useColorScheme();
-  const colors = scheme === 'dark' ? darkColors : lightColors;
+  const colors = scheme === 'dark' ? webDark : webLight;
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const manager = useMemo(() => createAccountSyncManager(), []);

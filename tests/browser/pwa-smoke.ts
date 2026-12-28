@@ -27,6 +27,7 @@ import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-da
 import { runResponsiveSuite } from './responsive';
 import { checkWalletStartup } from './wallet-startup';
 import { checkLoginChallenge } from './login-challenge';
+import { assertViewportTheme, checkWalletThemes } from './viewport-theme';
 
 async function approveBackup(page: Page) {
   const preview = page.getByTestId('backup-preview');
@@ -438,6 +439,10 @@ async function main(): Promise<void> {
     await page.locator('#metrics-notice').filter({ hasText: 'В пилоте' }).waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png'), animations: 'disabled' });
     if (responsive) return await runResponsiveSuite(page, path.join(ARTIFACTS, 'responsive'), () => login(page, mailer, emailA));
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await assertViewportTheme(page, colorScheme);
+    }
     await login(page, mailer, emailA);
     await page.getByTestId('metrics-notice').waitFor();
     assert.equal(await homeScreenStart(page), installedStart);
@@ -446,6 +451,7 @@ async function main(): Promise<void> {
     await page.getByTestId('metrics-notice').waitFor({ state: 'detached' });
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
+    await checkWalletThemes(page);
     assert.equal(await form.getByRole('switch').count(), 0);
     const amountInput = form.getByLabel('Сумма', { exact: true });
     const dateButton = form.getByRole('button', { name: 'Дата и время' });
@@ -994,6 +1000,7 @@ async function main(): Promise<void> {
       await page.getByTestId('submit-pin').click();
     };
     await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+    await page.getByText('Тёмная', { exact: true }).click();
     await page.getByText('Включить PIN', { exact: true }).click();
     await enterPin('8046');
     await page.getByText('Повторите PIN').waitFor();
@@ -1044,6 +1051,7 @@ async function main(): Promise<void> {
     });
     await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
     await page.getByText('Введите PIN').waitFor();
+    await assertViewportTheme(page, 'dark');
     if (cdp) await page.getByTestId('device-unlock').waitFor();
     else assert.equal(await page.getByTestId('device-unlock').count(), 0);
     await page.screenshot({ path: path.join(ARTIFACTS, 'pin-lock.png') });
@@ -1097,6 +1105,7 @@ async function main(): Promise<void> {
     await page.goto('about:blank');
     await page.goto(installedStart, { waitUntil: 'domcontentloaded' });
     await page.getByText('Введите PIN').waitFor({ timeout: 8000 });
+    await assertViewportTheme(page, 'dark');
     assert.equal(await page.evaluate(() => performance.getEntriesByName('test-me-stalled').length), 1);
     assert.equal(await tab(page, 'Журнал').count(), 0);
     if (cdp) await page.getByTestId('device-unlock').click();
@@ -1149,6 +1158,8 @@ async function main(): Promise<void> {
     await page.getByText('Синхронизировать', { exact: true }).click();
     await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 60_000 });
     console.log('4c. confirming offline delivery exactly once and separate participant counts');
+    await page.getByText('Системная', { exact: true }).click();
+    await assertViewportTheme(page, 'light');
     await page.getByTestId('metrics-state').filter({ hasText: 'Включена' }).waitFor();
     for (let n = 0; n < 60 && manualCount(await eventCounts()) === manualCount(counts); n++) {
       await new Promise(resolve => setTimeout(resolve, 100));

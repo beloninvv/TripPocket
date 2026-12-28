@@ -15,7 +15,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <style>
       :root {
-        color-scheme: light dark;
+        color-scheme: light;
         --bg: #f2f4fa;
         --surface: #ffffff;
         --border: #dde2eb;
@@ -32,6 +32,7 @@
       }
       @media (prefers-color-scheme: dark) {
         :root {
+          color-scheme: dark;
           --bg: #08090b;
           --surface: #1c1d21;
           --border: #34373f;
@@ -47,10 +48,17 @@
         }
       }
       * { box-sizing: border-box; }
-      html, body { height: 100%; }
+      html, body { height: 100%; background-color: var(--bg); }
+      /* Mirror the opaque, non-interactive iOS status bar backdrop in the wallet. */
+      .status-bar-bg {
+        position: fixed;
+        inset: 0 0 auto;
+        height: max(12px, env(safe-area-inset-top, 0px));
+        background-color: var(--bg);
+        pointer-events: none;
+      }
       body {
         margin: 0;
-        background: var(--bg);
         color: var(--text);
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
         display: flex;
@@ -59,6 +67,7 @@
         overflow-y: auto;
       }
       main {
+        position: relative;
         width: 100%;
         max-width: 420px;
         margin: auto;
@@ -152,6 +161,7 @@
     </style>
   </head>
   <body>
+    <div class="status-bar-bg" aria-hidden="true"></div>
     <main>
       <div class="brand">
         <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">

@@ -38,7 +38,7 @@ export function WalletStyles() {
   return <style>{`
     /* Protect every route, including native-style modal headers and the offline banner. */
     #root {
-      box-sizing:border-box; background:${c.background};
+      box-sizing:border-box;
       padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);
     }
     .tp-page, .tp-entry, .tp-dock-wrap {

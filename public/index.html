@@ -13,24 +13,39 @@
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#08090B" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="TripPocket" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
     <style id="expo-reset">
-      /* These styles make the body full-height */
+      /* Match the system before SQLite opens. The wallet can then override both. */
+      :root {
+        color-scheme: light;
+        --page-bg: #f2f4fa;
+      }
       html,
       body {
         height: 100%;
+        margin: 0;
+        background-color: var(--page-bg);
       }
       /* These styles disable body scrolling if you are using <ScrollView> */
       body {
         overflow: hidden;
       }
-      /* These styles make the root element full-height */
+      /* WebKit samples a fixed, opaque edge for the Home Screen status bar.
+         Keep it behind the app so it never covers a scrolled header or adds padding. */
+      .status-bar-bg {
+        position: fixed;
+        inset: 0 0 auto;
+        height: max(12px, env(safe-area-inset-top, 0px));
+        background-color: var(--page-bg);
+        pointer-events: none;
+      }
       #root {
+        position: relative;
+        background-color: var(--page-bg);
         display: flex;
         height: 100%;
         flex: 1;
@@ -44,13 +59,14 @@
         letter-spacing: -0.5px;
       }
       @media (prefers-color-scheme: dark) {
-        #root:empty { background: #08090b; }
+        :root { color-scheme: dark; --page-bg: #08090b; }
         #root:empty::after { color: #f2f4fa; }
       }
     </style>
   </head>
 
   <body>
+    <div class="status-bar-bg" aria-hidden="true"></div>
     <!-- Use static rendering with Expo Router to support running without JavaScript. -->
     <noscript> You need to enable JavaScript to run this app. </noscript>
     <!-- The root element for your Expo app. -->

@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import type { Locator, Page } from 'playwright-core';
+import { assertViewportTheme } from './viewport-theme';
 
 const profiles = [
   { width: 320, height: 568, colorScheme: 'light', top: 0, bottom: 0, side: 0 },
@@ -42,6 +43,7 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
       await session?.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, bottom, left: side, right: side } });
+      if (['login', 'entry', 'en-locked'].includes(screen)) await assertViewportTheme(page, colorScheme);
       await page.evaluate(async () => {
         await document.fonts.ready;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
