@@ -17,6 +17,14 @@ export class SyncAccountSuspendedError extends Error {
   }
 }
 
+/** The two versions shown to the user are no longer the versions to resolve. */
+export class ConflictChangedError extends Error {
+  constructor() {
+    super('Sync conflict changed during review');
+    this.name = 'ConflictChangedError';
+  }
+}
+
 /** A sync response violated the wire contract; nothing may be written. */
 export class SyncProtocolError extends Error {
   constructor(message: string) {

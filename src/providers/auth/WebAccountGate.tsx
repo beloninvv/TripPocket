@@ -397,6 +397,16 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
     [handleAccountError, manager]
   );
 
+  // Keep the review stable across status polling. The write below rechecks
+  // the snapshot, so a newer change cannot replace a choice under the finger.
+  const getConflicts = useCallback(async (openOnly = true): Promise<SyncConflictRecord[]> => {
+    if (state.kind !== 'ready') throw new Error('account is not open');
+    return withAccount((account) => {
+      account.assertIdentity(state.identity);
+      return account.getConflicts(openOnly);
+    });
+  }, [state, withAccount]);
+
   const accountValue = useMemo<AccountContextValue | null>(() => {
     if (state.kind !== 'ready') return null;
     return {
@@ -408,12 +418,11 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
       syncNow: runSync,
       refreshStatus,
       logout,
-      async getConflicts(openOnly = true): Promise<SyncConflictRecord[]> {
-        return withAccount((account) => account.getConflicts(openOnly));
-      },
-      async resolveConflict(id: number, resolution: SyncConflictResolution): Promise<void> {
+      getConflicts,
+      async resolveConflict(conflict: SyncConflictRecord, resolution: SyncConflictResolution): Promise<void> {
         await withAccount(async (account) => {
-          await account.resolveConflict(id, resolution);
+          account.assertIdentity(state.identity);
+          await account.resolveConflict(conflict, resolution);
         });
         await refreshStatus();
       },
@@ -444,7 +453,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
       },
       authRequired,
     };
-  }, [authRequired, handleAccountError, logout, refreshStatus, runSync, state, status, syncing, withAccount]);
+  }, [authRequired, getConflicts, handleAccountError, logout, refreshStatus, runSync, state, status, syncing, withAccount]);
 
   // Screens that await a network/file-picker action assert the active identity
   // right before writing. The guard follows the manager across account switches.

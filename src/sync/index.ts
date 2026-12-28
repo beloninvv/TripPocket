@@ -14,7 +14,7 @@ export {
   SyncAccountChangedError,
   SyncBootstrapRequiredError,
 } from './bootstrap';
-export { SyncAccountSuspendedError, SyncProtocolError } from './errors';
+export { ConflictChangedError, SyncAccountSuspendedError, SyncProtocolError } from './errors';
 export {
   AccountIdentityMismatchError,
   assertAccountIdentity,

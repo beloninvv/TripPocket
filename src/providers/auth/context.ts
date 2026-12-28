@@ -20,7 +20,7 @@ export type AccountContextValue = {
   /** Signs out server-side first; only then locks the wallet and navigates. */
   logout(): Promise<void>;
   getConflicts(openOnly?: boolean): Promise<SyncConflictRecord[]>;
-  resolveConflict(id: number, resolution: SyncConflictResolution): Promise<void>;
+  resolveConflict(conflict: SyncConflictRecord, resolution: SyncConflictResolution): Promise<void>;
   listSessions(): Promise<{ currentSessionId: string; sessions: SessionInfo[] }>;
   revokeSession(id: string): Promise<void>;
   revokeOtherSessions(): Promise<number>;

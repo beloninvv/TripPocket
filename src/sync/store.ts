@@ -350,12 +350,19 @@ type ConflictRow = {
   operation_id: string | null;
   reason: string;
   local_data: string | null;
+  current_setting: string | null;
   remote_version: string | null;
   remote_deleted: number | null;
   remote_data: string | null;
   created_at: number;
   resolved_at: number | null;
 };
+
+// A setting may be changed again after the collision (e.g. the last category
+// used). "Keep local" keeps the current value, not the historical snapshot.
+// The same query is used when rendering and inside the resolution transaction.
+const conflictSelect = `SELECT c.*, s.value AS current_setting FROM sync_conflicts c
+  LEFT JOIN settings s ON c.entity = 'settings' AND c.key = s.key AND c.resolved_at IS NULL`;
 
 function mapConflict(row: ConflictRow): SyncConflictRecord {
   return {
@@ -364,7 +371,9 @@ function mapConflict(row: ConflictRow): SyncConflictRecord {
     key: row.key,
     operationId: row.operation_id,
     reason: row.reason as SyncConflictReason,
-    localData: parseJsonObject(row.local_data),
+    localData: row.entity === 'settings' && row.resolved_at === null
+      ? (row.current_setting == null ? null : { value: row.current_setting })
+      : parseJsonObject(row.local_data),
     remoteVersion: row.remote_version,
     remoteDeleted: row.remote_deleted === null ? null : row.remote_deleted === 1,
     remoteData: parseJsonObject(row.remote_data),
@@ -375,16 +384,14 @@ function mapConflict(row: ConflictRow): SyncConflictRecord {
 
 export async function listConflicts(db: SyncDatabase, openOnly = true): Promise<SyncConflictRecord[]> {
   const rows = await db.getAllAsync<ConflictRow>(
-    openOnly
-      ? 'SELECT * FROM sync_conflicts WHERE resolved_at IS NULL ORDER BY id ASC'
-      : 'SELECT * FROM sync_conflicts ORDER BY id ASC',
+    conflictSelect + (openOnly ? ' WHERE c.resolved_at IS NULL' : '') + ' ORDER BY c.id ASC',
     []
   );
   return rows.map(mapConflict);
 }
 
 export async function getConflict(db: SyncDatabase, id: number): Promise<SyncConflictRecord | null> {
-  const row = await db.getFirstAsync<ConflictRow>('SELECT * FROM sync_conflicts WHERE id = ?', [id]);
+  const row = await db.getFirstAsync<ConflictRow>(conflictSelect + ' WHERE c.id = ?', [id]);
   return row ? mapConflict(row) : null;
 }
 

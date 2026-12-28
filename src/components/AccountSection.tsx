@@ -32,7 +32,8 @@ type StatusKind =
 
 function statusKind(status: SyncStatus | null, syncing: boolean): StatusKind {
   if (syncing || status?.state === 'running') return 'syncing';
-  if ((status?.conflictCount ?? 0) > 0 || status?.state === 'conflict') return 'conflict';
+  // The last run can still say "conflict" after the final local decision.
+  if ((status?.conflictCount ?? 0) > 0) return 'conflict';
   if (status?.state === 'paused_auth') return 'authRequired';
   if (status?.state === 'offline') return 'offline';
   if (status?.state === 'error') return 'error';

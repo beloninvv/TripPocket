@@ -163,8 +163,8 @@ export class AccountSync {
     return this.engine.getConflicts(openOnly);
   }
 
-  resolveConflict(id: number, resolution: SyncConflictResolution): Promise<void> {
-    return this.engine.resolveConflict(id, resolution);
+  resolveConflict(target: number | SyncConflictRecord, resolution: SyncConflictResolution): Promise<void> {
+    return this.engine.resolveConflict(target, resolution);
   }
 
   /** Fails when a delayed UI write belongs to a previous/closed account. */

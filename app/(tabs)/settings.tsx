@@ -37,7 +37,6 @@ export default function SettingsScreen() {
   const { colors, mode, setMode } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
-  const [lang, setLang] = useState<Language>(i18n.language as Language);
   const [baseCurrency, setBaseCurrency] = useState('RUB');
   const [lastUpdate, setLastUpdate] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -45,6 +44,7 @@ export default function SettingsScreen() {
   const [preview, setPreview] = useState<BackupReview | null>(null);
   const choice = useRef<((approved: boolean) => void) | null>(null);
   const focus = useRef(0);
+  const currencyRead = useRef(0);
   const settleReview = useCallback((approved: boolean) => {
     const resolve = choice.current;
     choice.current = null;
@@ -53,15 +53,16 @@ export default function SettingsScreen() {
   }, []);
 
   useFocusEffect(useCallback(() => {
+    const read = ++currencyRead.current;
+    getSetting('base_currency').then(value => {
+      if (read === currencyRead.current) setBaseCurrency(value || 'RUB');
+    }).catch(() => {});
     return () => {
+      currencyRead.current++;
       focus.current++;
       settleReview(false);
     };
   }, [settleReview]));
-
-  useEffect(() => {
-    getSetting('base_currency').then((c) => c && setBaseCurrency(c));
-  }, []);
 
   useEffect(() => {
     lastRatesUpdate(baseCurrency).then(setLastUpdate);
@@ -79,11 +80,11 @@ export default function SettingsScreen() {
 
   function changeLang(next: Language) {
     setLanguage(next);
-    setLang(next);
     savePreference('language', next);
   }
 
   function changeBaseCurrency(next: string) {
+    currencyRead.current++;
     setBaseCurrency(next);
     savePreference('base_currency', next);
   }
@@ -144,7 +145,6 @@ export default function SettingsScreen() {
       ]);
       if (restoredLang && LANGUAGES.includes(restoredLang as Language)) {
         setLanguage(restoredLang as Language);
-        setLang(restoredLang as Language);
       }
       setBaseCurrency(restoredBase || 'RUB');
       const message = t('settings.imported', { trips: result.trips, expenses: result.expenses });
@@ -178,7 +178,7 @@ export default function SettingsScreen() {
               <Chip
                 key={l}
                 label={LANGUAGE_LABELS[l]}
-                active={lang === l}
+                active={i18n.language === l}
                 onPress={() => changeLang(l)}
               />
             ))}

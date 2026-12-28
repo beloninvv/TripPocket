@@ -9,6 +9,8 @@
  * PWA_HANDOFF=1 runs only the two-profile WebKit to Chrome transfer check.
  * PWA_SIGNUP=1 exercises enrollment with a test challenge and in-memory mail.
  * PWA_HISTORY=1 imports a synthetic multi-year wallet and exercises its reports.
+ * PWA_CONFLICTS=1 edits the same preference in two separate signed-in profiles.
+ * With PWA_UPGRADE_FROM it carries two unresolved preferences across a real worker upgrade.
  * PWA_UPGRADE_FROM points at the previous local dist-web-pilot for an offline update.
  *
  * Run `npm run build:web:pilot` first, then `npm run test:web:e2e`.
@@ -30,6 +32,7 @@ import { withTenant } from '../../server/src/db/tenant';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
 import { checkLongHistory } from './long-history';
+import { checkSettingConflicts } from './settings-conflicts';
 import { checkUpgrade, upgradeVersions } from './upgrade';
 import { checkWalletStartup } from './wallet-startup';
 import { challengeFixture, checkLoginChallenge } from './login-challenge';
@@ -61,6 +64,10 @@ let servedDist = path.resolve(upgradeFrom || currentDist);
 const handoff = process.env.PWA_HANDOFF === '1';
 const signup = process.env.PWA_SIGNUP === '1';
 const history = process.env.PWA_HISTORY === '1';
+const conflicts = process.env.PWA_CONFLICTS === '1';
+assert.ok(!conflicts || (!history && !signup && !handoff && !useDeviceKey &&
+  !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
+  'Run synthetic setting conflicts separately from the other browser scenarios');
 assert.ok(!upgradeFrom || (!handoff && !history && !signup && !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
   'Run the upgrade separately from the other browser scenarios');
 assert.ok(!history || (!handoff && !signup && !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
@@ -265,12 +272,12 @@ function tab(page: Page, name: string) {
   return page.getByRole('tab', { name, exact: true });
 }
 
-async function addTransaction(page: Page, amount: string, note: string): Promise<void> {
+async function addTransaction(page: Page, amount: string, note: string, category = 'Еда'): Promise<void> {
   await tab(page, 'Добавить').click();
   await page.getByText('Новая запись', { exact: true }).waitFor();
   await page.locator('input[placeholder="0"]:visible').fill(amount);
   await page.locator('input[placeholder="На что потратил?"]').fill(note);
-  await page.getByText('Еда', { exact: true }).first().click();
+  await page.getByText(category, { exact: true }).first().click();
   await page.getByText('Сохранить', { exact: true }).click();
   await page.getByText('Записано').waitFor({ timeout: 30_000 });
 }
@@ -502,8 +509,8 @@ async function main(): Promise<void> {
 
     const responsive = process.env.PWA_RESPONSIVE === '1';
     const options = {
-      isMobile: responsive || useWebKit || history,
-      hasTouch: responsive || useWebKit || history,
+      isMobile: responsive || useWebKit || history || conflicts,
+      hasTouch: responsive || useWebKit || history || conflicts,
       viewport: { width: 390, height: 844 },
       locale: 'ru-RU',
       permissions: [],
@@ -561,7 +568,7 @@ async function main(): Promise<void> {
         return original(input, init);
       };
     });
-    page.on('dialog', (dialog) => void dialog.accept().catch(() => {}));
+    if (!conflicts) page.on('dialog', (dialog) => void dialog.accept().catch(() => {}));
     page.on('console', (message) => {
       if (message.type() === 'error') {
         console.log(`[browser console] ${message.text()}`);
@@ -617,6 +624,16 @@ async function main(): Promise<void> {
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
     if (handoff) return await checkDeviceTransfer(page, mailer, emailA);
+    if (conflicts) {
+      const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
+      return await checkSettingConflicts(page, CHROME, ARTIFACTS, p => login(p, mailer, emailA), addTransaction,
+        () => withTenant(runtime, owner, async client => {
+          const journal = await client.query(
+            "SELECT count(*) AS n FROM sync_journal WHERE owner_id=$1 AND entity='settings' AND record_key='theme'",
+            [owner]);
+          return Number(journal.rows[0].n);
+        }), versions ? { ...versions, serve: () => { servedDist = currentDist; } } : undefined);
+    }
     if (history) return await checkLongHistory(page, approveBackup);
     if (versions) {
       await waitForController(page);

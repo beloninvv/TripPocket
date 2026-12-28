@@ -1,7 +1,7 @@
 import { applyPullPage } from './apply';
 import { prepareBatch, type PreparedBatch } from './batch';
 import { assertSameOwner, isBootstrapComplete, SyncAccountChangedError } from './bootstrap';
-import { serializedTransaction, type SyncDatabase } from './db';
+import { serializedTransaction, type SyncDatabase, withReadLock } from './db';
 import { applyEntityDelete, applyEntityPut, readEntityRow, rowToWireData } from './mapping';
 import { getMeta, setMeta } from './schema';
 import {
@@ -45,6 +45,7 @@ import type {
 import { SYNC_ENTITIES } from './types';
 import { RequestTimeout } from '../lib/requestDeadline';
 import { isVersionString } from './decimal';
+import { ConflictChangedError } from './errors';
 import { validateEntityData, validateEntityKey } from './validate';
 import { SyncProtocolError, validatePullResponse, validatePushResponse } from './wire';
 
@@ -583,29 +584,37 @@ export class SyncEngine {
   }
 
   async getConflicts(openOnly = true): Promise<SyncConflictRecord[]> {
-    return listConflicts(this.db, openOnly);
+    return withReadLock(() => listConflicts(this.db, openOnly));
   }
 
   /**
-   * Explicit conflict resolution for the next Auth/UI stage.
+   * Interactive callers pass the reviewed snapshot. Numeric IDs are retained
+   * for callers that intentionally resolve the latest stored version.
    *
    * `keep_local` keeps the local row and schedules a new versioned put using
    * the remote version as base. `use_remote` discards the local dirty state and
    * applies the remote snapshot. Neither is automatic.
    */
-  async resolveConflict(id: number, resolution: SyncConflictResolution): Promise<void> {
-    const conflict = await getConflict(this.db, id);
-    if (!conflict || conflict.resolvedAt !== null) throw new Error('Conflict is not open');
+  async resolveConflict(target: number | SyncConflictRecord, resolution: SyncConflictResolution): Promise<void> {
+    const id = typeof target === 'number' ? target : target.id;
+    await serializedTransaction(this.db, async (tx) => {
+      const conflict = await getConflict(tx, id);
+      if (!conflict || conflict.resolvedAt !== null) throw new ConflictChangedError();
+      // Pull can update an existing conflict in place. Never apply a choice
+      // about a different snapshot, including a newer local preference.
+      if (typeof target !== 'number' && (
+        target.entity !== conflict.entity || target.key !== conflict.key ||
+        target.remoteVersion !== conflict.remoteVersion || target.remoteDeleted !== conflict.remoteDeleted ||
+        target.createdAt !== conflict.createdAt || target.operationId !== conflict.operationId ||
+        (conflict.entity === 'settings' && (target.localData?.value !== conflict.localData?.value ||
+          target.remoteData?.value !== conflict.remoteData?.value))
+      )) throw new ConflictChangedError();
 
-    if (resolution === 'keep_local') {
-      await serializedTransaction(this.db, async (tx) => {
+      if (resolution === 'keep_local') {
         await markDirty(tx, conflict.entity, conflict.key);
         await markConflictResolved(tx, id, this.now());
-      });
-      return;
-    }
-
-    await serializedTransaction(this.db, async (tx) => {
+        return;
+      }
       await installCaptureGuard(tx, 'conflict_resolution');
       try {
         // Version "0" means the server has no such row (for example a queued

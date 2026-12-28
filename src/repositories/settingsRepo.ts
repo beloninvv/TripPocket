@@ -24,7 +24,8 @@ export async function getSetting(key: SettingKey): Promise<string | null> {
 export async function setSetting(key: SettingKey, value: string): Promise<void> {
   await runSerialized(getDb(),
     `INSERT INTO settings (key, value) VALUES (?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value
+     WHERE settings.value IS NOT excluded.value`,
     [key, value]
   );
 }
