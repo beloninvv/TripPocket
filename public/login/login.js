@@ -21,6 +21,9 @@
       resend: 'Отправить ещё раз',
       changeEmail: 'Изменить email',
       installHint: 'Приложение можно установить на главный экран. Вход и синхронизация требуют интернета.',
+      browser_ios: 'Чтобы установить TripPocket, откройте ссылку в Safari и выберите «Поделиться» → «На экран “Домой”».',
+      browser_android: 'Чтобы установить TripPocket, откройте ссылку в Chrome и выберите в меню «Установить приложение».',
+      browser_other: 'Чтобы установить TripPocket, откройте ссылку в обычном браузере.',
       emailInvalid: 'Введите корректный адрес почты.',
       emailRequired: 'Введите адрес почты.',
       challengeRequired: 'Подтвердите, что вы не робот.',
@@ -61,6 +64,9 @@
       resend: 'Send again',
       changeEmail: 'Change email',
       installHint: 'You can install this app on your home screen. Sign-in and sync need a network.',
+      browser_ios: 'To install TripPocket, open this link in Safari and choose Share → Add to Home Screen.',
+      browser_android: 'To install TripPocket, open this link in Chrome and choose Install app from the menu.',
+      browser_other: 'To install TripPocket, open this link in your regular browser.',
       emailInvalid: 'Enter a valid email address.',
       emailRequired: 'Enter your email address.',
       challengeRequired: 'Confirm that you are not a robot.',
@@ -100,6 +106,20 @@
   }
 
   const $ = (id) => document.getElementById(id);
+  // Detect capabilities rather than guessing which messenger opened the link.
+  // Never register a worker or put any sign-in page in the offline cache.
+  let canInstall = false;
+  try {
+    canInstall = window.isSecureContext && typeof navigator.serviceWorker?.register === 'function';
+  } catch { /* The embedding browser can restrict access to service workers. */ }
+  // An in-flight sign-in may still have the previous HTML during a rollout.
+  if (!canInstall && $('browser-hint')) {
+    const platform = /iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'ios' :
+      /Android/i.test(navigator.userAgent) ? 'android' : 'other';
+    $('browser-hint').textContent = t('browser_' + platform);
+    $('browser-hint').hidden = false;
+    document.querySelector('[data-i18n="installHint"]').hidden = true;
+  }
   const emailSection = document.querySelector('section[aria-labelledby="email-title"]');
   const codeStep = $('code-step');
   const emailForm = $('email-form');
@@ -442,5 +462,5 @@
     await loadTurnstile();
   })();
 
-  emailInput.focus();
+  if (canInstall) emailInput.focus();
 })();

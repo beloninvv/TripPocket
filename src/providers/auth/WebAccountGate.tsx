@@ -33,6 +33,7 @@ import type {
 } from '../../sync/types';
 import { MetricsNavigation, MetricsProvider } from './MetricsProvider';
 import { WalletLock } from './WalletLock';
+import { browserWorkers } from '../../lib/browserWorkers';
 import { getSetting } from '../../repositories/settingsRepo';
 import { installAccountWriteGuard } from '../../services/accountGuard';
 import { LANGUAGES, Language, setLanguage } from '../../i18n';
@@ -476,8 +477,8 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
       setMissingResource(false);
       return;
     }
-    if (typeof navigator === 'undefined' || !navigator.serviceWorker) return;
-    const workers = navigator.serviceWorker;
+    const workers = browserWorkers();
+    if (!workers) return;
     const resourceUnavailable = (event: MessageEvent) => {
       const build = document.querySelector<HTMLMetaElement>('meta[name="trippocket-build"]')?.content;
       // Only this document's controlling worker and exact build can report a

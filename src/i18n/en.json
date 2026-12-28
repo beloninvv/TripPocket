@@ -363,10 +363,15 @@
     "intro": "Shared categories appear in all areas. Select an area to add a category just for it."
   },
   "webPilot": {
-    "label": "TripPocket web",
-    "loading": "Downloading app files for offline use…",
+    "loading": "Preparing TripPocket for offline use…",
+    "slow": "Setup is taking longer than usual. You can keep using the app.",
     "ready": "✓ Available offline",
-    "error": "Offline cache is not ready. Connect to the internet and reopen the app.",
+    "browser_ios": "To install TripPocket, open this link in Safari and choose Share → Add to Home Screen.",
+    "browser_android": "To install TripPocket, open this link in Chrome and choose Install app from the menu.",
+    "browser_other": "To install TripPocket, open this link in your regular browser.",
+    "syncFirst": "Wait for sync to finish before switching browsers.",
+    "error": "Couldn’t prepare TripPocket for offline use.",
+    "reopen": "To finish updating, close all TripPocket windows and reopen the app.",
     "development": "Offline mode is available in the web build"
   },
   "account": {

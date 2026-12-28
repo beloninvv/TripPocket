@@ -15,10 +15,9 @@ import { ThemeProvider, useTheme } from '../src/theme/ThemeProvider';
 function ThemedApp() {
   const { colors, isDark } = useTheme();
   return (
-    <>
+    <WebPilotStatus>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       {Platform.OS === 'web' && <WalletStyles />}
-      <WebPilotStatus />
       <ToastHost />
       <Stack
         screenOptions={{
@@ -39,7 +38,7 @@ function ThemedApp() {
         <Stack.Screen name="rates" options={{ presentation: 'modal' }} />
         <Stack.Screen name="conflicts" options={{ presentation: 'modal' }} />
       </Stack>
-    </>
+    </WebPilotStatus>
   );
 }
 

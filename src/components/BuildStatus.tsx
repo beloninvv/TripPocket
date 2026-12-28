@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { fontSize, spacing } from '../theme';
 import { useTheme } from '../theme/ThemeProvider';
 import { withDeadline } from '../lib/requestDeadline';
+import { OfflineDetails, useUpdateWorkers } from './WebPilotStatus';
 
 type UpdateState = 'idle' | 'checking' | 'current' | 'downloading' | 'waiting' | 'failed';
 
@@ -15,8 +16,9 @@ export function BuildStatus() {
   const [attempt, setAttempt] = useState(0);
   const build = typeof document === 'undefined' ? null :
     document.querySelector<HTMLMetaElement>('meta[name="trippocket-build"]')?.content;
+  const workers = useUpdateWorkers();
   useEffect(() => {
-    if (!build || !navigator.serviceWorker) return;
+    if (!build || !workers) return;
     let active = true;
     let registration: ServiceWorkerRegistration | undefined;
     let worker: ServiceWorker | null = null;
@@ -32,7 +34,7 @@ export function BuildStatus() {
     };
     if (attempt) setStatus('checking');
     void withDeadline(async (signal) => {
-      registration = await navigator.serviceWorker.ready;
+      registration = await workers.ready;
       if (!active || signal.aborted) return;
       registration.addEventListener('updatefound', observe);
       if (attempt && !registration.waiting) await registration.update();
@@ -43,7 +45,7 @@ export function BuildStatus() {
       registration?.removeEventListener('updatefound', observe);
       worker?.removeEventListener('statechange', observe);
     };
-  }, [attempt, build]);
+  }, [attempt, build, workers]);
   if (!build) return null;
   return (
     <View style={{ gap: spacing.xs }}>
@@ -51,18 +53,19 @@ export function BuildStatus() {
         <Text style={{ color: colors.textMuted, fontSize: fontSize.xs }} testID="pwa-build">
           {t('account.build', { version: build.slice(0, 8) })}
         </Text>
-        {typeof navigator !== 'undefined' && !!navigator.serviceWorker && status !== 'waiting' && status !== 'downloading' && (
+        {workers && status !== 'waiting' && status !== 'downloading' && (
           <Pressable accessibilityRole="button" disabled={status === 'checking'} hitSlop={6}
             onPress={() => setAttempt((n) => n + 1)}>
             <Text style={{ color: colors.primary, fontSize: fontSize.sm }}>{t('account.checkUpdate')}</Text>
           </Pressable>
         )}
       </View>
-      {status !== 'idle' && (
+      {workers && status !== 'idle' && (
         <Text style={{ color: colors.textMuted, fontSize: fontSize.xs }} accessibilityLiveRegion="polite">
           {t(`account.update_${status}`)}
         </Text>
       )}
+      <OfflineDetails />
     </View>
   );
 }

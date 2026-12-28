@@ -29,6 +29,7 @@ import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-da
 import { runResponsiveSuite } from './responsive';
 import { checkWalletStartup } from './wallet-startup';
 import { challengeFixture, checkLoginChallenge } from './login-challenge';
+import { checkEmbeddedWallet, checkOfflineRetry, simulateEmbeddedBrowser } from './offline-hint';
 import { assertViewportTheme, checkWalletThemes } from './viewport-theme';
 
 async function approveBackup(page: Page) {
@@ -516,6 +517,7 @@ async function main(): Promise<void> {
     if (!responsive) await checkLoginChallenge(context, STATIC_ORIGIN);
     const page = await context.newPage();
     if (signup) {
+      await simulateEmbeddedBrowser(page, STATIC_ORIGIN);
       // Only the loopback login page uses the fake provider. Keeping a
       // Playwright route active can prevent WebKit loading SQLite's Blob worker.
       await page.addInitScript({ content: `
@@ -564,6 +566,8 @@ async function main(): Promise<void> {
     if (signup) {
       const notice = page.locator('#signup-notice');
       await notice.waitFor();
+      await page.locator('#browser-hint').filter({ hasText: 'Safari' }).waitFor();
+      assert.ok(await page.locator('[data-i18n="installHint"]').isHidden());
       assert.match(await notice.innerText(), /владельцу TripPocket/);
       assert.equal((await page.locator('body').innerText()).includes(emailB), false);
       const signIn = async () => {
@@ -572,11 +576,13 @@ async function main(): Promise<void> {
       };
       await signIn();
       await page.getByTestId('metrics-notice-dismiss').click();
-      await page.getByRole('button', { name: 'Настройки', exact: true }).click();
-      await page.getByText('Синхронизировано', { exact: true }).waitFor();
+      await checkEmbeddedWallet(page, ARTIFACTS);
       await page.getByText('Выйти', { exact: true }).click();
       await page.waitForURL('**/login/**', { timeout: 60_000 });
+      await page.locator('#email').waitFor();
+      assert.ok(await page.locator('#browser-hint').isHidden());
       await signIn();
+      await checkOfflineRetry(page);
       assert.deepEqual(mailer.messages.map(m => m.email), [emailA, emailA]);
       assert.equal(mailer.notices.length, 1);
       assert.equal(mailer.notices[0]!.address, emailA);

@@ -36,7 +36,7 @@ export function ProfileButton() {
 export function WalletStyles() {
   const { colors: c, isDark } = useTheme();
   return <style>{`
-    /* Protect every route, including native-style modal headers and the offline banner. */
+    /* Protect every route, including native-style modal headers. */
     #root {
       box-sizing:border-box;
       padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);
