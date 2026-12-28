@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import type { Page } from 'playwright-core';
+import { formatAmount } from '../../src/lib/currencies';
+
+// Runs offline against the imported 36-month wallet in long-history.ts.
+export async function checkSpendingRing(page: Page, artifacts: string) {
+  const report = page.locator('.report-detail-content');
+  const categories = report.getByRole('group', { name: 'Доли расходов по категориям' });
+  const center = report.locator('.report-ring-center');
+  const rows = report.locator('.report-item');
+  const group = report.getByLabel('Группировка расходов');
+  const filter = page.locator('.report-filter');
+  const amount = (n: number) => formatAmount(n, 'RUB');
+  const viewport = page.viewportSize()!;
+  const snapshot = async (label: string) => {
+    await report.locator('.report-breakdown-head').evaluate(el => el.scrollIntoView({ block: 'start' }));
+    await page.screenshot({ path: path.join(artifacts, 'ring-' + label + '.png'), animations: 'disabled' });
+    assert.ok(await report.locator('.report-breakdown-card').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  };
+  await categories.waitFor();
+  const shares = report.locator('.report-share');
+  assert.deepEqual(await shares.allTextContents(), ['>99%', '<1%']);
+  assert.equal(await categories.getByRole('button').count(), 2);
+  assert.deepEqual(await categories.locator('text').allTextContents(), ['>99%']);
+  // Only 150 of the 3,000 purchase is personal. Income and deposits are excluded.
+  await rows.last().tap();
+  await center.getByText(amount(150), { exact: true }).waitFor();
+  assert.equal(await center.locator('strong').innerText(), '<1%');
+  assert.equal(await report.locator('.report-entries button').count(), 1);
+  await group.selectOption('spheres');
+  const spheres = report.getByRole('group', { name: 'Доли расходов по сферам' });
+  await spheres.getByRole('button', { name: /Крупные, <1%/ }).waitFor();
+  assert.equal(await report.locator('.report-entries').count(), 0);
+  assert.equal(await center.locator('strong').innerText(), '2');
+  await filter.tap();
+  const major = page.getByLabel('Без крупных покупок');
+  await major.check();
+  await spheres.locator('circle').waitFor();
+  assert.deepEqual(await shares.allTextContents(), ['100%']);
+  await major.uncheck();
+  await filter.tap();
+  await group.selectOption('categories');
+  await report.getByRole('button', { name: 'Предыдущий месяц' }).tap();
+  await center.getByText('категорий', { exact: true }).waitFor();
+  assert.deepEqual(await shares.allTextContents(), ['35%', '24%', '18%', '12%', '7%', '4%']);
+  assert.deepEqual(await categories.locator('text').allTextContents(), ['35%', '24%', '18%', '12%', '7%']);
+  assert.match(await rows.first().innerText(), /70 трат/);
+  assert.equal(await categories.locator('path').count(), 6);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('alert').waitFor({ state: 'hidden' });
+  await snapshot('light');
+  // Tap the actual drawn arc at three o'clock, then toggle it off.
+  await categories.tap({ position: { x: 226, y: 128 } });
+  await center.getByText('Продукты', { exact: true }).waitFor();
+  assert.equal(await center.locator('strong').innerText(), '35%');
+  assert.equal(await report.locator('.report-entries').count(), 0);
+  await categories.tap({ position: { x: 226, y: 128 } });
+  assert.equal(await center.locator('strong').innerText(), '6');
+  const custom = categories.getByRole('button', { name: /Занятия по керамике, 18%/ });
+  await custom.press('Enter');
+  await center.getByText(amount(35 * 1001), { exact: true }).waitFor();
+  assert.equal(await custom.getAttribute('aria-pressed'), 'true');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await snapshot('dark');
+  assert.ok(await rows.first().locator('.report-caption').evaluate(el => el.clientHeight < 25),
+    'a typical count, average and share fit on one line at 320px');
+  await custom.press('Space');
+  assert.equal(await custom.getAttribute('aria-pressed'), 'false');
+  await rows.last().tap();
+  await center.getByText('Дом', { exact: true }).waitFor();
+  assert.equal(await report.locator('.report-entries button').count(), 8);
+  await report.getByRole('button', { name: 'Предыдущий месяц' }).tap();
+  await categories.locator('circle').waitFor();
+  assert.equal(await report.locator('.report-entries').count(), 0);
+  await center.getByText('категория', { exact: true }).waitFor();
+  await filter.tap();
+  const sphere = page.locator('#report-filters select');
+  await sphere.selectOption('sphere_major');
+  await report.locator('.report-empty').waitFor();
+  assert.equal(await report.locator('.report-ring').count(), 0);
+  await sphere.selectOption('');
+  await filter.tap();
+  await report.getByRole('button', { name: 'Предыдущий месяц' }).tap();
+  await categories.getByRole('button', { name: /Продукты, 50%/ }).waitFor();
+  assert.equal(await shares.count(), 13);
+  assert.deepEqual(await categories.locator('text').allTextContents(), ['50%']);
+  const colors = await categories.locator('path').evaluateAll(nodes => nodes.map(n => getComputedStyle(n).fill));
+  assert.equal(new Set(colors).size, 13);
+  assert.deepEqual(await rows.locator('.report-icon').evaluateAll(nodes =>
+    nodes.map(n => getComputedStyle(n).backgroundColor)), colors);
+  await rows.first().tap();
+  await center.getByText(amount(19800), { exact: true }).waitFor();
+  assert.equal(await report.locator('.report-entries button b').innerText(), formatAmount(198, 'USD'));
+  await page.setViewportSize(viewport);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await report.getByRole('button', { name: 'Текущий месяц' }).tap();
+  await categories.getByRole('button', { name: /Продукты, >99%/ }).waitFor();
+  console.log('Checked offline expense shares, taps, keyboard, filters, spheres and custom categories.');
+}

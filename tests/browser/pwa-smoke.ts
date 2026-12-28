@@ -11,6 +11,7 @@
  * PWA_HISTORY=1 imports a synthetic multi-year wallet and exercises its reports.
  * PWA_DAILY=1 checks calculator edits, local dates, swipe cancellation and the saved record.
  * PWA_AUTOUPDATE=1 checks fast delivery and a hands-free upgrade with a draft and a second tab.
+ * Pair it with PWA_UPGRADE_FROM for a real previous release that supports auto-update.
  * PWA_CONFLICTS=1 checks device preferences and shared settings in two signed-in profiles.
  * With PWA_UPGRADE_FROM it checks offline cleanup of three legacy conflicts after a worker upgrade.
  * PWA_UPGRADE_FROM points at the previous local dist-web-pilot for an offline update.
@@ -71,7 +72,7 @@ const history = process.env.PWA_HISTORY === '1';
 const conflicts = process.env.PWA_CONFLICTS === '1';
 const daily = process.env.PWA_DAILY === '1';
 const autoUpdate = process.env.PWA_AUTOUPDATE === '1';
-assert.ok(!autoUpdate || (!daily && !history && !signup && !handoff && !conflicts && !upgradeFrom &&
+assert.ok(!autoUpdate || (!daily && !history && !signup && !handoff && !conflicts &&
   !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
   'Run automatic update checks separately from the other browser scenarios');
 assert.ok(!daily || (!history && !signup && !handoff && !conflicts && !upgradeFrom && !useDeviceKey &&
@@ -203,7 +204,8 @@ async function serveStatic(
     req.socket.destroy();
     return;
   }
-  const root = servedDist;
+  // During a mixed real rollout the new worker sees the prior HTML with new assets.
+  const root = rollout === 'wrong-shell' && upgradeFrom && url.pathname === '/index.html' ? upgradeFrom : servedDist;
   let file = resolveStatic(decodeURIComponent(url.pathname), root);
   try {
     const info = await stat(file);
@@ -415,8 +417,8 @@ async function homeScreenStart(page: Page): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  if (autoUpdate) nextBuild = await nextRelease(currentDist);
   const versions = upgradeFrom && await upgradeVersions(upgradeFrom, currentDist);
+  if (autoUpdate && !versions) nextBuild = await nextRelease(currentDist);
   const caddy = await readFile(path.join(process.cwd(), 'deploy/Caddyfile'), 'utf8');
   const policies = [...caddy.matchAll(/Content-Security-Policy "([^"\n]+)"/g)];
   if (policies.length !== 2) throw new Error('Expected the login and app Caddy security policies');
@@ -641,10 +643,12 @@ async function main(): Promise<void> {
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
     if (handoff) return await checkDeviceTransfer(page, mailer, emailA);
-    if (nextBuild) {
+    if (autoUpdate) {
       await waitForController(page);
       const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
-      return await checkAutoUpdate(page, installedStart, nextBuild, mode => { rollout = mode; },
+      const update = versions ? { current: versions.before, next: versions.after } : nextBuild;
+      assert.ok(update);
+      await checkAutoUpdate(page, installedStart, update, mode => { servedDist = currentDist; rollout = mode; },
         amounts => withTenant(runtime, owner, async client => {
           const records = await client.query('SELECT amount FROM transactions WHERE owner_id=$1 ORDER BY amount', [owner]);
           assert.deepEqual(records.rows.map(row => Number(row.amount)), amounts);
@@ -652,6 +656,12 @@ async function main(): Promise<void> {
             "SELECT count(*) AS n FROM sync_journal WHERE owner_id=$1 AND entity='transactions'", [owner]);
           assert.equal(Number(journal.rows[0].n), amounts.length);
         }));
+      await context.setOffline(true);
+      await tab(page, 'Обзор').click();
+      await page.locator('.report-details').click();
+      await page.getByRole('group', { name: 'Доли расходов по категориям' }).getByRole('button', { name: /Еда, 100%/ }).waitFor();
+      console.log('Offline report opened after automatic upgrade:', update.current, '→', update.next);
+      return;
     }
     if (daily) {
       const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
@@ -690,7 +700,7 @@ async function main(): Promise<void> {
           return Number(journal.rows[0].n);
         }), versions ? { ...versions, serve: () => { servedDist = currentDist; } } : undefined);
     }
-    if (history) return await checkLongHistory(page, approveBackup);
+    if (history) return await checkLongHistory(page, approveBackup, ARTIFACTS);
     if (versions) {
       await waitForController(page);
       const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);

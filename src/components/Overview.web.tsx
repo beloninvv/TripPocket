@@ -16,6 +16,7 @@ import {
 } from '../services/analytics';
 import { overviewRange, spendingReport, type Period } from '../services/spendingReport';
 import { RecurringPayments, SpendingInsights } from './SpendingInsights';
+import { ringColor, shareText, SpendingRing } from './SpendingRing';
 import { MonthNav, ProfileButton } from './WalletUI';
 import { overviewStyles } from './overviewStyles';
 
@@ -133,6 +134,7 @@ function WalletReport({ toTop, detailed, filters, sphere, spheres, setSphereId, 
   const filterLabel = [sphere?.name, skipTrips && t('report.noTrips'), skipMajor && t('appleReport.noMajor')].filter(Boolean).join(' · ');
   const filtered = !!filterLabel;
   const largest = pending.length ? null : data.biggest;
+  const rangeKey = JSON.stringify([period, data.from, skipTrips, skipMajor, sphere?.id]);
 
   if (!wallet) return <p role="status">{t('common.loading')}</p>;
 
@@ -178,7 +180,7 @@ function WalletReport({ toTop, detailed, filters, sphere, spheres, setSphereId, 
         <div className="report-amount" data-testid="report-total">{cash(data.total)}</div>
         {filtered && <p className="report-active-filters">{filterLabel}</p>}
         {(data.missing || statement.hasUnconverted) && <p className="up" role="status">{t('analytics.ratesMissing')}</p>}
-        {period !== 1 && <DayChart key={JSON.stringify([period, data.from, skipTrips, skipMajor, sphere?.id])}
+        {period !== 1 && <DayChart key={rangeKey}
           days={data.series} rows={data.current} currency={home} />}
       </section>
       <section className="report-totals" aria-label={t('report.flow')}>
@@ -213,14 +215,15 @@ function WalletReport({ toTop, detailed, filters, sphere, spheres, setSphereId, 
           <div>{t('analytics.avgCheck')}<strong>{data.count ? cash(data.total / data.count) : '—'}</strong></div>
         </div>
       </section>
+      <Breakdown categories={data.categories} spheres={data.spheres} rows={data.current} currency={home}
+        detailKey={rangeKey} />
       {period !== 1 && <section className="report-section">
         <h2>{t('analytics.byDay')}</h2>
-        <DayChart calendar={calendar} key={JSON.stringify([period, data.from, skipTrips, skipMajor, sphere?.id])}
+        <DayChart calendar={calendar} key={rangeKey}
           days={data.series} rows={data.current} currency={home} />
       </section>}
       {calendar && !incompleteComparison && <SpendingInsights key={JSON.stringify([selected, skipMajor])} month={selected} today={today} rows={reportRows}
         unresolved={includesFunds ? unresolved : []} home={home} filter={{ sphere: sphere?.id ?? null, skipTrips }} />}
-      <Breakdown categories={data.categories} spheres={data.spheres} rows={data.current} currency={home} detailed />
       {!incompleteComparison && data.changes.length > 0 && <section className="report-section">
         <h2>{t('report.changes')}</h2>
         <p>{t('report.vs')} {date(data.before)}{period !== 1 && ' — ' + date(data.from - 1)}</p>
@@ -360,53 +363,74 @@ function Entries({ rows }: { rows: Entry[] }) {
   </div>;
 }
 
-function Breakdown({ categories, spheres, rows, currency, detailed = false }: {
-  categories: CategoryStat[]; spheres?: SphereStat[]; rows: Entry[]; currency: string; detailed?: boolean;
+function Breakdown({ categories, spheres, rows, currency, detailKey }: {
+  categories: CategoryStat[]; spheres?: SphereStat[]; rows: Entry[]; currency: string; detailKey?: string;
 }) {
   const { t } = useTranslation();
   const [scope, setScope] = useState(false);
-  const [open, setOpen] = useState<string>();
   const items = scope && spheres ? spheres : categories;
-  const max = Math.max(1, ...items.map(item => item.total));
   return <section className="report-breakdown">
     <div className="report-breakdown-head">
       <h2>{t('appleReport.where')}</h2>
       {spheres ? <label className="report-group-select">
         <select aria-label={t('appleReport.groupBy')} value={scope ? 'spheres' : 'categories'}
-          onChange={event => { setScope(event.target.value === 'spheres'); setOpen(undefined); }}>
+          onChange={event => setScope(event.target.value === 'spheres')}>
           <option value="categories">{t('appleReport.categories')}</option>
           <option value="spheres">{t('appleReport.spheres')}</option>
         </select>
         <Ionicons name="chevron-down" size={14} color="currentColor" />
       </label> : <span>{t('analytics.byCategory')}</span>}
     </div>
-    <div className="report-breakdown-card">
-      {!items.length && <p className="report-empty">{t(rows.length ? 'report.noExpenses' : 'report.empty')}</p>}
-      {items.map((item, i) => {
-        const isCat = 'categoryId' in item;
-        const key = isCat ? 'c' + item.categoryId : JSON.stringify(item.sphereId);
-        const color = palette[i % palette.length];
-        return <div key={key}>
-          <button className="report-item" aria-expanded={open === key}
-            onClick={() => setOpen(open === key ? undefined : key)}>
-            <span className="report-icon" style={{ color }}>
-              <Ionicons name={(item.icon || 'pricetag-outline') as keyof typeof Ionicons.glyphMap} size={20} color="currentColor" />
-            </span>
-            <span className="report-item-body">
-              <span className="report-line">
-                <span>{isCat ? categoryLabel(category(item), t) : item.name ?? t('overview.noSphere')}</span>
-                <b>{formatAmount(item.total, currency)}</b>
-              </span>
-              {detailed && <small>{isCat ? item.count + ' · ' + t('report.avg') + ' ' + formatAmount(item.avg, currency) : Math.round(item.share * 100) + '%'}</small>}
-              <span className="report-track"><i style={{ width: item.total / max * 100 + '%', background: color }} /></span>
-            </span>
-          </button>
-          {open === key && <Entries rows={rows.filter(row => isCat
-            ? row.category_id === item.categoryId : row.sphere_id === item.sphereId)} />}
-        </div>;
-      })}
-    </div>
+    <BreakdownCard key={JSON.stringify([detailKey, scope])} items={items} rows={rows} currency={currency}
+      spheres={scope} detailed={detailKey != null} />
   </section>;
+}
+
+function BreakdownCard({ items, rows, currency, spheres, detailed }: {
+  items: (CategoryStat | SphereStat)[]; rows: Entry[]; currency: string; spheres: boolean; detailed: boolean;
+}) {
+  const { t } = useTranslation();
+  const [selection, setSelection] = useState<{ id: string; expanded: boolean }>();
+  const max = Math.max(1, ...items.map(item => item.total));
+  const slices = items.map((item, i) => ({
+    item,
+    id: 'categoryId' in item ? 'c' + item.categoryId : JSON.stringify(item.sphereId),
+    label: 'categoryId' in item ? categoryLabel(category(item), t) : item.name ?? t('overview.noSphere'),
+    amount: formatAmount(item.total, currency),
+    share: item.share,
+    color: detailed ? ringColor(i) : palette[i % palette.length],
+  }));
+  return <div className="report-breakdown-card">
+    {!items.length && <p className="report-empty">{t(rows.length ? 'report.noExpenses' : 'report.empty')}</p>}
+    {detailed && <SpendingRing slices={slices} spheres={spheres} selectedId={selection?.id}
+      onSelect={id => setSelection(selection?.id === id ? undefined : { id, expanded: false })} />}
+    {slices.map(({ item, id, label, amount, share, color }) => {
+      const active = selection?.id === id;
+      const expanded = active && selection.expanded;
+      return <div key={id}>
+        <button className="report-item" aria-expanded={expanded} data-highlight={detailed && active}
+          onClick={() => setSelection(expanded ? undefined : { id, expanded: true })}>
+          <span className="report-icon" style={detailed ? { background: color, color: '#fff' } : { color }}>
+            <Ionicons name={(item.icon || 'pricetag-outline') as keyof typeof Ionicons.glyphMap} size={20} color="currentColor" />
+          </span>
+          <span className="report-item-body">
+            <span className="report-line"><span>{label}</span><b>{amount}</b></span>
+            {detailed ? <small className="report-caption">
+              {'categoryId' in item && <span>
+                {t('appleReport.expenseCount', { count: item.count })}
+                {item.count > 1 && <> · {t('report.avg')}{' '}
+                  <span className="report-mean">{formatAmount(item.avg, currency)}</span>
+                </>}
+              </span>}
+              <span className="report-share">{shareText(share)}</span>
+            </small> : <span className="report-track"><i style={{ width: item.total / max * 100 + '%', background: color }} /></span>}
+          </span>
+        </button>
+        {expanded && <Entries rows={rows.filter(row => 'categoryId' in item
+          ? row.category_id === item.categoryId : row.sphere_id === item.sphereId)} />}
+      </div>;
+    })}
+  </div>;
 }
 
 function Weekdays({ totals, currency }: { totals: number[]; currency: string }) {

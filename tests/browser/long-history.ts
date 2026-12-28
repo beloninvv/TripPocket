@@ -5,12 +5,22 @@ import type { BackupV2 } from '../../src/services/backupImport';
 import { addMonths, startOfMonth } from '../../src/lib/date';
 import { formatAmount } from '../../src/lib/currencies';
 import { checkChartDrag, checkJournalSwipe } from './gestures';
+import { checkSpendingRing } from './spending-ring';
 
 const months = 36;
 const perMonth = 200;
 
 function syntheticWallet(now: number): BackupV2 {
   const local = { user_id: 'local', is_default: 0, icon: null };
+  // Split the 199 expenses in the previous month without changing its total.
+  const extra = [
+    'Транспорт', 'Занятия по керамике', 'Кафе', 'Связь', 'Дом', 'Музыка',
+    'Спорт', 'Здоровье', 'Книги', 'Одежда', 'Подарки', 'Питомцы',
+  ].map((name, i) => ({
+    ...local, sort_order: i + 2, id: 'custom-' + i, name, kind: 'expense' as const, sphere_id: 'sphere_daily',
+  }));
+  const previous = [70, 48, 35, 24, 14, 8].flatMap((count, i) =>
+    Array<string>(count).fill(i ? extra[i - 1].id : 'groceries'));
   const time = (m: number, i: number) => {
     const d = new Date(addMonths(now, -m));
     d.setDate(i % 27 + 1);
@@ -28,18 +38,28 @@ function syntheticWallet(now: number): BackupV2 {
     categories: [
       { ...local, sort_order: 0, id: 'groceries', name: 'Продукты', kind: 'expense', sphere_id: 'sphere_daily' },
       { ...local, sort_order: 1, id: 'work', name: 'Работа', kind: 'income', sphere_id: null },
+      ...extra,
     ],
     transactions: Array.from({ length: months * perMonth }, (_, id) => {
       const m = Math.floor(id / perMonth);
       const i = id % perMonth;
       const income = i === 0;
-      const amount = income ? 300000 : 1000 + m;
+      const foreign = m === 3 && i === 1;
+      let amount = income ? 300000 : 1000 + m;
+      let categoryId = income ? 'work' : 'groceries';
+      if (!income && m === 1) categoryId = previous[i - 1];
+      if (!income && m === 3) {
+        // One USD purchase equals all 198 smaller RUB purchases together.
+        amount = foreign ? 198 : 100;
+        if (!foreign) categoryId = extra[i % extra.length].id;
+      }
       const spent_at = time(m, i);
       return {
         user_id: 'local', id: 'entry-' + id, spent_at, created_at: spent_at,
-        type: income ? 'income' : 'expense', currency: 'RUB', amount, amount_home: amount,
-        rate_home: 1, rate_used: null, amount_base: null, trip_id: null,
-        category_id: income ? 'work' : 'groceries', sphere_id: income ? null : 'sphere_daily',
+        type: income ? 'income' : 'expense', currency: foreign ? 'USD' : 'RUB', amount,
+        amount_home: foreign ? amount * 100 : amount, rate_home: foreign ? 100 : 1,
+        rate_used: null, amount_base: null, trip_id: null,
+        category_id: categoryId, sphere_id: income ? null : 'sphere_daily',
         note: i === 1 ? 'Искомая покупка' : 'Запись ' + id, one_time: 0,
       };
     }),
@@ -80,7 +100,7 @@ async function measure(page: Page, action: Locator, selector: string, value?: st
   } finally { await timer.dispose(); }
 }
 
-export async function checkLongHistory(page: Page, approve: (page: Page) => Promise<void>) {
+export async function checkLongHistory(page: Page, approve: (page: Page) => Promise<void>, artifacts: string) {
   const now = Date.now();
   const data = syntheticWallet(now);
   const tab = (name: string) => page.getByRole('tab', { name, exact: true });
@@ -118,7 +138,9 @@ export async function checkLongHistory(page: Page, approve: (page: Page) => Prom
   }
   console.log('History timings (ms):', JSON.stringify({ reportFirst, journalFirst, reportMs, journalMs }));
   await checkChartDrag(page);
+  assert.equal(await page.locator('.report-ring').count(), 0);
   await page.locator('.report-details').click();
+  await checkSpendingRing(page, artifacts);
   await page.locator('.report-history').first().waitFor();
   assert.equal(await page.locator('.report-history').count(), 12);
   await page.locator('.report-history').first().click();

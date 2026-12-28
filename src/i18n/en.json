@@ -532,7 +532,7 @@
     "vsMonth": "vs previous month",
     "count": "Purchases",
     "empty": "No purchases in this period",
-    "avg": "average",
+    "avg": "avg.",
     "difference": "Wallet change",
     "saving": "Your deposits in {{currency}}"
   },
@@ -605,6 +605,14 @@
     "period": "Overview period",
     "where": "Where the money goes",
     "groupBy": "Group spending by",
+    "categoryShares": "Spending shares by category",
+    "sphereShares": "Spending shares by sphere",
+    "expenseCount_one": "{{count}} expense",
+    "expenseCount_other": "{{count}} expenses",
+    "categoryCount_one": "category",
+    "categoryCount_other": "categories",
+    "sphereCount_one": "sphere",
+    "sphereCount_other": "spheres",
     "fullPeriod": "Income and savings cover the full period, without filters",
     "incomplete": "Personal spending for this period is incomplete. Set your share of these purchases to see comparisons."
   }

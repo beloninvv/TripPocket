@@ -60,6 +60,22 @@ export const overviewStyles = `
 .report-group-select>svg { position:absolute; right:0; pointer-events:none }
 .report-breakdown-head>span { font-size:14px; color:var(--sub) }
 .report-breakdown-card { padding:5px 15px 10px; overflow:hidden }
+.report-ring { position:relative; width:min(100%,256px); margin:10px auto 6px; user-select:none; -webkit-user-select:none }
+.report-ring svg { width:100%; display:block; aspect-ratio:1 }
+.report-ring g { cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent }
+.report-ring g:focus-visible { outline:none }
+.report-ring g:focus-visible path { stroke:var(--ink); stroke-width:2px }
+.report-ring svg:has(g:focus-visible circle) { border-radius:50%; outline:2px solid var(--ink); outline-offset:-2px }
+.report-ring text { fill:white; font-weight:650; letter-spacing:-.03em; pointer-events:none }
+.report-ring-center { position:absolute; inset:0 27%; display:flex; flex-direction:column; justify-content:center; text-align:center; gap:3px; pointer-events:none; line-height:1.15 }
+.report-ring-center strong { font-size:32px; font-weight:650; letter-spacing:-.045em }
+.report-ring-center span { color:var(--sub); font-size:15px; font-weight:500; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.report-ring-center span:first-child { color:var(--ink); max-width:110px; align-self:center }
+.report-item-body .report-caption { display:flex; gap:4px 8px; align-items:baseline; justify-content:space-between }
+.report-caption>span { text-wrap:balance }
+.report-mean { display:inline-block; max-width:100% }
+.report-share { color:var(--ink); font-weight:600; flex:none; margin-left:auto }
+.report-item[data-highlight=true] { border-radius:14px; background:var(--wash); box-shadow:0 0 0 6px var(--wash) }
 .report-empty { padding:15px 0 }
 .report-item { width:100%; display:flex; align-items:center; text-align:left; padding:11px 0!important; gap:12px; font-weight:500; min-height:72px }
 .report-item-body { flex:1; min-width:0 }

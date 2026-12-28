@@ -70,7 +70,7 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
           problems.push('content outside safe area');
         }
         // The month selector intentionally overhangs its row inside the padded card.
-        const targets = 'button,[role=button],h1,h2,.journal-meta,.report-line:not(.report-range),' +
+        const targets = 'button,[role=button],h1,h2,.journal-meta,.report-line:not(.report-range),.report-caption,.report-ring,' +
           '.entry-amount input,.edit-entry-amount input,.trip-form-budget input';
         for (const item of new Set([root, scroller, ...root.querySelectorAll<HTMLElement>(targets)])) {
           if (!item.clientWidth || item.scrollWidth <= item.clientWidth + 2) continue;
@@ -205,6 +205,12 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await page.locator('.report-filter').tap();
   await check('report-filters', page.locator('.report-tools select'));
   await page.locator('.report-details').tap();
+  const ring = page.getByRole('group', { name: 'Доли расходов по категориям' });
+  await ring.getByRole('button', { name: new RegExp(category + ', 100%') }).press('Enter');
+  await page.locator('.report-ring-center').getByText(category, { exact: true }).waitFor();
+  assert.equal(await ring.locator('circle').evaluate(el => getComputedStyle(el).strokeDasharray), 'none');
+  assert.equal(await page.locator('.report-breakdown .report-mean').count(), 0);
+  await check('ring', page.locator('.report-breakdown .report-item').first(), 'action');
   await page.locator('.chart-choice button').last().tap();
   await check('details', page.locator('.report-grid button').last());
   await page.locator('.report-heading button').tap();
