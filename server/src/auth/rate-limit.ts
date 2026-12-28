@@ -20,7 +20,10 @@ export class OtpRateLimiter {
     private readonly limits: Env['otp']
   ) {}
 
-  async consumeSend(email: string, ip: string): Promise<LimitDecision> {
+  async consumeSend(email: string, ip: string, signup = false): Promise<LimitDecision> {
+    // Both paths share the persistent counters and advisory lock. New addresses
+    // stop earlier so a signup rush cannot exhaust the whole member budget.
+    const cap = (value: number, lower: number) => signup ? Math.min(value, lower) : value;
     const result = await this.pool.query<{ allowed: boolean; reason: string }>(
       `SELECT allowed, reason
          FROM app_consume_otp_send($1, $2, $3, $4, $5, $6)`,
@@ -28,9 +31,9 @@ export class OtpRateLimiter {
         email,
         ip,
         this.limits.cooldownSeconds,
-        this.limits.emailHourlyLimit,
-        this.limits.ipHourlyLimit,
-        this.limits.globalDailyLimit,
+        cap(this.limits.emailHourlyLimit, 3),
+        cap(this.limits.ipHourlyLimit, 10),
+        cap(this.limits.globalDailyLimit, 50),
       ]
     );
     const row = result.rows[0];

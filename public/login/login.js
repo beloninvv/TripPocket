@@ -4,10 +4,13 @@
   const I18N = {
     ru: {
       signInTitle: 'Вход',
-      inviteOnly: 'Укажите почту, на которую получили приглашение. Мы пришлём код для входа.',
+      enterEmail: 'Введите свою почту. Мы пришлём код для входа.',
+      testTitle: 'Вход · Тест',
+      signupNotice: 'При первом входе создадим личный кошелёк и один раз отправим ваш адрес почты владельцу TripPocket. Код и данные кошелька в это письмо не попадут.',
+      openCodeSentTo: 'Проверьте почту. Для входа нужен 8-значный код из письма на',
       emailLabel: 'Email',
       requestCode: 'Получить код',
-      metricsHint: 'В пилоте ведём статистику первого входа, разделов, действий и типа устройства. События связаны с аккаунтом до 90 дней. Суммы и заметки в статистику не попадают.',
+      metricsHint: 'Ведём статистику первого входа, разделов, действий и типа устройства. События связаны с аккаунтом до 90 дней. Суммы и заметки в статистику не попадают.',
       privacyHint: 'Код получат только приглашённые пользователи.',
       codeTitle: 'Введите код',
       codeSentTo: 'Если адрес приглашён, мы отправили 8-значный код на',
@@ -41,10 +44,13 @@
     },
     en: {
       signInTitle: 'Sign in',
-      inviteOnly: 'Enter the email address you were invited with. We’ll send you a sign-in code.',
+      enterEmail: 'Enter your email address. We’ll send you a sign-in code.',
+      testTitle: 'Sign in · Test',
+      signupNotice: 'On your first sign-in, we create a private wallet and email your address to the owner of TripPocket once. This notice excludes your code and wallet data.',
+      openCodeSentTo: 'Check your email. Enter the 8-digit code sent to',
       emailLabel: 'Email',
       requestCode: 'Send code',
-      metricsHint: 'During the pilot, we link first sign-in, screen visits, platform and feature use to your account for up to 90 days. Statistics exclude amounts and notes.',
+      metricsHint: 'We link first sign-in, screen visits, platform and feature use to your account for up to 90 days. Statistics exclude amounts and notes.',
       privacyHint: 'Only invited users will receive a code.',
       codeTitle: 'Enter the code',
       codeSentTo: 'If the address is invited, we sent an 8-digit code to',
@@ -257,6 +263,7 @@
     setBusy('request');
     const result = await postJson('/api/otp/request', {
       email,
+      ...(config.registrationOpen ? { signupNotice: 'email-v1' } : {}),
       ...(turnstileToken ? { turnstileToken } : {})
     });
     resetTurnstile();
@@ -308,6 +315,7 @@
     setBusy('verify');
     const result = await postJson('/api/otp/verify', {
       email: emailInput.value.trim(),
+      ...(config.registrationOpen ? { signupNotice: 'email-v1' } : {}),
       otp: code
     });
     if (result.kind === 'ok') {
@@ -414,12 +422,22 @@
       });
       if (!response.ok || typeof data?.challengeRequired !== 'boolean') throw new Error('config');
       config = {
+        testEnvironment: data.testEnvironment === true,
+        registrationOpen: data.registrationOpen === true,
         challengeRequired: data.challengeRequired === true,
         siteKey: typeof data.siteKey === 'string' ? data.siteKey : null,
         action: typeof data.action === 'string' ? data.action : 'trippocket-otp'
       };
     } catch (_) {
       config = { challengeRequired: true, siteKey: null, action: 'trippocket-otp' };
+    }
+    if (config.testEnvironment) $('email-title').textContent = t('testTitle');
+    if (config.registrationOpen) {
+      $('signup-notice').textContent = t('signupNotice');
+      $('signup-notice').hidden = false;
+      document.querySelector('[data-i18n="codeSentTo"]').textContent = t('openCodeSentTo');
+    } else {
+      document.querySelector('[data-i18n="privacyHint"]').hidden = false;
     }
     await loadTurnstile();
   })();

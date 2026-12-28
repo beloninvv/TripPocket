@@ -27,7 +27,7 @@ function makeContext(env: Env, turnstile: TurnstileConfig | null): AppContext {
     env,
     pool: { query: async () => ({ rows: [] }) } as unknown as Pool,
     auth: { api: {} } as unknown as AppContext['auth'],
-    invitations: {} as unknown as AppContext['invitations'],
+    invitations: { registrationOpen: async () => false } as unknown as AppContext['invitations'],
     mailer: { sendOtp: async () => undefined },
     turnstile: turnstile
       ? ({ verify: async () => true } as unknown as AppContext['turnstile'])
@@ -59,6 +59,8 @@ describe('GET /api/auth-config', () => {
       const response = await app.inject({ method: 'GET', url: '/api/auth-config' });
       assert.equal(response.statusCode, 200);
       assert.deepEqual(response.json(), {
+        registrationOpen: false,
+        testEnvironment: true,
         challengeRequired: false,
         siteKey: null,
         action: 'trippocket-otp',
@@ -73,6 +75,8 @@ describe('GET /api/auth-config', () => {
       const response = await app.inject({ method: 'GET', url: '/api/auth-config' });
       assert.equal(response.statusCode, 200);
       assert.deepEqual(response.json(), {
+        registrationOpen: false,
+        testEnvironment: true,
         challengeRequired: true,
         siteKey: 'public-site-key',
         action: 'trippocket-otp',

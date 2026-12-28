@@ -10,7 +10,7 @@ DECLARE
   expected text[] := ARRAY[
     '001_auth.sql', '002_security.sql', '003_business.sql',
     '004_runtime_grants.sql', '005_retention.sql', '006_sync.sql', '007_sync_protection.sql', '008_fund_entry_personal.sql',
-    '009_transaction_payment_method.sql', '010_fund_archive.sql', '011_product_metrics.sql', '012_pilot_usage.sql'
+    '009_transaction_payment_method.sql', '010_fund_archive.sql', '011_product_metrics.sql', '012_pilot_usage.sql', '013_registration.sql'
   ];
   missing text[];
 BEGIN
@@ -112,8 +112,21 @@ BEGIN
   IF has_table_privilege('trippocket_app', 'sync_operations', 'DELETE') THEN
     RAISE EXCEPTION 'trippocket_app can delete sync_operations';
   END IF;
+  IF EXISTS (SELECT 1 FROM unnest(ARRAY['registration_policy', 'blocked_emails', 'signup_notices']) t
+             WHERE has_table_privilege('trippocket_app', t, 'SELECT,INSERT,UPDATE,DELETE'))
+     OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.session'::regclass
+                    AND tgname = 'signup_after_verified_session' AND tgenabled = 'O') THEN
+    RAISE EXCEPTION 'registration protections missing';
+  END IF;
   IF has_table_privilege('trippocket_app', 'allowed_emails', 'SELECT') THEN
     RAISE EXCEPTION 'trippocket_app can read allowed_emails';
+  END IF;
+  IF has_table_privilege('trippocket_backup', 'registration_policy', 'SELECT')
+      OR has_table_privilege('trippocket_backup', 'signup_notices', 'SELECT')
+      OR NOT has_table_privilege('trippocket_backup', 'blocked_emails', 'SELECT')
+      OR EXISTS (SELECT FROM registration_policy WHERE enabled)
+      OR EXISTS (SELECT FROM signup_notices WHERE state IN ('pending','sending')) THEN
+    RAISE EXCEPTION 'restored signup policy, mail queue or backup privileges are unsafe';
   END IF;
   IF has_table_privilege('trippocket_backup', 'product_metrics_consent', 'SELECT')
       OR has_table_privilege('trippocket_backup', 'product_metrics_days', 'SELECT')

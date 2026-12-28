@@ -63,6 +63,17 @@ export async function assertRuntimeRoleSafe(pool: Pool): Promise<void> {
   if (metrics.rows.some(row => row.unsafe)) {
     throw new DatabaseSafetyError('Runtime role must not have administrative metrics access');
   }
+  const registration = await pool.query<{ unsafe: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public'
+          AND c.relname IN ('registration_policy','blocked_emails','signup_notices')
+          AND has_table_privilege(current_user, c.oid, 'SELECT,INSERT,UPDATE,DELETE')
+     ) AS unsafe`
+  );
+  if (registration.rows[0]?.unsafe !== false) {
+    throw new DatabaseSafetyError('Runtime role must not have direct registration table access');
+  }
 }
 
 export async function assertBusinessRls(pool: Pool): Promise<void> {
@@ -106,6 +117,12 @@ export async function assertSchemaCurrent(pool: Pool): Promise<void> {
   if (missing.length > 0) {
     throw new DatabaseSafetyError(`Database schema is not current; missing: ${missing.join(', ')}`);
   }
+  const { rows: registration } = await pool.query<{ safe: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM pg_trigger
+                     WHERE tgrelid = 'public.session'::regclass
+                       AND tgname = 'signup_after_verified_session' AND tgenabled = 'O') AS safe`
+  );
+  if (!registration[0]?.safe) throw new DatabaseSafetyError('Registration protection is unavailable');
 
   // A dropped or renamed auth table would otherwise surface only on the first
   // sign-in attempt. readiness deliberately fails closed instead.

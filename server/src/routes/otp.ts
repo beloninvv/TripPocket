@@ -13,11 +13,13 @@ import type { VerifyReservation } from '../auth/rate-limit.js';
 
 const requestOtpSchema = z.object({
   email: z.string().min(1).max(254),
+  signupNotice: z.literal('email-v1').optional(),
   turnstileToken: z.string().min(1).max(4096).optional(),
 });
 
 const verifyOtpSchema = z.object({
   email: z.string().min(1).max(254),
+  signupNotice: z.literal('email-v1').optional(),
   otp: z.string().regex(/^\d{8}$/),
 });
 
@@ -152,23 +154,23 @@ export function registerOtpRoutes(app: FastifyInstance, ctx: AppContext): void {
       }
     }
 
-    // Invalid addresses and non-invited addresses produce the same public
+    // Invalid addresses and blocked addresses produce the same public
     // response as a successful request. No verification row is created and
-    // no email is sent unless the address is both valid and invited.
+    // no email is sent unless the address is eligible for this origin.
     if (!isValidEmail(email)) {
       return ACCEPTED_OUTCOME;
     }
 
-    const invited = await ctx.invitations.isInvited(email);
-    if (!invited) {
+    const access = await ctx.invitations.access(email);
+    if (access === 'denied' || (access === 'signup' && !parsed.data.signupNotice)) {
       request.log.info(
-        { event: 'otp_request_skipped', reason: 'not_invited' },
+        { event: 'otp_request_skipped', reason: 'access_denied' },
         'OTP request skipped'
       );
       return ACCEPTED_OUTCOME;
     }
 
-    const decision = await ctx.rateLimiter.consumeSend(email, ip);
+    const decision = await ctx.rateLimiter.consumeSend(email, ip, access === 'signup');
     if (!decision.allowed) {
       request.log.info(
         { event: 'otp_request_skipped', reason: decision.reason },
@@ -274,12 +276,12 @@ export function registerOtpRoutes(app: FastifyInstance, ctx: AppContext): void {
     }
     onReserved(reserved);
 
-    // The invitation is rechecked immediately before the code is consumed
+    // Eligibility is rechecked immediately before the code is consumed
     // so a removed address cannot complete a sign-in.
-    const invited = await ctx.invitations.isInvited(email);
-    if (!invited) {
+    const access = await ctx.invitations.access(email);
+    if (access === 'denied' || (access === 'signup' && !parsed.data.signupNotice)) {
       request.log.info(
-        { event: 'otp_verify_skipped', reason: 'not_invited' },
+        { event: 'otp_verify_skipped', reason: 'access_denied' },
         'OTP verification skipped'
       );
       return REJECTED_OUTCOME;
@@ -316,6 +318,8 @@ export function registerOtpRoutes(app: FastifyInstance, ctx: AppContext): void {
     // The code has been consumed and the session cookie is in the response.
     const user = await loadUserByEmail(ctx, email).catch(() => null);
     await response.text().catch(() => undefined);
+
+    ctx.signupNotices?.wake();
 
     // Registration happens inside this OTP exchange. Include signups that
     // never reach the wallet. Existing accounts, including restored ones,

@@ -26,6 +26,11 @@ VALUES ('rate-deploy-test', 'deploy-test', 1);
 INSERT INTO allowed_emails (email, created_by, note)
 VALUES ('deploy-test@trippocket.test', 'deploy-test', 'deploy-test');
 
+INSERT INTO registration_policy (recipient, origin, enabled)
+VALUES ('deploy-test@trippocket.test', 'https://app.trippocket.test', true);
+INSERT INTO signup_notices (user_id, state) VALUES ('owner-deploy-test', 'pending');
+INSERT INTO blocked_emails(email) VALUES ('blocked@trippocket.test');
+
 INSERT INTO otp_send_events (email, ip)
 VALUES ('deploy-test@trippocket.test', '203.0.113.1');
 

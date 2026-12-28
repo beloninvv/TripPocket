@@ -197,7 +197,9 @@ export function AccountSection() {
 
   return (
     <View style={styles.section}>
-      <Text style={styles.label}>{t('account.title')}</Text>
+      <Text style={styles.label}>
+        {t('account.title')}{account.descriptor.email.endsWith('@trippocket.test') ? ' · ' + t('account.test') : ''}
+      </Text>
       <View style={styles.card}>
         <View style={styles.identityRow}>
           <View style={styles.avatar}>

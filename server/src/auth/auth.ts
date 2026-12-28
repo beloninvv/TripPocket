@@ -102,7 +102,7 @@ export function createAuth(options: {
         otpLength: OTP_LENGTH,
         expiresIn: OTP_EXPIRY_SECONDS,
         allowedAttempts: OTP_ALLOWED_ATTEMPTS,
-        // Invited users are provisioned on first successful OTP sign-in.
+        // Eligible users are provisioned on first successful OTP sign-in.
         // Creating a user is additionally guarded by databaseHooks below.
         disableSignUp: false,
         storeOTP: {
@@ -137,7 +137,7 @@ export function createAuth(options: {
           before: async (user) => {
             const email = normalizeEmail(String(user.email ?? ''));
             if (!email) throw new Error('A normalized email is required');
-            if (!(await invitations.isInvited(email))) {
+            if (await invitations.access(email) === 'denied') {
               throw new Error('This address is not invited');
             }
             return { data: { ...user, email } };
@@ -149,7 +149,7 @@ export function createAuth(options: {
           before: async (session) => {
             const userId = String(session.userId ?? '');
             if (!userId) throw new Error('A user id is required');
-            if (!(await invitations.isUserInvited(userId))) {
+            if (!(await invitations.canCreateSession(userId))) {
               throw new Error('This user is not invited');
             }
           },

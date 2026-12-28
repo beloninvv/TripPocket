@@ -10,13 +10,14 @@ export async function checkLoginChallenge(context: BrowserContext, origin: strin
   const sent: unknown[] = [];
   let scripts = 0;
   let blocked = true;
+  let registrationOpen = false;
   try {
     await page.route('**/*', async route => {
       const request = route.request();
       const url = request.url();
       if (url === origin + '/api/auth-config') {
         return route.fulfill({ json: {
-          challengeRequired: true, siteKey: 'fixture-key', action: 'trippocket-otp',
+          challengeRequired: true, siteKey: 'fixture-key', action: 'trippocket-otp', registrationOpen,
         } });
       }
       if (url === origin + '/api/otp/request') {
@@ -62,6 +63,25 @@ export async function checkLoginChallenge(context: BrowserContext, origin: strin
     await page.click('#request-btn');
     await page.locator('#code-step').waitFor({ timeout: 5000 });
     assert.deepEqual(sent, [{ email: 'invite@trippocket.test', turnstileToken: 'fixture-response' }]);
+    registrationOpen = true;
+    await page.reload();
+    await page.locator('#fixture-verify').waitFor({ state: 'attached' });
+    const notice = page.locator('#signup-notice');
+    assert.ok(await notice.isVisible());
+    assert.match(await notice.innerText(), /владельцу TripPocket|owner of TripPocket/);
+    assert.ok(await page.locator('[data-i18n="privacyHint"]').isHidden());
+    assert.doesNotMatch(await page.locator('body').innerText(), /приглаш|invit/i);
+    const first = await notice.boundingBox();
+    const button = await page.locator('#request-btn').boundingBox();
+    assert.ok(first && button && first.y + first.height <= button.y);
+    await page.fill('#email', 'member@example.org');
+    await page.click('#fixture-verify');
+    await page.click('#request-btn');
+    await page.locator('#code-step').waitFor({ timeout: 5000 });
+    assert.deepEqual(sent.at(-1), {
+      email: 'member@example.org', turnstileToken: 'fixture-response', signupNotice: 'email-v1',
+    });
+    assert.doesNotMatch(await page.locator('body').innerText(), /приглаш|invit/i);
   } finally {
     await page.close();
   }

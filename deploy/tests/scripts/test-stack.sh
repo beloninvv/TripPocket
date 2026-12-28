@@ -171,7 +171,7 @@ done
 assert_not_contains "$(inspect_field api '{{json .Mounts}}')" "docker.sock" "api has no Docker socket"
 
 info "database roles, migrations, FORCE RLS and grants"
-assert_eq "$(psql_admin trippocket -tAc 'SELECT count(*) FROM schema_migrations')" "12" "twelve migrations applied"
+assert_eq "$(psql_admin trippocket -tAc 'SELECT count(*) FROM schema_migrations')" "13" "thirteen migrations applied"
 assert_eq "$(psql_admin trippocket -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relforcerowsecurity")" "19" "FORCE RLS on all tenant tables"
 assert_eq "$(psql_admin trippocket -tAc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND NOT c.relforcerowsecurity AND c.relname IN ('spheres','categories','trips','transactions','templates','rates','funds','fund_entries','settings','sync_state','sync_records','sync_journal','sync_operations','sync_owner_keys','sync_edges','product_metrics_consent','product_metrics_days','product_metrics_events','account_metrics_exclusions')")" "0" "no tenant table without FORCE RLS"
 ROLES="$(psql_admin trippocket -tAc "SELECT rolname || ':' || rolsuper || ':' || rolbypassrls || ':' || rolcreatedb || ':' || rolcreaterole FROM pg_roles WHERE rolname LIKE 'trippocket%' ORDER BY 1")"
@@ -229,6 +229,15 @@ docker run --rm --network "${PROJECT}_db" --env-file "$SECRETS/admin.env" \
   -v ON_ERROR_STOP=1 -f /seed.sql >/dev/null
 echo "ok: seed row with deploy-test-marker inserted"
 
+registration() {
+  COMPOSE_ENV_FILE="$STACK_ENV" COMPOSE_FILE="$COMPOSE_FILE" \
+    COMPOSE_EXTRA_FILE="$TEST_OVERRIDE" COMPOSE_PROJECT_NAME="$PROJECT" \
+    "$DEPLOY_DIR/scripts/registration.sh" "$@"
+}
+assert_contains "$(registration close)" '"open":false' "pause enrollment"
+assert_contains "$(printf '%s\n' deploy-test@trippocket.test | registration open https://app.trippocket.test)" '"open":true' "verified owner opens enrollment"
+assert_not_contains "$(registration status)" 'deploy-test@trippocket.test' "status hides the notification recipient"
+
 psql_admin trippocket -c "INSERT INTO product_metrics_consent(owner_id) VALUES ('owner-deploy-test');
   INSERT INTO product_metrics_events(owner_id, delivery, day, platform, kind)
     VALUES ('owner-deploy-test', gen_random_uuid(), (now() AT TIME ZONE 'Europe/Moscow')::date, 'ios', 'expense');
@@ -275,8 +284,11 @@ assert_eq "$(psql_admin "$TARGET" -tAc "SELECT count(*) FROM account_metrics_exc
 assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM product_metrics_days')" "0" "activity excluded from backup"
 assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM product_metrics_consent')" "0" "consent excluded from backup"
 assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM "session"')" "1" "session metadata restored"
+assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM registration_policy')" "0" "restore keeps registration closed"
+assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM signup_notices')" "0" "restore does not queue old registrations"
+assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM blocked_emails')" "1" "revoked access survives restore"
 assert_eq "$(psql_admin "$TARGET" -tAc "SELECT count(*) FROM sync_state WHERE owner_id = 'owner-deploy-test'")" "1" "sync state restored"
-assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM schema_migrations')" "12" "target has reviewed migrations"
+assert_eq "$(psql_admin "$TARGET" -tAc 'SELECT count(*) FROM schema_migrations')" "13" "target has reviewed migrations"
 assert_eq "$(psql_app "$TARGET" -tAc 'SELECT count(*) FROM spheres')" "0" "RLS hides rows without app.owner_id"
 assert_eq "$(psql_app "$TARGET" -tAc "SET app.owner_id = 'owner-deploy-test'; SELECT count(*) FROM spheres" | tail -n 1)" "1" "RLS exposes only the owner's rows"
 

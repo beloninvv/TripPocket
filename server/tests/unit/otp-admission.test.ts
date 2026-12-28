@@ -31,7 +31,7 @@ describe('OTP admission at the HTTP layer', () => {
       auth: {
         api: { sendVerificationOTP: async () => undefined },
       } as unknown as AppContext['auth'],
-      invitations: { isInvited: async () => true } as unknown as AppContext['invitations'],
+      invitations: { access: async () => 'member' } as unknown as AppContext['invitations'],
       mailer: {
         sendOtp: async () => {
           mailerCalls += 1;

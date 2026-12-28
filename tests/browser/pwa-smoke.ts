@@ -531,7 +531,7 @@ async function main(): Promise<void> {
     await page.waitForURL('**/login/**', { timeout: 60_000 });
     await page.locator('#email').waitFor({ timeout: 60_000 });
     const installedStart = await homeScreenStart(page);
-    await page.locator('#metrics-notice').filter({ hasText: 'В пилоте' }).waitFor();
+    await page.locator('#metrics-notice').filter({ hasText: 'События связаны с аккаунтом до 90 дней' }).waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png'), animations: 'disabled' });
     if (responsive) return await runResponsiveSuite(page, path.join(ARTIFACTS, 'responsive'), () => login(page, mailer, emailA));
     for (const colorScheme of ['dark', 'light'] as const) {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Invitation management through the server's admin CLI, as the migration role.
-# Registration is invite-only, so this is the only way to admit an email.
+# add admits or unblocks an address. remove blocks it even with signup open.
 #
 #   deploy/scripts/invite.sh add alice@users.noreply.github.com --note family
 #   deploy/scripts/invite.sh list

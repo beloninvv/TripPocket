@@ -29,6 +29,9 @@ with tempfile.TemporaryDirectory() as work:
     assert b'/login/login.js' in call('/login/', 200)
     assert b'/api/otp/request' in call('/login/login.js', 200)
     call('/service-worker.js', 200)
+    auth = json.loads(call('/api/auth-config', 200))
+    assert auth['testEnvironment'] is True and auth['registrationOpen'] is False
+    assert auth['challengeRequired'] is False and auth['siteKey'] is None
     call('/readyz', 404)
     call('/api/me', 401)
     call('/api/otp/request', 202, {'email':email})

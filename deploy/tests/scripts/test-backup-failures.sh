@@ -24,7 +24,7 @@ SH
 cat > "$TEMP/fixtures/psql" <<'SH'
 #!/bin/sh
 case "$*" in
-  *schema_migrations*) echo 12 ;;
+  *schema_migrations*) echo 13 ;;
   *'FROM "user"'*) echo 0 ;;
   *) echo 1 ;;
 esac

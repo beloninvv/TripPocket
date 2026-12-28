@@ -10,7 +10,10 @@ export type OtpMessage = {
 
 export interface Mailer {
   sendOtp(message: OtpMessage): Promise<void>;
+  sendSignupNotice?(message: SignupNotice): Promise<void>;
 }
+
+export type SignupNotice = { recipient: string; address: string; noticeId: string };
 
 function escapeHtml(value: string): string {
   return value
@@ -46,6 +49,18 @@ export class SmtpMailer implements Mailer {
       pool: false,
       debug: false,
       logger: false,
+    });
+  }
+
+  async sendSignupNotice({ recipient, address, noticeId }: SignupNotice): Promise<void> {
+    // Never interpolate user input in a header. Plain text only, separate
+    // envelope from the sign-in code, and a stable id for explicit retries.
+    await this.transporter.sendMail({
+      from: this.config.from,
+      to: recipient,
+      subject: 'TripPocket · новая регистрация',
+      messageId: `<signup-${noticeId}@${this.config.from.split('@').at(-1)!.replace(/>$/, '')}>`,
+      text: `Пользователь подтвердил адрес почты и впервые вошёл в TripPocket.\n\n${address}`,
     });
   }
 

@@ -41,7 +41,7 @@ function makeContext(api: FakeAuthApi): AppContext {
     pool: { query: async () => ({ rows: [] }) } as unknown as Pool,
     auth: { api } as unknown as AppContext['auth'],
     invitations: {
-      isInvited: async () => true,
+      access: async () => 'member',
       isUserInvited: async () => true,
     } as unknown as AppContext['invitations'],
     mailer: { sendOtp: async () => undefined },

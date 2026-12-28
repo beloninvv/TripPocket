@@ -9,13 +9,14 @@ The mobile app is unchanged by this package.
 
 ## What is implemented
 
-- Invitation-only email OTP sign-in (8 digits, 5 minute expiry, 5 attempts,
-  single use).
+- Email OTP sign-in (8 digits, 5 minutes, 5 attempts, single use). New
+  installations accept invitations only. An operator can enable registration
+  on one production HTTPS origin after signing in with a verified address.
 - Server-side sessions with `HttpOnly`, host-only, `SameSite=Lax` cookies and
   `Secure` cookies when `PUBLIC_ORIGIN` is HTTPS. Cookie-cache sessions are
   disabled, so revocation is immediate.
 - Custom OTP request/verify endpoints that enforce Cloudflare Turnstile,
-  invitation state, persistent abuse limits and generic public responses.
+  membership and registration policy, persistent limits and generic public responses.
 - Bounded in-process admission control in front of Turnstile, SMTP and database
   work: per-client and global fixed windows, plus a cap on concurrent expensive
   authentication requests.
@@ -161,7 +162,7 @@ same-origin `Sec-Fetch-Site` value.
 | --- | --- | --- |
 | `GET` | `/healthz` | Liveness only. |
 | `GET` | `/readyz` | Database, role, schema and RLS readiness. |
-| `GET` | `/api/auth-config` | Public sign-in widget settings: `{ "siteKey": string \| null, "action": string, "challengeRequired": boolean }`. Never returns the Turnstile secret. `challengeRequired` is `true` in production and only relaxes with `NODE_ENV=test` plus `AUTH_TEST_MODE=1`. |
+| `GET` | `/api/auth-config` | Public `siteKey`, `action` and booleans `challengeRequired`, `testEnvironment`, `registrationOpen`. Never returns the operator address or widget secret. Production always requires Turnstile. |
 | `POST` | `/api/otp/request` | Body `{ "email": "...", "turnstileToken": "..." }`. Always returns `202 { "status": "accepted" }` for valid submissions. |
 | `POST` | `/api/otp/verify` | Body `{ "email": "...", "otp": "12345678" }`. Returns `200 { "user": ... }` and sets the session cookie, or a generic `401`. |
 | `GET` | `/api/me` | Current user and session metadata. |
@@ -170,6 +171,12 @@ same-origin `Sec-Fetch-Site` value.
 | `POST` | `/api/sessions/revoke` | Body `{ "sessionId": "..." }`. The current session must use sign-out instead. |
 | `POST` | `/api/sessions/revoke-others` | Revokes every session except the current one. |
 | `POST` | `/api/sign-out` | Deletes the current session and clears the cookie. A missing session is idempotent `204`; a failed revocation returns `503 { "error": "SIGN_OUT_UNAVAILABLE" }` with `Retry-After` and leaves the cookie intact. |
+
+When `registrationOpen` is true the login page discloses the one-time message
+to the operator before enabling the request button. It includes
+`"signupNotice":"email-v1"` on **both** OTP calls. A new applicant using an
+old login page cannot enroll until it reloads. This flag handles old clients.
+Server-side authorization still depends on policy, CAPTCHA and the email code.
 
 Session revoke, revoke-others and sign-out accept an optional
 `X-TripPocket-Owner` header. When present it must match the session's owner;
@@ -561,6 +568,44 @@ and does not replace, the PostgreSQL per-email and global delivery budgets.
 The runtime role is checked at startup and in readiness for superuser,
 `BYPASSRLS`, `CREATEDB`, `CREATEROLE`, table ownership and `CREATE` on the
 `public` schema. Business tables are checked for `FORCE ROW LEVEL SECURITY`.
+
+## Registration
+
+Migration 013 defaults to invitation-only access. Apply it alongside the
+matching API, backup image and grants. To open registration, sign in as the
+invited operator first. Run the following in the deployment's `deploy/`
+directory using the correct Compose project, exact HTTPS origin without a
+trailing slash and one verified owner address on stdin.
+
+```sh
+./scripts/registration.sh status
+./scripts/registration.sh open "$PUBLIC_ORIGIN" < /root/owner-email
+./scripts/registration.sh status
+# To pause new signups and queue processing
+./scripts/registration.sh close
+```
+
+Activation pins the origin and recipient. The public config reports the
+effective policy. The private test server lacks the required Turnstile and
+SMTP delivery path and stays invite-only. New addresses use the same rolling
+mail counters as members but stop at 3 per address per hour, 10 per IP per
+hour and 50 combined sends in 24 hours, or lower configured limits. Members
+retain the normal thresholds. These caps apply to codes, not delivery attempts
+for operator notices.
+
+The first successful verified session commits membership and a single durable
+notification together. Repeated sign-ins never create a second notice. The
+worker sends plain text with the new address, outside the login request.
+Explicit SMTP 4xx responses are retried up to three total attempts with a
+stable Message-ID. Ambiguous failures and interrupted deliveries require
+operator review of `failed` and `sending` to avoid resending accepted email.
+SMTP cannot guarantee exactly-once receipt. `invite remove` also blocks future
+self-registration. `invite add` explicitly unblocks an address. Removing the
+operator closes enrollment. The runtime cannot edit the policy directly.
+
+Restore retains members and blocked addresses, with no registration policy
+or notification queue. When re-enabled, existing members are marked as
+already handled. The admin CLI can query counts without exposing addresses.
 
 ## Commands
 

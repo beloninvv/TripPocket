@@ -230,14 +230,14 @@
     "noEntries": "Your fund’s contributions and withdrawals will appear here."
   },
   "metrics": {
-    "title": "Pilot statistics",
+    "title": "Usage statistics",
     "loading": "Checking…",
     "on": "On",
     "off": "Off",
     "unavailable": "Unavailable",
     "explain": "We count first sign-in, screen visits, feature use and platform. For new participants we measure the time until their first entry and expense. An active day requires manual income or a personal expense, including your share of a fund purchase.",
-    "privacy": "Events are linked to your account for up to 90 days. They contain no amounts, notes, email or names. The operator sees an aggregate report. In a small group activity may be identifiable. Contact the pilot organizer about erasing usage data.",
-    "notice": "Pilot statistics",
+    "privacy": "Events are linked to your account for up to 90 days. They contain no amounts, notes, email or names. The operator sees an aggregate report. In a small group activity may be identifiable. Contact the owner of TripPocket about erasing usage data.",
+    "notice": "Usage statistics",
     "summary": "We count screen visits and actions by platform. No amounts or notes. See your profile for details.",
     "dismiss": "Got it"
   },
@@ -370,6 +370,7 @@
     "development": "Offline mode is available in the web build"
   },
   "account": {
+    "test": "Test",
     "checking": "Opening your wallet…",
     "opening_session": "Waiting for the server…",
     "opening_local": "Opening the wallet on this device…",

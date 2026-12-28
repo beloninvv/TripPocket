@@ -255,7 +255,7 @@ docker compose --env-file compose.env exec -T api node -e \
 `/healthz` is public through Caddy. `/readyz` stays internal because it exposes
 database/role/schema details.
 
-Registration is invite-only. Admit the first user with the admin CLI, which runs
+Registration starts in invitation-only mode. Admit the first user with the admin CLI, which runs
 as the migration role:
 
 ```bash
@@ -265,6 +265,12 @@ as the migration role:
 
 Then open the public HTTPS URL, sign in through `/login/`, and confirm sync
 between two devices.
+
+The [registration controls](../server/README.md#registration) can then admit
+new addresses after Turnstile and email verification. Run the operator command
+only against the intended Compose project. After a restore, registrations
+start closed and existing members can still sign in. The registration policy
+and notification queue are excluded from backups. The block list is retained.
 
 ---
 

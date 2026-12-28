@@ -49,6 +49,7 @@ echo "starting backup $timestamp" >&2
 # tied to reviewed migrations and avoids dumping/duplicating the schema ACLs.
 # schema_migrations is excluded because the restore replays migrations.
 # Keep operator exclusions. Never restore enrollment tokens or usage history.
+# Restore members and blocks, but never reopen signup or replay a mail queue.
 # Exclude the tables entirely so the backup role never needs to lock them.
 restic backup \
   --stdin-from-command \
@@ -61,6 +62,8 @@ restic backup \
   --no-owner \
   --no-privileges \
   --exclude-table='public.product_metrics_*' \
+  --exclude-table=public.registration_policy \
+  --exclude-table=public.signup_notices \
   --exclude-table-data=public.schema_migrations \
   --compress=zstd:3 \
   "$PGDATABASE"

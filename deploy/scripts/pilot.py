@@ -385,8 +385,11 @@ def probe(settings, version, public):
         if path == '/login/login.js':
             require(data and 'javascript' in response.getheader('Content-Type', ''), 'login script')
         if path == '/api/auth-config':
-            require(json.loads(data) == {'challengeRequired': True, 'action': 'trippocket-otp',
-                                         'siteKey': settings['TURNSTILE_SITE_KEY']}, 'Turnstile configuration')
+            widget = json.loads(data)
+            require(type(widget.pop('registrationOpen', None)) is bool and
+                    widget == {'challengeRequired': True, 'action': 'trippocket-otp',
+                               'testEnvironment': False, 'siteKey': settings['TURNSTILE_SITE_KEY']},
+                    'Turnstile configuration')
         if public and path == '/':
             require(response.getheader('Strict-Transport-Security'), 'missing HSTS')
     print(('HTTPS' if public else 'Loopback') + ' checks passed')

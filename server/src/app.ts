@@ -4,6 +4,7 @@ import Fastify, { LogController, type FastifyInstance } from 'fastify';
 import { createAuth } from './auth/auth.js';
 import { InvitationService } from './auth/invitations.js';
 import { SmtpMailer, type Mailer } from './auth/mailer.js';
+import { SignupNotices } from './auth/signup-notices.js';
 import { OtpRateLimiter } from './auth/rate-limit.js';
 import {
   CloudflareTurnstileVerifier,
@@ -80,7 +81,11 @@ export async function buildApp(options: BuildAppOptions): Promise<BuildAppResult
     throw new Error('Turnstile is required unless the server explicitly runs in test mode');
   }
 
-  const invitations = new InvitationService(pool);
+  // Production requires a real challenge and SMTP. The private LAN
+  // server has neither and cannot be opened by restoring a production DB.
+  const canRegister = turnstile && mailer.sendSignupNotice &&
+    (env.isProduction || (env.isTest && options.mailer && options.turnstile));
+  const invitations = new InvitationService(pool, canRegister ? env.publicOrigin : null);
   const rateLimiter = new OtpRateLimiter(pool, env.otp);
   const abuseGuard = new AbuseGuard({
     windowMs: env.otp.http.windowSeconds * 1_000,
@@ -110,12 +115,21 @@ export async function buildApp(options: BuildAppOptions): Promise<BuildAppResult
     genReqId: () => randomUUID(),
   });
 
+  const signupNotices = canRegister
+    ? new SignupNotices(pool, env.publicOrigin, mailer.sendSignupNotice!.bind(mailer), app.log)
+    : undefined;
+  if (signupNotices) {
+    app.addHook('onReady', async () => signupNotices.start());
+    app.addHook('onClose', async () => signupNotices.stop());
+  }
+
   const ctx: AppContext = {
     env,
     pool,
     auth,
     invitations,
     mailer,
+    signupNotices,
     turnstile,
     rateLimiter,
     abuseGuard,

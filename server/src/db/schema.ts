@@ -11,6 +11,7 @@ export const EXPECTED_MIGRATIONS = [
   '010_fund_archive.sql',
   '011_product_metrics.sql',
   '012_pilot_usage.sql',
+  '013_registration.sql',
 ] as const;
 
 // Never include these tables in the wallet sync projections.
@@ -46,4 +47,5 @@ export const SYNC_TABLES = [
   'sync_edges',
 ] as const;
 
-export const AUTH_TABLES = ['user', 'session', 'account', 'verification', 'rateLimit'] as const;
+export const AUTH_TABLES = ['user', 'session', 'account', 'verification', 'rateLimit',
+  'blocked_emails', 'registration_policy', 'signup_notices'] as const;

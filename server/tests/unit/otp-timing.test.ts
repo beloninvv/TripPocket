@@ -53,7 +53,7 @@ function makeContext(options: {
       },
     } as unknown as AppContext['auth'],
     invitations: {
-      isInvited: async () => options.invited,
+      access: async () => options.invited ? 'member' : 'denied',
       isUserInvited: async () => true,
     } as unknown as AppContext['invitations'],
     mailer: {
