@@ -17,7 +17,7 @@ import unittest
 PANEL = Path(__file__).resolve().parents[2] / 'analytics'
 sys.path.insert(0, str(PANEL))
 from access import Access, LIFETIME, PAIR_LIFETIME, pair_loop
-from report import ReportCache, read_report, END, MAX_REPORT
+from report import ReportCache, read_report, live_reports, END, PILOT_END, EXPORT_SOCKET, PILOT_SOCKET, MAX_REPORT
 from server import Dashboard
 
 
@@ -172,6 +172,91 @@ class CacheTests(Base):
 
 
 class ExportTests(Base):
+    def test_isolated_loaders_and_serial_execution(self):
+        self.assertEqual(list(live_reports(False)), ['stage'])
+        reports = live_reports(True)
+        occupied = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def fetch(path, end):
+            if path == EXPORT_SOCKET and end == END:
+                occupied.set()
+                release.wait(timeout=3)
+                return 'stage-only'
+            if path == PILOT_SOCKET and end == PILOT_END:
+                return 'pilot-only'
+            raise ValueError('Wrong export binding')
+
+        with patch('report.read_report', side_effect=fetch) as reader:
+            reports['stage'].refresh()
+            self.assertTrue(occupied.wait(timeout=2))
+            self.assertEqual(reports['pilot'].refresh(), 'started')
+            self.assertEqual(reader.call_count, 1)
+            self.assertTrue(reports['pilot'].state()['refreshing'])
+            release.set()
+            wait_for(lambda: not any(r.state()['refreshing'] for r in reports.values()))
+            self.assertEqual(reader.call_count, 2)
+            self.assertEqual(reports['stage'].state()['html'], 'stage-only')
+            self.assertEqual(reports['pilot'].state()['html'], 'pilot-only')
+
+    def test_fixed_pilot_export_guard(self):
+        # Replace the two absolute paths in a copy. No host files, Compose or Docker.
+        original = (PANEL / 'pilot/export-pilot.sh').read_text()
+        self.assertIn('cd /opt/trippocket/deploy\n', original)
+        self.assertIn('export PATH=/usr/local/sbin:', original)
+        script = original.replace('cd /opt/trippocket/deploy', 'cd "$MOCK"').replace(
+            'export PATH=/', 'export PATH="$MOCK":/')
+        docker = self.root / 'docker'
+        docker.write_text("""#!/bin/bash
+set -eu
+if [[ $1 == inspect ]]; then
+    printf '%s' "$VOLUME"
+elif [[ $1 == compose && $6 == config ]]; then
+    printf '%s' "$MODEL"
+elif [[ $1 == compose && $6 == ps ]]; then
+    printf '%s' "$PG"
+else
+    exit 1
+fi
+""")
+        docker.chmod(0o700)
+        (self.root / 'scripts').mkdir()
+        exporter = self.root / 'scripts/metrics-report.sh'
+        exporter.write_text("""#!/bin/bash
+set -eu
+[[ "$COMPOSE_PROJECT_NAME" == trippocket-pilot && -z "${COMPOSE_FILE:-}" && -z "${COMPOSE_EXTRA_FILE:-}" ]] || exit 1
+if read -r line; then exit 2; fi
+printf 'fixed HTML'
+exit "$RC"
+""")
+        exporter.chmod(0o700)
+        project = 'trippocket-pilot'
+        volume = project + '_postgres_data'
+        model = dict(name=project, volumes=dict(postgres_data=dict(name=volume)),
+                     networks=dict(db=dict(name=project+'_db')),
+                     services=dict(migrate=dict(networks=dict(db={}), image=project+'-server:local')))
+        config = self.root / 'compose.env'
+        config.write_text('COMPOSE_PROJECT_NAME=trippocket-pilot\n')
+
+        def run(*args, **changes):
+            env = dict(MOCK=str(self.root), MODEL=json.dumps(model), RC='0',
+                       VOLUME=volume, PG='a'*64, COMPOSE_FILE='foreign', COMPOSE_EXTRA_FILE='foreign')
+            env.update(changes)
+            return subprocess.run(['bash', '-c', script, 'test', *args], env=env,
+                                  input=b'ignored\n', capture_output=True)
+
+        ok = run()
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(ok.stdout, b'fixed HTML' + PILOT_END)
+        for result in [run('stage'), run(PG=''), run(PG='bad id'), run(VOLUME='foreign'),
+                       run(RC='1'), run(MODEL=json.dumps(model).replace('trippocket-pilot_db', 'stage_db')),
+                       run(MODEL=json.dumps(model).replace('trippocket-pilot-server', 'stage-server'))]:
+            self.assertNotEqual(0, result.returncode)
+            self.assertNotIn(PILOT_END, result.stdout)
+        config.write_text('COMPOSE_PROJECT_NAME=trippocket-stage\n')
+        self.assertNotEqual(0, run().returncode)
+
     def test_socket_integrity_and_input_boundary(self):
         html = ("<!doctype html><html><meta http-equiv=\"Content-Security-Policy\" "
                 "content=\"default-src 'none'\"><header>Закрытый отчёт</header>"
@@ -190,7 +275,14 @@ class ExportTests(Base):
                 job = pool.submit(send, html + END)
                 self.assertIn('<main>', read_report(path))
                 job.result()
-                for bad in [html, b'broken' + END, html.replace(b'<main>', b'<script>') + END,
+                job = pool.submit(send, html + PILOT_END)
+                self.assertIn('<main>', read_report(path, PILOT_END))
+                job.result()
+                job = pool.submit(send, html + END)
+                with self.assertRaises(ValueError):
+                    read_report(path, PILOT_END)
+                job.result()
+                for bad in [html, html + PILOT_END, b'broken' + END, html.replace(b'<main>', b'<script>') + END,
                             html.replace(b'DAU', b'DAU info@foo.test') + END, b'x' * (MAX_REPORT + 1)]:
                     job = pool.submit(send, bad)
                     with self.assertRaises(ValueError):
@@ -199,16 +291,21 @@ class ExportTests(Base):
 
 
 class HTTP(Base):
+    with_pilot = False
+
     def setUp(self):
         super().setUp()
         cache = ReportCache(lambda: 'fake account aggregates', self.clock, self.clock)
-        self.app = Dashboard(self.access, cache, 0)
+        reports = {'stage': cache}
+        if self.with_pilot:
+            reports['pilot'] = ReportCache(lambda: 'pilot-only', self.clock, self.clock, source='pilot')
+        self.app = Dashboard(self.access, reports, 0)
         self.addCleanup(self.app.server_close)
         self.origin = 'http://' + self.app.host
         self.thread = threading.Thread(target=self.app.serve_forever, args=(.03,), daemon=True)
         self.thread.start()
         self.addCleanup(self.app.shutdown)
-        wait_for(lambda: cache.state()['html'])
+        wait_for(lambda: all(r.state()['html'] for r in reports.values()))
 
     def send(self, path, key=None, post=False, headers=None, body=None):
         client = HTTPConnection(self.app.host, timeout=3)
@@ -261,14 +358,79 @@ class HTTP(Base):
         self.assertEqual(self.send('/api/connect', ticket, True)[0], 401)
         report = json.loads(self.send('/api/report', key)[1])
         self.assertIn('fake account', report['html'])
+        self.assertEqual(report['source'], 'stage')
+        if not self.with_pilot:
+            self.assertEqual(report['sources'], ['stage'])
+            self.assertEqual(self.send('/api/report', key, headers={'X-Report-Source': 'pilot'})[0], 404)
         headers = {'X-Report-Version': report['version']}
         self.assertNotIn('html', json.loads(self.send('/api/report', key, headers=headers)[1]))
         self.assertEqual(self.send('/api/refresh', key, True)[0], 202)
-        wait_for(lambda: not self.app.cache.state()['refreshing'])
+        wait_for(lambda: not self.app.reports['stage'].state()['refreshing'])
         self.assertIn('html', json.loads(self.send('/api/report', key, headers=headers)[1]))
         self.assertEqual(self.send('/api/refresh', key, True)[0], 429)
         self.assertEqual(self.send('/api/disconnect', key, True)[0], 204)
         self.assertEqual(self.send('/api/report', key)[0], 401)
+
+
+class TwoSources(HTTP):
+    with_pilot = True
+
+    def test_refuse_mislabeled_or_shared_cache(self):
+        stage = self.app.reports['stage']
+        pilot = self.app.reports['pilot']
+        for invalid in ({'stage': pilot}, {'stage': stage, 'pilot': stage}, {'pilot': pilot}):
+            with self.assertRaises(ValueError):
+                Dashboard(self.access, invalid, 0)
+
+    def test_explicit_and_default_sources_and_version_isolation(self):
+        key = self.enroll()
+        stage = json.loads(self.send('/api/report', key)[1])
+        default = json.loads(self.send('/api/report', key, headers={'X-Report-Source': 'default'})[1])
+        self.assertEqual(default['source'], 'pilot')
+        self.assertEqual(default['html'], 'pilot-only')
+        self.assertEqual(set(default['sources']), {'stage', 'pilot'})
+        self.assertNotEqual(stage['version'], default['version'])
+        headers = {'X-Report-Source': 'stage', 'X-Report-Version': default['version']}
+        self.assertEqual(json.loads(self.send('/api/report', key, headers=headers)[1]), stage)
+        headers = {'X-Report-Source': 'pilot', 'X-Report-Version': stage['version']}
+        self.assertEqual(self.send('/api/report', headers=headers)[0], 401)
+        self.assertEqual(self.send('/api/refresh', post=True, headers=headers)[0], 401)
+        self.assertEqual(self.send('/api/refresh', key, True, headers)[0], 202)
+        wait_for(lambda: not self.app.reports['pilot'].state()['refreshing'])
+        self.assertEqual(self.send('/api/refresh', key, True, headers)[0], 429)
+        self.assertEqual(json.loads(self.send('/api/report', key)[1]), stage)
+        self.assertEqual(self.send('/api/refresh', key, True, {'X-Report-Source': 'stage'})[0], 202)
+
+    def test_source_names_are_exact_and_unambiguous(self):
+        key = self.enroll()
+        for value in ('unknown', 'stage,pilot', '', 'Pilot', 'both'):
+            header = {'X-Report-Source': value}
+            self.assertEqual(self.send('/api/report', key, headers=header)[0], 400)
+            self.assertEqual(self.send('/api/refresh', key, True, header)[0], 400)
+        client = HTTPConnection(self.app.host, timeout=3)
+        self.addCleanup(client.close)
+        client.putrequest('GET', '/api/report')
+        client.putheader('Authorization', 'Bearer ' + key)
+        for value in ('stage', 'pilot'):
+            client.putheader('X-Report-Source', value)
+        client.endheaders()
+        self.assertEqual(client.getresponse().status, 400)
+
+    def test_pilot_outage_never_returns_stage_data(self):
+        key = self.enroll()
+        pilot = self.app.reports['pilot']
+        pilot.load = Mock(side_effect=RuntimeError('test'))
+        self.now += 3600
+        wait_for(lambda: pilot.state()['failed'])
+        stale = json.loads(self.send('/api/report', key, headers={'X-Report-Source': 'pilot'})[1])
+        self.assertTrue(stale['failed'])
+        self.assertEqual(stale['html'], 'pilot-only')
+        self.now += 86400
+        expired = json.loads(self.send('/api/report', key, headers={'X-Report-Source': 'default'})[1])
+        self.assertEqual(expired['source'], 'pilot')
+        self.assertIsNone(expired['html'])
+        wait_for(lambda: self.app.reports['stage'].state()['html'])
+        self.assertEqual(json.loads(self.send('/api/report', key)[1])['html'], 'fake account aggregates')
 
 
 class Launcher(unittest.TestCase):

@@ -1,0 +1,10 @@
+[Unit]
+Description=TripPocket Analytics fixed pilot export
+
+[Socket]
+ListenStream=/run/trippocket-analytics-pilot.sock
+SocketUser=tp-analytics
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes

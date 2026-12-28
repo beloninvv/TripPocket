@@ -17,6 +17,10 @@
         </svg>
         <span>TripPocket <b>Analytics</b></span>
       </div>
+      <div id="sources" role="group" aria-label="Источник отчёта" hidden>
+        <button type="button" id="pilot" aria-pressed="false">Пилот</button>
+        <button type="button" id="stage" aria-pressed="false">Домашний</button>
+      </div>
       <div id="actions" hidden>
         <button id="refresh" type="button">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -43,7 +47,7 @@
       <p class="hint">Команда откроет панель в основном браузере. В следующий раз можно зайти по закладке.</p>
     </section>
   </main>
-  <iframe id="report" title="Статистика пилота TripPocket" sandbox="" referrerpolicy="no-referrer" hidden></iframe>
+  <iframe id="report" title="Статистика TripPocket" sandbox="" referrerpolicy="no-referrer" hidden></iframe>
   <noscript>Включите JavaScript в браузере для доступа к закрытой панели.</noscript>
 </body>
 </html>

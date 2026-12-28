@@ -51,6 +51,7 @@ try {
   page.setDefaultTimeout(7500);
   await page.goto(origin);
   await page.locator('#lock').waitFor();
+  assert.equal(await page.locator('#sources').isVisible(), false);
   assert.equal(await page.locator('#report').getAttribute('srcdoc'), null);
   const viewport = async (width, height) => {
     await page.setViewportSize({ width, height });
@@ -68,14 +69,43 @@ try {
   await page.goto(origin + '/#' + ticket);
   const title = page.frameLocator('#report').locator('h1');
   await page.frameLocator('#report').getByRole('heading', { name: 'Синтетический отчёт 1' }).waitFor();
+  assert.equal(await page.locator('#pilot').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#stage').getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('#report').getAttribute('sandbox'), '');
   assert.equal(page.url(), origin + '/');
   assert.match(await page.locator('#stamp').textContent(), /МСК/);
   assert.match(await page.locator('#next').textContent(), /:00 МСК/);
   assert.deepEqual(await context.cookies(), []);
-  for (const w of [1110, 900, 768, 660, 510, 390, 320]) {
+  for (const w of [1110, 961, 900, 768, 660, 521, 510, 390, 320]) {
     await viewport(w, 840);
     if ([1110, 390, 320].includes(w)) await page.screenshot({ path: output + '/' + w + '.png' });
   }
+  // Switching offline must clear the old frame before showing the new label.
+  await context.setOffline(true);
+  await page.locator('#stage').click();
+  await page.locator('#warning').waitFor();
+  assert.equal(await page.locator('#stage').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#report').getAttribute('srcdoc'), null);
+  assert.equal(await page.locator('#report').isVisible(), false);
+  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const heading = name => page.frameLocator('#report').getByRole('heading', { name, exact: true });
+  await heading('Домашний отчёт 1').waitFor();
+  assert.match(await page.locator('#report').getAttribute('title'), /Домашний/);
+  await page.locator('#refresh').click();
+  await heading('Домашний отчёт 2').waitFor();
+  await page.locator('#pilot').click();
+  await heading('Синтетический отчёт 1').waitFor();
+  assert.equal(await page.locator('#refresh').isEnabled(), true);
+  assert.match(await page.locator('#report').getAttribute('title'), /Пилот/);
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).join(',')), 'tripPocket.analytics.v1');
+  // Even a malformed response may not put the other source under this label.
+  await page.route('**/api/report', route => route.fulfill({
+    json: { source: 'stage', sources: ['stage', 'pilot'], generated: 1, version: 'bad', html: '<p>wrong</p>' },
+  }), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.getByText('Источник не подтверждён').waitFor();
+  assert.equal(await page.locator('#report').getAttribute('srcdoc'), null);
   await page.reload();
   await title.waitFor();
   assert.match(await title.textContent(), /отчёт 1/);
@@ -102,8 +132,9 @@ try {
   await page.reload();
   await page.locator('#lock').waitFor();
   assert.equal(await page.locator('#report').getAttribute('srcdoc'), null);
+  assert.equal(await page.locator('#sources').isVisible(), false);
   assert.deepEqual(issues, []);
-  console.log(output + ' · pairing, one-use link, persisted access, hourly and manual refresh, network recovery, logout, seven widths passed');
+  console.log(output + ' · pairing, one-use link, source isolation, hourly and manual refresh, recovery, logout, nine widths passed');
 } finally {
   if (browser) await browser.close();
   proc.kill();

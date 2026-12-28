@@ -7,6 +7,7 @@ const stamp = new Intl.DateTimeFormat('ru-RU', {
 });
 const hour = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' });
 let key = '';
+let source = 'default';
 let current = '';
 let version = '';
 let timer;
@@ -23,14 +24,23 @@ function status(phase, text, next = '') {
   $('next').textContent = next;
 }
 
-function lock(message = '') {
-  key = '';
+function clearReport() {
   current = '';
   version = '';
+  const frame = $('report');
+  frame.hidden = true;
+  frame.removeAttribute('srcdoc');
+  // Discard the previous browsing context before labelling the new source.
+  frame.replaceWith(frame.cloneNode(false));
+}
+
+function lock(message = '') {
+  key = '';
+  source = 'default';
+  clearReport();
   clearTimeout(timer);
   try { localStorage.removeItem(storageKey); } catch {}
-  $('actions').hidden = $('report').hidden = true;
-  $('report').removeAttribute('srcdoc');
+  $('actions').hidden = $('sources').hidden = true;
   $('lock').hidden = false;
   status('locked', 'Закрытая панель');
   warning(message);
@@ -41,7 +51,10 @@ async function request(path, token, method = 'POST') {
   const timeout = setTimeout(() => stop.abort(), 12000);
   try {
     const headers = { Authorization: 'Bearer ' + token };
-    if (version && current && (path === 'report' || path === 'refresh')) headers['X-Report-Version'] = version;
+    if (path === 'report' || path === 'refresh') {
+      headers['X-Report-Source'] = source;
+      if (version && current) headers['X-Report-Version'] = version;
+    }
     const response = await fetch('/api/' + path, {
       method, signal: stop.signal, headers,
       cache: 'no-store', credentials: 'omit', redirect: 'error', mode: 'same-origin',
@@ -63,7 +76,23 @@ function schedule(delay) {
   if (key && !document.hidden) timer = setTimeout(() => update(), delay);
 }
 
+function select(next) {
+  source = next;
+  for (const id of ['stage', 'pilot']) $(id).setAttribute('aria-pressed', String(id === source));
+  $('report').title = 'Статистика TripPocket · ' + $(source).textContent;
+}
+
 function show(data) {
+  if (!['stage', 'pilot'].includes(data.source) || (source !== 'default' && data.source !== source)
+      || !Array.isArray(data.sources) || !data.sources.includes(data.source)) {
+    clearReport();
+    status('error', 'Источник не подтверждён');
+    warning('Не удалось проверить источник отчёта. Обновите страницу.');
+    return;
+  }
+  select(data.source);
+  $('sources').hidden = false;
+  $('pilot').hidden = !data.sources.includes('pilot');
   const ready = Boolean(data.generated && (data.html || (data.version === version && current)));
   $('actions').hidden = false;
   $('lock').hidden = true;
@@ -93,6 +122,7 @@ function show(data) {
 async function update(manual = false) {
   if (busy || !key) return;
   busy = true;
+  $('sources').setAttribute('aria-busy', 'true');
   clearTimeout(timer);
   if (manual) {
     $('refresh').disabled = true;
@@ -109,9 +139,23 @@ async function update(manual = false) {
     $('next').textContent = 'Переподключение…';
     warning('Нет связи с HomeServer. Проверьте подключение Mac к сети.');
     schedule(15000);
-  } finally { busy = false; }
+  } finally {
+    busy = false;
+    $('sources').removeAttribute('aria-busy');
+  }
 }
 
+for (const id of ['pilot', 'stage']) {
+  $(id).onclick = () => {
+    if (busy || !key || id === source) return;
+    clearReport();
+    select(id);
+    warning();
+    status('busy', 'Получаем отчёт…');
+    $('refresh').disabled = true;
+    void update();
+  };
+}
 $('refresh').onclick = () => update(true);
 $('exit').onclick = async () => {
   if (!key || busy) return;

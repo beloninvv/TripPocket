@@ -7,14 +7,16 @@ import threading
 import time
 
 EXPORT_SOCKET = '/run/trippocket-analytics-export.sock'
+PILOT_SOCKET = '/run/trippocket-analytics-pilot.sock'
 END = b'\nTRIPPOCKET-REPORT-COMPLETE\n'
+PILOT_END = b'\nTRIPPOCKET-PILOT-REPORT-COMPLETE\n'
 MAX_REPORT = 512 * 1024
 HOUR = 3600
 RETRY = 300
 COOLDOWN = 30
 
 
-def read_report(path=EXPORT_SOCKET):
+def read_report(path=EXPORT_SOCKET, end=END):
     # The privileged side accepts no input. Reject partial output even when
     # the CLI prints a full page and subsequently exits with an error.
     with socket.socket(socket.AF_UNIX) as client:
@@ -22,9 +24,9 @@ def read_report(path=EXPORT_SOCKET):
         client.connect(path)
         with client.makefile('rb') as stream:
             data = stream.read(MAX_REPORT + 1)
-    if len(data) > MAX_REPORT or not data.endswith(END):
+    if len(data) > MAX_REPORT or not data.endswith(end):
         raise ValueError('Incomplete report')
-    html = data[:-len(END)].decode('utf-8')
+    html = data[:-len(end)].decode('utf-8')
     if (not html.startswith('<!doctype html>') or not html.rstrip().endswith('</html>')
             or not all(item in html for item in ('Content-Security-Policy', "default-src 'none'",
                                                 'Закрытый отчёт', 'Первые 7 суток', 'DAU', 'D30'))
@@ -35,9 +37,29 @@ def read_report(path=EXPORT_SOCKET):
     return re.sub(r'<header>.*?</header>', '', html, count=1, flags=re.S)
 
 
+def live_reports(include_pilot):
+    # Keep one Compose export at a time on the small VM. Neither a URL nor
+    # any other browser input can become a socket path or a command argument.
+    gate = threading.Lock()
+
+    def cached(source, path, end):
+        def load():
+            with gate:
+                return read_report(path, end)
+        return ReportCache(load, source=source)
+
+    reports = {'stage': cached('stage', EXPORT_SOCKET, END)}
+    if include_pilot:
+        reports['pilot'] = cached('pilot', PILOT_SOCKET, PILOT_END)
+    return reports
+
+
 class ReportCache:
     """Refresh at startup and the start of each hour, even with no visitors."""
-    def __init__(self, load=read_report, clock=time.time, monotonic=time.monotonic):
+    def __init__(self, load=read_report, clock=time.time, monotonic=time.monotonic, *, source='stage'):
+        if source not in ('stage', 'pilot'):
+            raise ValueError('Unknown source')
+        self.source = source
         self.load = load
         self.clock = clock
         self.monotonic = monotonic
@@ -72,7 +94,7 @@ class ReportCache:
             ok = True
         except Exception:
             # Keep database errors, paths, report contents and credentials out of HTTP and logs.
-            print('Analytics refresh failed. Retrying in five minutes.', file=sys.stderr, flush=True)
+            print(f'Analytics refresh failed ({self.source}). Retry scheduled.', file=sys.stderr, flush=True)
         finally:
             with self.lock:
                 now = int(self.clock())
@@ -85,7 +107,7 @@ class ReportCache:
                     self.version = secrets.token_hex(12)
                     # A generation spanning midnight must be repeated for the new day.
                     self.due = boundary
-                    print('Analytics refresh complete.', file=sys.stderr, flush=True)
+                    print(f'Analytics refresh complete ({self.source}).', file=sys.stderr, flush=True)
                 else:
                     self.due = min(now + RETRY, (now // HOUR + 1) * HOUR)
 

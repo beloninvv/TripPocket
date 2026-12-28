@@ -1,6 +1,7 @@
 """Private TripPocket Analytics, served only on host loopback through the panels tunnel."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -9,7 +10,7 @@ import threading
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from access import Access, pair_loop, pair_socket
-from report import ReportCache
+from report import live_reports
 
 PORT = 13002
 POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -22,9 +23,13 @@ ASSETS = {'/': ('text/html', 'index.html'), '/panel.js': ('text/javascript', 'pa
 class Dashboard(ThreadingHTTPServer):
     request_queue_size = 24
 
-    def __init__(self, access, cache, port=PORT):
+    def __init__(self, access, reports, port=PORT):
         self.access = access
-        self.cache = cache
+        if (set(reports) not in ({'stage'}, {'stage', 'pilot'})
+                or any(name != cache.source for name, cache in reports.items())):
+            raise ValueError('Expected independent report caches')
+        self.reports = reports
+        self.default = 'pilot' if 'pilot' in reports else 'stage'
         self.slots = threading.BoundedSemaphore(16)
         self.assets = {url: (mime, (ROOT / 'web' / file).read_bytes())
                        for url, (mime, file) in ASSETS.items()}
@@ -53,7 +58,8 @@ class Dashboard(ThreadingHTTPServer):
         print('Analytics request interrupted.', flush=True)
 
     def service_actions(self):
-        self.cache.refresh()
+        for report in self.reports.values():
+            report.refresh()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -101,8 +107,22 @@ class Handler(BaseHTTPRequestHandler):
             return ''
         return values[0][7:]
 
-    def snapshot(self):
-        return self.server.cache.state(self.headers.get('X-Report-Version'))
+    def snapshot(self, refresh=False):
+        # A tab opened before the update has no selector. Preserve its original
+        # source until reload. Never substitute one environment for the other.
+        values = self.headers.get_all('X-Report-Source', ['stage'])
+        if len(values) != 1 or values[0] not in ('default', 'stage', 'pilot'):
+            return self.answer(400)
+        source = self.server.default if values[0] == 'default' else values[0]
+        cache = self.server.reports.get(source)
+        if cache is None:
+            return self.answer(404)
+        code = 200
+        if refresh:
+            code = 429 if cache.refresh(manual=True) == 'limited' else 202
+        data = cache.state(self.headers.get('X-Report-Version'))
+        data.update(source=source, sources=list(self.server.reports))
+        return self.json(data, code)
 
     def do_GET(self):
         if not self.allowed():
@@ -114,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(404)
         if not self.server.access.valid(self.token()):
             return self.answer(401)
-        return self.json(self.snapshot())
+        return self.snapshot()
 
     do_HEAD = do_GET
 
@@ -132,14 +152,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/disconnect':
             access.disconnect(self.token())
             return self.answer(204)
-        result = self.server.cache.refresh(manual=True)
-        return self.json(self.snapshot(), 429 if result == 'limited' else 202)
+        return self.snapshot(refresh=True)
 
 
 if __name__ == '__main__':
     access = Access('/var/lib/trippocket-analytics/browsers.json')
     listener = pair_socket()
-    with listener, Dashboard(access, ReportCache()) as app:
+    reports = live_reports(os.environ.get('TRIPPOCKET_ANALYTICS_PILOT') == '1')
+    with listener, Dashboard(access, reports) as app:
         threading.Thread(target=pair_loop, args=(access, listener), daemon=True).start()
-        app.cache.refresh()
+        app.service_actions()
         app.serve_forever(poll_interval=3)
