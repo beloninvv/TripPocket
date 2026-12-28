@@ -17,14 +17,21 @@ CHECKS = 'disk ram time filter docker postgres api caddy https tls dbtls timer b
 PILOT_CHECKS = 'pilot_postgres pilot_api pilot_caddy pilot_timers pilot_backup pilot_ops'.split()
 
 
-def read_checks(now):
+def read_checks(now, metrics=None):
     try:
         state = json.loads(STATUS.read_text())
         if not 0 <= now - int(state['checked']) < 900:
             return {}
-        checks = {key: int(state['checks'][key] is True) for key in CHECKS}
-        checks.update({key: int(state['checks'][key] is True) for key in PILOT_CHECKS
-                       if key in state['checks']})
+        if not isinstance(state['checks'], dict):
+            return {}
+        checks = {key: int(state['checks'][key] is True) for key in CHECKS + PILOT_CHECKS
+                  if key in state['checks']}
+        probe = state.get('public_probe')
+        if metrics is not None and checks.get('pilot_caddy') and isinstance(probe, dict):
+            for key, maximum in [('https_duration_seconds', 32), ('tls_expiry_seconds', 10**11)]:
+                value = probe.get(key)
+                if type(value) in (float, int) and 0 <= value <= maximum:
+                    metrics['pilot_' + key] = value
         return checks
     except (OSError, KeyError, ValueError, TypeError):
         return {}
@@ -49,11 +56,13 @@ def collect(now):
     memory = {line.split(':')[0]: int(line.split()[1]) * 1024
               for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith(('MemTotal:', 'MemAvailable:'))}
     disk = shutil.disk_usage('/')
-    checks = read_checks(now)
+    public = {}
+    checks = read_checks(now, public)
     data = dict(sample_timestamp_seconds=now, cpu_total_ticks_total=sum(cpu),
                 cpu_idle_ticks_total=cpu[3]+cpu[4], memory_bytes=memory['MemTotal'],
                 available_memory_bytes=memory['MemAvailable'], disk_bytes=disk.total,
                 free_disk_bytes=disk.free, monitor_fresh=int(bool(checks)), https_up=0)
+    data.update(public)
     for metric, file in (('backup_timestamp_seconds', BACKUP),
                          ('pilot_backup_timestamp_seconds', PILOT_BACKUP)):
         try:

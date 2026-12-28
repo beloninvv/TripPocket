@@ -91,13 +91,15 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   const heading = name => page.frameLocator('#report').getByRole('heading', { name, exact: true });
   await heading('Домашний отчёт 1').waitFor();
-  assert.match(await page.locator('#report').getAttribute('title'), /Домашний/);
+  assert.equal(await page.locator('#stage').textContent(), 'Тест');
+  assert.match(await page.locator('#report').getAttribute('title'), /Тест/);
   await page.locator('#refresh').click();
   await heading('Домашний отчёт 2').waitFor();
   await page.locator('#pilot').click();
   await heading('Синтетический отчёт 1').waitFor();
   assert.equal(await page.locator('#refresh').isEnabled(), true);
-  assert.match(await page.locator('#report').getAttribute('title'), /Пилот/);
+  assert.equal(await page.locator('#pilot').textContent(), 'Прод');
+  assert.match(await page.locator('#report').getAttribute('title'), /Прод/);
   assert.equal(await page.evaluate(() => Object.keys(localStorage).join(',')), 'tripPocket.analytics.v1');
   // Even a malformed response may not put the other source under this label.
   await page.route('**/api/report', route => route.fulfill({

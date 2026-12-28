@@ -38,6 +38,7 @@ class FunnelTests(unittest.TestCase):
         self.stub(pilot.time, 'sleep', lambda *_: None)
         self.stub(pilot.socket, 'getaddrinfo', lambda *_a, **_kw: [(2, 1, 6, '', ('1.1.1.1', 443))])
         self.http = self.stub(pilot.http.client, 'HTTPSConnection')
+        self.http.return_value.sock.getpeercert.return_value = {'notAfter': 'Jan  1 00:00:00 2030 GMT'}
         self.reply = self.http.return_value.getresponse.return_value
         self.reply.status = 200
         self.reply.getheader.return_value = 'max-age=300'
@@ -176,6 +177,12 @@ class FunnelTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.publish()
         self.assertFalse(self.running or self.route or self.marker.exists())
+
+    def test_metrics_use_the_validated_public_connection(self):
+        self.publish()
+        with patch.object(pilot.time, 'monotonic', side_effect=[100.0, 100.234]):
+            self.assertEqual(pilot.funnel_health(HOST),
+                             {'tls_expiry_seconds': 1893456000, 'https_duration_seconds': 0.234})
 
     def test_transient_connect_failure_then_success(self):
         self.http.side_effect = [OSError('connect'), self.http.return_value]

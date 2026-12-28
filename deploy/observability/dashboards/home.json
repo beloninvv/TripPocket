@@ -1,9 +1,9 @@
 {
-  "title": "HomeServer · TripPocket",
+  "title": "TripPocket · Прод",
   "uid": "home-server",
   "timezone": "Europe/Moscow",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "refresh": "30s",
   "time": {
     "from": "now-1h",
@@ -73,7 +73,7 @@
           },
           "refId": "A",
           "legendFormat": "Процессор",
-          "expr": "(100 * (1 - rate(home_cpu_idle_ticks_total[3m])/rate(home_cpu_total_ticks_total[3m]))) and on() (up{job=\"home\"} == 1)",
+          "expr": "(100 * (1 - rate(home_cpu_idle_ticks_total[3m])/rate(home_cpu_total_ticks_total[3m]))) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)",
           "instant": true,
           "range": false
         }
@@ -141,7 +141,7 @@
           },
           "refId": "A",
           "legendFormat": "Память",
-          "expr": "(100 * (1 - home_available_memory_bytes/home_memory_bytes)) and on() (up{job=\"home\"} == 1)",
+          "expr": "(100 * (1 - home_available_memory_bytes/home_memory_bytes)) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)",
           "instant": true,
           "range": false
         }
@@ -209,7 +209,7 @@
           },
           "refId": "A",
           "legendFormat": "Диск",
-          "expr": "(100 * (1 - home_free_disk_bytes/home_disk_bytes)) and on() (up{job=\"home\"} == 1)",
+          "expr": "(100 * (1 - home_free_disk_bytes/home_disk_bytes)) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)",
           "instant": true,
           "range": false
         }
@@ -277,14 +277,15 @@
           },
           "refId": "A",
           "legendFormat": "HTTPS · до окончания",
-          "expr": "((home_tls_expiry_seconds-time())/86400) and on() (up{job=\"home\"} == 1)",
+          "expr": "((home_pilot_tls_expiry_seconds-time())/86400) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)",
           "instant": true,
           "range": false
         }
-      ]
+      ],
+      "description": "Срок действия сертификата публичного адреса. Проверка при запросе /healthz через Funnel каждые пять минут."
     },
     {
-      "title": "Возраст копии на VM",
+      "title": "Возраст копии",
       "type": "stat",
       "gridPos": {
         "x": 20,
@@ -292,7 +293,7 @@
         "w": 4,
         "h": 4
       },
-      "id": 5,
+      "id": 21,
       "datasource": {
         "type": "prometheus",
         "uid": "home-prom"
@@ -344,12 +345,13 @@
             "uid": "home-prom"
           },
           "refId": "A",
-          "legendFormat": "Возраст копии на VM",
-          "expr": "((time()-home_backup_timestamp_seconds)/3600) and on() (up{job=\"home\"} == 1)",
+          "legendFormat": "Возраст копии",
+          "expr": "((time()-home_pilot_backup_timestamp_seconds)/3600) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)",
           "instant": true,
           "range": false
         }
-      ]
+      ],
+      "description": "Время после последней завершённой выгрузки в Яндекс. Восстановление проверяется отдельно."
     },
     {
       "title": "Сбор данных",
@@ -357,7 +359,7 @@
       "gridPos": {
         "x": 0,
         "y": 4,
-        "w": 4,
+        "w": 3,
         "h": 3
       },
       "id": 6,
@@ -438,9 +440,9 @@
       "title": "Ubuntu",
       "type": "stat",
       "gridPos": {
-        "x": 4,
+        "x": 3,
         "y": 4,
-        "w": 4,
+        "w": 3,
         "h": 3
       },
       "id": 7,
@@ -511,351 +513,20 @@
           },
           "refId": "A",
           "legendFormat": "Ubuntu",
-          "expr": "((home_monitor_fresh * on() home_check{name=\"filter\"} * on() home_check{name=\"time\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
+          "expr": "((home_monitor_fresh * on() home_check{name=\"docker\"} * on() home_check{name=\"filter\"} * on() home_check{name=\"time\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
         }
-      ]
+      ],
+      "description": "Часы, сетевой фильтр и Docker на общей виртуальной машине."
     },
     {
       "title": "API",
       "type": "stat",
       "gridPos": {
-        "x": 8,
+        "x": 6,
         "y": 4,
-        "w": 4,
-        "h": 3
-      },
-      "id": 8,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "home-prom"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "Нет данных",
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "СБОЙ",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "OK",
-                  "color": "green"
-                },
-                "-1": {
-                  "text": "НЕТ ДАННЫХ",
-                  "color": "orange"
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "home-prom"
-          },
-          "refId": "A",
-          "legendFormat": "API",
-          "expr": "((home_check{name=\"api\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "title": "PostgreSQL",
-      "type": "stat",
-      "gridPos": {
-        "x": 12,
-        "y": 4,
-        "w": 4,
-        "h": 3
-      },
-      "id": 9,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "home-prom"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "Нет данных",
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "СБОЙ",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "OK",
-                  "color": "green"
-                },
-                "-1": {
-                  "text": "НЕТ ДАННЫХ",
-                  "color": "orange"
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "home-prom"
-          },
-          "refId": "A",
-          "legendFormat": "PostgreSQL",
-          "expr": "((home_check{name=\"postgres\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "title": "PWA · HTTPS",
-      "type": "stat",
-      "gridPos": {
-        "x": 16,
-        "y": 4,
-        "w": 4,
-        "h": 3
-      },
-      "id": 10,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "home-prom"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "Нет данных",
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "СБОЙ",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "OK",
-                  "color": "green"
-                },
-                "-1": {
-                  "text": "НЕТ ДАННЫХ",
-                  "color": "orange"
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "home-prom"
-          },
-          "refId": "A",
-          "legendFormat": "PWA · HTTPS",
-          "expr": "((home_https_up) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "title": "Копирование",
-      "type": "stat",
-      "gridPos": {
-        "x": 20,
-        "y": 4,
-        "w": 4,
-        "h": 3
-      },
-      "id": 11,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "home-prom"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "Нет данных",
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "СБОЙ",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "OK",
-                  "color": "green"
-                },
-                "-1": {
-                  "text": "НЕТ ДАННЫХ",
-                  "color": "orange"
-                }
-              }
-            }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "home-prom"
-          },
-          "refId": "A",
-          "legendFormat": "Копирование",
-          "expr": "((home_check{name=\"timer\"} * on() home_check{name=\"backup\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
-          "instant": true,
-          "range": false
-        }
-      ]
-    },
-    {
-      "title": "Пилот · API",
-      "type": "stat",
-      "gridPos": {
-        "x": 0,
-        "y": 7,
-        "w": 4,
+        "w": 3,
         "h": 3
       },
       "id": 16,
@@ -925,7 +596,7 @@
             "uid": "home-prom"
           },
           "refId": "A",
-          "legendFormat": "Пилот · API",
+          "legendFormat": "API",
           "expr": "((home_check{name=\"pilot_api\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
@@ -934,12 +605,12 @@
       "description": "Готовность API и соединения с базой через /readyz внутри контейнера."
     },
     {
-      "title": "Пилот · База",
+      "title": "PostgreSQL",
       "type": "stat",
       "gridPos": {
-        "x": 4,
-        "y": 7,
-        "w": 4,
+        "x": 9,
+        "y": 4,
+        "w": 3,
         "h": 3
       },
       "id": 17,
@@ -1009,20 +680,20 @@
             "uid": "home-prom"
           },
           "refId": "A",
-          "legendFormat": "Пилот · База",
+          "legendFormat": "PostgreSQL",
           "expr": "((home_check{name=\"pilot_postgres\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
         }
       ],
-      "description": "Готовность PostgreSQL в отдельном контейнере пилота."
+      "description": "Готовность PostgreSQL в отдельном контейнере прода."
     },
     {
-      "title": "Пилот · Вход",
+      "title": "Вход · HTTPS",
       "type": "stat",
       "gridPos": {
-        "x": 8,
-        "y": 7,
+        "x": 12,
+        "y": 4,
         "w": 4,
         "h": 3
       },
@@ -1093,20 +764,20 @@
             "uid": "home-prom"
           },
           "refId": "A",
-          "legendFormat": "Пилот · Вход",
+          "legendFormat": "Вход · HTTPS",
           "expr": "((home_check{name=\"pilot_caddy\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
         }
       ],
-      "description": "Ответ /healthz через Caddy внутри Ubuntu. Внешний HTTPS проверяется отдельно."
+      "description": "Готовность Caddy и проверка публичного /healthz по HTTPS с сервера через Funnel. Доставка письма проверяется отдельно."
     },
     {
-      "title": "Пилот · Расписание",
+      "title": "Расписание",
       "type": "stat",
       "gridPos": {
-        "x": 12,
-        "y": 7,
+        "x": 16,
+        "y": 4,
         "w": 4,
         "h": 3
       },
@@ -1177,7 +848,7 @@
             "uid": "home-prom"
           },
           "refId": "A",
-          "legendFormat": "Пилот · Расписание",
+          "legendFormat": "Расписание",
           "expr": "((home_check{name=\"pilot_timers\"}) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
@@ -1186,11 +857,11 @@
       "description": "Три таймера включены, еженедельная проверка не просрочена."
     },
     {
-      "title": "Пилот · Архив",
+      "title": "Архив в Яндексе",
       "type": "stat",
       "gridPos": {
-        "x": 16,
-        "y": 7,
+        "x": 20,
+        "y": 4,
         "w": 4,
         "h": 3
       },
@@ -1261,7 +932,7 @@
             "uid": "home-prom"
           },
           "refId": "A",
-          "legendFormat": "Пилот · Архив",
+          "legendFormat": "Архив в Яндексе",
           "expr": "((home_check{name=\"pilot_backup\"} * on() home_check{name=\"pilot_ops\"} * on() (((time() - home_pilot_backup_timestamp_seconds <= bool 129600) * on() (time() - home_pilot_backup_timestamp_seconds >= bool 0)) or on() vector(0))) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)) or on() vector(-1)",
           "instant": true,
           "range": false
@@ -1270,80 +941,11 @@
       "description": "Последняя выгрузка, доступность архива и результат ежечасной проверки. Пределы возраста копии и проверки составляют 36 и 2 часа."
     },
     {
-      "title": "Пилот · Возраст копии",
-      "type": "stat",
-      "gridPos": {
-        "x": 20,
-        "y": 7,
-        "w": 4,
-        "h": 3
-      },
-      "id": 21,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "home-prom"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "h",
-          "noValue": "Нет данных",
-          "decimals": 1,
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 26
-              },
-              {
-                "color": "red",
-                "value": 36
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "textMode": "value",
-        "colorMode": "value",
-        "graphMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "home-prom"
-          },
-          "refId": "A",
-          "legendFormat": "Пилот · Возраст копии",
-          "expr": "((time()-home_pilot_backup_timestamp_seconds)/3600) and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "description": "Время после последней завершённой выгрузки в Яндекс. Восстановление проверяется отдельно."
-    },
-    {
       "title": "Ресурсы Ubuntu",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 10,
+        "y": 7,
         "w": 12,
         "h": 8
       },
@@ -1417,11 +1019,11 @@
       ]
     },
     {
-      "title": "Время ответа HTTPS внутри VM",
+      "title": "Прод · время ответа через Funnel",
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 10,
+        "y": 7,
         "w": 12,
         "h": 8
       },
@@ -1465,19 +1067,20 @@
             "uid": "home-prom"
           },
           "refId": "A",
-          "legendFormat": "/healthz",
-          "expr": "1000 * home_https_duration_seconds",
+          "legendFormat": "HTTPS · /healthz",
+          "expr": "1000 * home_pilot_https_duration_seconds",
           "instant": false,
           "range": true
         }
-      ]
+      ],
+      "description": "Время запроса с VM до публичного /healthz с проверкой TLS. Новое измерение каждые пять минут."
     },
     {
       "title": "Доступно памяти",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 15,
         "w": 12,
         "h": 7
       },
@@ -1533,7 +1136,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 18,
+        "y": 15,
         "w": 12,
         "h": 7
       },

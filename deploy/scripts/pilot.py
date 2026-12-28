@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -290,11 +291,17 @@ def funnel_health(host):
     require(addresses and all(ipaddress.ip_address(a[4][0]).is_global for a in addresses),
             'expected a public Funnel DNS answer')
     conn = http.client.HTTPSConnection(host, timeout=8)
+    start = time.monotonic()
     try:
         conn.request('GET', '/healthz')
+        # Capture the validated public certificate before a Connection: close
+        # response detaches the socket. Never substitute the LAN certificate.
+        expires = ssl.cert_time_to_seconds(conn.sock.getpeercert()['notAfter'])
         response = conn.getresponse()
         require(response.status == 200 and response.getheader('Strict-Transport-Security')
                 and json.loads(response.read(1024)) == {'status': 'ok'}, 'public Funnel health failed')
+        return {'tls_expiry_seconds': expires,
+                'https_duration_seconds': round(time.monotonic() - start, 6)}
     finally:
         conn.close()
 
@@ -435,7 +442,8 @@ def main():
         validate_operator(settings, config(DEPLOY / '.env.example'))
         if action == 'funnel-health':
             require(settings['PILOT_EDGE'] == 'funnel', 'expected Funnel mode')
-            return funnel_health(settings['PUBLIC_HOSTNAME'])
+            print(json.dumps(funnel_health(settings['PUBLIC_HOSTNAME'])))
+            return
         if settings['PILOT_EDGE'] == 'funnel':
             published_funnel(settings['PUBLIC_HOSTNAME'])
         return probe(settings, web_version(DEPLOY.parent / 'dist-web-pilot'), True)

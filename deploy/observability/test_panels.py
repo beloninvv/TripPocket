@@ -17,9 +17,9 @@ class PanelsTest(unittest.TestCase):
     def test_dashboard_distinguishes_no_data_from_failure(self):
         board = json.loads((Path(__file__).parent / 'dashboards/home.json').read_text())
         tiles = [p for p in board['panels'] if p['title'] in {
-            'Сбор данных', 'Ubuntu', 'API', 'PostgreSQL', 'PWA · HTTPS', 'Копирование'
+            'Сбор данных', 'Ubuntu', 'API', 'PostgreSQL', 'Вход · HTTPS', 'Расписание', 'Архив в Яндексе'
         }]
-        self.assertEqual(len(tiles), 6)
+        self.assertEqual(len(tiles), 7)
         for tile in tiles:
             with self.subTest(tile=tile['title']):
                 labels = tile['fieldConfig']['defaults']['mappings'][0]['options']
@@ -79,8 +79,15 @@ class PanelsTest(unittest.TestCase):
 
     def test_pilot_tiles_have_separate_slots_and_freshness_guards(self):
         board = json.loads((Path(__file__).parent / 'dashboards/home.json').read_text())
-        tiles = [p for p in board['panels'] if p['title'].startswith('Пилот ·')]
-        self.assertEqual(len(tiles), 6)
+        self.assertEqual(board['title'], 'TripPocket · Прод')
+        tiles = [p for p in board['panels'] if p['id'] in (4, 16, 17, 18, 19, 20, 21)]
+        self.assertEqual(len(tiles), 7)
+        queries = ' '.join(t['expr'] for panel in board['panels'] for t in panel['targets'])
+        for key in ('tls_expiry_seconds', 'https_duration_seconds', 'backup_timestamp_seconds'):
+            self.assertIn('home_pilot_' + key, queries)
+            self.assertNotIn('home_' + key, queries)
+        for key in ('postgres', 'api', 'caddy', 'backup', 'https', 'timer'):
+            self.assertNotIn(f'name="{key}"', queries)
         used = set()
         for panel in board['panels']:
             pos = panel['gridPos']
@@ -88,6 +95,7 @@ class PanelsTest(unittest.TestCase):
                      for y in range(pos['y'], pos['y']+pos['h'])}
             self.assertFalse(cells & used)
             used |= cells
+            self.assertLessEqual(pos['x'] + pos['w'], 24)
         exprs = [p['targets'][0]['expr'] for p in tiles]
         for check in collect.PILOT_CHECKS:
             self.assertIn(f'name="{check}"', ' '.join(exprs))
@@ -142,6 +150,25 @@ class PanelsTest(unittest.TestCase):
             path.write_text('{"snapshot":"2026-01-01T00:00:00+00:00","ok":false}')
             self.assertTrue(watch.fresh(path, 1767225600 + 72*3600))
             self.assertFalse(watch.fresh(path, 1767225600 + 72*3600 + 1))
+
+    def test_public_measurements_do_not_inherit_missing_test_results_or_stale_values(self):
+        state = dict(checked=self.now, checks={'pilot_caddy': True},
+                     public_probe={'tls_expiry_seconds': self.now + 600,
+                                   'https_duration_seconds': 0.21, 'host': 'not a metric'})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(collect, 'STATUS', Path(tmp) / 'status'):
+            def sample(delta=0):
+                collect.STATUS.write_text(json.dumps(state))
+                metrics = {}
+                collect.read_checks(self.now + delta, metrics)
+                return metrics
+            self.assertEqual(sample(), {'pilot_tls_expiry_seconds': self.now + 600,
+                                        'pilot_https_duration_seconds': 0.21})
+            self.assertEqual(sample(900), {})
+            state['checks']['pilot_caddy'] = False
+            self.assertEqual(sample(), {})
+            state['checks']['pilot_caddy'] = True
+            state['public_probe'].update(tls_expiry_seconds=True, https_duration_seconds='bad')
+            self.assertEqual(sample(), {})
 
 
 HEALTHY = dict.fromkeys(panels.TARGETS, True)

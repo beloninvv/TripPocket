@@ -166,9 +166,19 @@ class PilotTests(unittest.TestCase):
                 raise subprocess.TimeoutExpired(cmd, 32)
             return '{"status":"ok"}' if cmd[0] == 'curl' else 'healthy'
         with patch.object(m, 'run', side_effect=commands):
-            results = m.checks({}, self.now)
+            state = {'public_probe': {'https_duration_seconds': 0.2}}
+            results = m.checks(state, self.now)
+            self.assertNotIn('public_probe', state)
             self.assertFalse(results['pilot_caddy'])
             self.assertTrue(results['pilot_api'] and results['caddy'])
+
+    def test_public_probe_has_only_verified_measurements(self):
+        self.stamp(m.PILOT_FUNNEL)
+        output = '{"tls_expiry_seconds":1893456000,"https_duration_seconds":0.23,"other":"ignore"}'
+        with patch.object(m, 'run', side_effect=['healthy', '{"status":"ok"}', output]):
+            metrics = {}
+            self.assertTrue(m.healthy('caddy', pilot=True, measurements=metrics))
+            self.assertEqual(metrics, {'tls_expiry_seconds': 1893456000, 'https_duration_seconds': 0.23})
 
     def test_weekly_run_and_each_timer_required(self):
         with patch.object(m, 'run', side_effect=self.systemctl):

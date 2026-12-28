@@ -15,12 +15,12 @@ BASE = Path.home() / 'Library/Application Support/HomeServer'
 BACKUP = BASE.parent / 'TripPocketBackup/status.json'
 HOME_LAN = Path.home() / '.local/share/homeserver-ts/home-lan'
 TITLE = {
-    'pwa': 'TripPocket по HTTPS', 'grafana': 'Grafana', 'kuma': 'Uptime Kuma',
+    'pwa': 'Тест · TripPocket по HTTPS', 'grafana': 'Grafana', 'kuma': 'Uptime Kuma',
     'analytics': 'TripPocket Analytics', 'tunnel': 'Соединение с HomeServer',
-    'backup': 'Копия на Mac старше 72 ч или недоступна',
-    'pilot_monitor': 'Проверка пилота недоступна',
-    'pilot': 'TripPocket · сервисы пилота',
-    'pilot_backup': 'Пилот · копия в Яндексе или её проверка',
+    'backup': 'Тест · копия на Mac старше 72 ч или недоступна',
+    'pilot_monitor': 'Прод · мониторинг недоступен',
+    'pilot': 'Прод · доступность TripPocket',
+    'pilot_backup': 'Прод · копия в Яндексе или её проверка',
 }
 
 

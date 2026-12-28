@@ -29,20 +29,20 @@ LABELS = {
     'time': 'Часы Ubuntu не синхронизированы',
     'filter': 'Проверь сетевой фильтр и шлюз VM',
     'docker': 'Docker недоступен',
-    'postgres': 'PostgreSQL не готов',
-    'api': 'API не готов',
-    'caddy': 'Caddy не готов',
-    'https': 'TripPocket не отвечает по HTTPS внутри VM',
-    'tls': 'Проверь HTTPS-сертификаты, до окончания может оставаться менее 14 дней',
-    'dbtls': 'Проверь TLS PostgreSQL, до окончания может оставаться менее 30 дней',
-    'timer': 'Таймер копирования выключен или запуск завершился ошибкой',
-    'backup': 'Проверь снимок restic, БД и диск копий. Допустимый возраст снимка 36 ч',
-    'pilot_postgres': 'Пилот · PostgreSQL не готов',
-    'pilot_api': 'Пилот · API не готов',
-    'pilot_caddy': 'Пилот · проверь Caddy и внешний вход через HTTPS',
-    'pilot_timers': 'Пилот · проверь расписание и еженедельную проверку архива',
-    'pilot_backup': 'Пилот · сбой копирования или нет свежей копии за 36 ч',
-    'pilot_ops': 'Пилот · проверка сервера и архива не прошла или старше 2 ч',
+    'postgres': 'Тест · PostgreSQL не готов',
+    'api': 'Тест · API не готов',
+    'caddy': 'Тест · Caddy не готов',
+    'https': 'Тест · TripPocket не отвечает по HTTPS внутри VM',
+    'tls': 'Тест · Проверь HTTPS-сертификаты, до окончания может оставаться менее 14 дней',
+    'dbtls': 'Тест · Проверь TLS PostgreSQL, до окончания может оставаться менее 30 дней',
+    'timer': 'Тест · Таймер копирования выключен или запуск завершился ошибкой',
+    'backup': 'Тест · Проверь снимок restic, БД и диск копий. Допустимый возраст снимка 36 ч',
+    'pilot_postgres': 'Прод · PostgreSQL не готов',
+    'pilot_api': 'Прод · API не готов',
+    'pilot_caddy': 'Прод · проверь Caddy и внешний вход через HTTPS',
+    'pilot_timers': 'Прод · проверь расписание и еженедельную проверку архива',
+    'pilot_backup': 'Прод · сбой копирования или нет свежей копии за 36 ч',
+    'pilot_ops': 'Прод · проверка сервера и архива не прошла или старше 2 ч',
 }
 
 
@@ -52,7 +52,7 @@ def run(*cmd, timeout=6, cwd=DEPLOY):
     return result.stdout.strip()
 
 
-def healthy(name, *, pilot=False):
+def healthy(name, *, pilot=False, measurements=None):
     container = ('trippocket-pilot-' if pilot else 'trippocket-stage-') + name + '-1'
     value = run('docker', 'inspect', '--format', '{{.State.Health.Status}}',
                 container, cwd='/')
@@ -70,8 +70,13 @@ def healthy(name, *, pilot=False):
         # Opt in separately from publish. Losing the route or deployment must
         # not silently turn the public check back into a loopback-only check.
         if PILOT_FUNNEL.is_file():
-            run('/usr/bin/python3', '-I', '-B', '/opt/trippocket/deploy/scripts/pilot.py',
-                'funnel-health', cwd='/', timeout=32)
+            output = run('/usr/bin/python3', '-I', '-B', '/opt/trippocket/deploy/scripts/pilot.py',
+                         'funnel-health', cwd='/', timeout=32)
+            if measurements is not None and output:
+                values = json.loads(output)
+                for key in ('tls_expiry_seconds', 'https_duration_seconds'):
+                    if type(values.get(key)) in (int, float) and 0 <= values[key] < 10**11:
+                        measurements[key] = values[key]
     return True
 
 
@@ -160,9 +165,13 @@ def checks(state, now, force=False):
     else:
         results['backup'] = True
     # An explicit opt-in survives a missing deployment or a deleted timer.
+    state.pop('public_probe', None)
     if PILOT.is_file():
+        metrics = {}
         for name in ('postgres', 'api', 'caddy'):
-            check('pilot_' + name, lambda: healthy(name, pilot=True))
+            check('pilot_' + name, lambda: healthy(name, pilot=True, measurements=metrics))
+        if results['pilot_caddy'] and metrics:
+            state['public_probe'] = metrics
         check('pilot_timers', lambda: pilot_timers(now))
         check('pilot_backup', lambda: pilot_backup(now))
         check('pilot_ops', lambda: pilot_ops(now))
