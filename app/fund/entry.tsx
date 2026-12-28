@@ -11,6 +11,7 @@ import { ModalHeader } from '../../src/components/ModalHeader';
 import { TextField } from '../../src/components/TextField';
 import type { FundEntryType, FundRow, FundSource } from '../../src/db/types';
 import { evalExpression } from '../../src/lib/calc';
+import { formatAmount } from '../../src/lib/currencies';
 import { FUND_SOURCES, parsePersonalShare } from '../../src/lib/fund';
 import {
   addFundEntry,
@@ -237,8 +238,14 @@ export default function FundEntryScreen() {
               </Pressable>
             ))}
           </View>
-        </View> : isReturn ? <Text style={{ color: colors.textMuted, fontSize: 14, lineHeight: 21 }}>{t('payment.returnHint')}</Text> : <FundPersonalShare
-          amount={amountValue} currency={fund?.currency ?? ''} value={personalAmount} onChange={setPersonalAmount}
+          {Platform.OS === 'web' && !entryId && fund && amountValue != null &&
+            <Text accessibilityLiveRegion="polite" style={{ color: colors.textMuted, fontSize: 14, lineHeight: 21 }}>
+              {t(source === 'me' ? 'guide.depositMine' : 'guide.depositOther', { amount: formatAmount(amountValue, fund.currency) })}
+            </Text>}
+        </View> : isReturn ? <Text style={{ color: colors.textMuted, fontSize: 14, lineHeight: 21 }}>
+          {t(Platform.OS === 'web' && !entryId ? 'guide.returnHint' : 'payment.returnHint')}
+        </Text> : <FundPersonalShare
+          amount={amountValue} currency={fund?.currency ?? ''} value={personalAmount} onChange={setPersonalAmount} editing={!!entryId}
           disabled={loading || saving || loadFailed} />}
 
         <TextField

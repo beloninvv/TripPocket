@@ -41,7 +41,7 @@ export function WalletStyles() {
       box-sizing:border-box;
       padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);
     }
-    .tp-page, .tp-entry, .tp-dock-wrap {
+    .tp-page, .tp-entry, .tp-dock-wrap, .tp-sheet {
       --paper:${c.background}; --ink:${c.text}; --surface:${c.surface};
       --sub:${c.textMuted}; --line:${c.border}; --wash:${c.surfaceAlt}; --accent:${c.primary};
       --soft:${c.primaryMuted}; --positive:${c.success}; --negative:${isDark ? '#ffa596' : '#b14339'};
@@ -90,6 +90,12 @@ export function WalletStyles() {
     .tp-content { width:100%; max-width:560px; margin:0 auto; padding:0 clamp(16px,5vw,24px) 36px }
     .tp-head { min-height:68px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:14px 0 9px; flex-wrap:wrap }
     .tp-head h1 { font-size:clamp(26px,8vw,32px); font-weight:680; letter-spacing:-.046em; line-height:1.16 }
+    .tp-page button.tp-how {
+      display:inline-flex; gap:6px; align-items:center; justify-content:center;
+      color:var(--accent); font-size:15px; font-weight:520; min-height:44px;
+    }
+    .tp-page .tp-content > button.tp-how { display:flex; margin:-7px 0 12px }
+    .tp-page :is(.fund-empty,.tp-trip-empty-copy) button.tp-how { margin:6px auto 0; display:flex }
     .tp-month { display:flex; align-items:center; color:var(--accent); margin-right:-7px; font-size:14px; font-weight:500 }
     .tp-month button { display:flex; align-items:center; justify-content:center; min-width:34px; min-height:40px }
     .tp-month button:nth-child(2)::first-letter { text-transform:uppercase }

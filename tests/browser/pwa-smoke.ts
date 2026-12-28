@@ -10,6 +10,7 @@
  * PWA_SIGNUP=1 exercises enrollment with a test challenge and in-memory mail.
  * PWA_HISTORY=1 imports a synthetic multi-year wallet and exercises its reports.
  * PWA_DAILY=1 checks calculator edits, local dates, swipe cancellation and the saved record.
+ * PWA_GUIDE=1 checks the offline examples and the local feedback composer, with fake share and clipboard.
  * PWA_AUTOUPDATE=1 checks fast delivery and a hands-free upgrade with a draft and a second tab.
  * Pair it with PWA_UPGRADE_FROM for a real previous release that supports auto-update.
  * PWA_CONFLICTS=1 checks device preferences and shared settings in two signed-in profiles.
@@ -35,6 +36,7 @@ import { withTenant } from '../../server/src/db/tenant';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
 import { checkDailyEntry } from './daily-entry';
+import { checkFirstUse } from './first-use';
 import { checkAutoUpdate, nextRelease, watchHourlyCheck } from './auto-update';
 import { checkLongHistory } from './long-history';
 import { checkSettingConflicts } from './settings-conflicts';
@@ -71,7 +73,11 @@ const signup = process.env.PWA_SIGNUP === '1';
 const history = process.env.PWA_HISTORY === '1';
 const conflicts = process.env.PWA_CONFLICTS === '1';
 const daily = process.env.PWA_DAILY === '1';
+const guide = process.env.PWA_GUIDE === '1';
 const autoUpdate = process.env.PWA_AUTOUPDATE === '1';
+assert.ok(!guide || (!daily && !history && !signup && !handoff && !conflicts && !autoUpdate && !upgradeFrom &&
+  !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
+  'Run first-use examples separately from the other browser scenarios');
 assert.ok(!autoUpdate || (!daily && !history && !signup && !handoff && !conflicts &&
   !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
   'Run automatic update checks separately from the other browser scenarios');
@@ -526,8 +532,8 @@ async function main(): Promise<void> {
 
     const responsive = process.env.PWA_RESPONSIVE === '1';
     const options = {
-      isMobile: responsive || useWebKit || history || conflicts || daily,
-      hasTouch: responsive || useWebKit || history || conflicts || daily,
+      isMobile: responsive || useWebKit || history || conflicts || daily || guide,
+      hasTouch: responsive || useWebKit || history || conflicts || daily || guide,
       ...(daily ? { timezoneId: 'America/New_York' } : {}),
       viewport: { width: 390, height: 844 },
       locale: 'ru-RU',
@@ -643,6 +649,19 @@ async function main(): Promise<void> {
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
     if (handoff) return await checkDeviceTransfer(page, mailer, emailA);
+    if (guide) {
+      await waitForController(page);
+      const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
+      await checkFirstUse(page, ARTIFACTS);
+      await withTenant(runtime, owner, async client => {
+        for (const table of ['trips', 'funds', 'fund_entries', 'transactions']) {
+          const result = await client.query('SELECT count(*) AS n FROM ' + table + ' WHERE owner_id=$1', [owner]);
+          assert.equal(Number(result.rows[0].n), 0, 'demo must not write ' + table);
+        }
+      });
+      console.log('Offline guides, sharing, clipboard and absence of wallet writes verified.');
+      return;
+    }
     if (autoUpdate) {
       await waitForController(page);
       const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
@@ -660,7 +679,11 @@ async function main(): Promise<void> {
       await tab(page, 'Обзор').click();
       await page.locator('.report-details').click();
       await page.getByRole('group', { name: 'Доли расходов по категориям' }).getByRole('button', { name: /Еда, 100%/ }).waitFor();
-      console.log('Offline report opened after automatic upgrade:', update.current, '→', update.next);
+      await tab(page, 'Копилки').click();
+      await page.locator('.tp-funds .tp-how').click();
+      await page.locator('.tp-sheet .sheet-main').click();
+      await page.getByText('Деньги отложены', { exact: true }).waitFor();
+      console.log('Offline report and fund guide opened after automatic upgrade:', update.current, '→', update.next);
       return;
     }
     if (daily) {
@@ -843,9 +866,9 @@ async function main(): Promise<void> {
     await report.getByRole('button', { name: '30 дней' }).click();
     await page.screenshot({ path: path.join(ARTIFACTS, '07-overview.png') });
     await tab(page, 'Поездки').click();
-    await page.getByText('Поездок нет — создай первую', { exact: true }).waitFor({ timeout: 30_000 });
+    await page.getByText('Во сколько обойдётся поездка?', { exact: true }).waitFor({ timeout: 30_000 });
     await tab(page, 'Копилки').click();
-    await page.getByText('Копилок нет — создай первую', { exact: true }).waitFor({ timeout: 30_000 });
+    await page.getByText('На что хотите накопить?', { exact: true }).waitFor({ timeout: 30_000 });
 
     console.log('2b-extra. creating and editing a trip and a savings fund');
     await tab(page, 'Поездки').click();
@@ -855,6 +878,8 @@ async function main(): Promise<void> {
     await page.screenshot({ path: path.join(ARTIFACTS, 'trip-form.png'), animations: 'disabled' });
     await page.getByText('Создать', { exact: true }).filter({ visible: true }).click();
     await page.getByText('Browser trip', { exact: true }).waitFor();
+    await page.locator('.tp-trips .tp-how').waitFor();
+    await page.locator('.tp-trip-intro').filter({ hasText: /Отмечайте каждую покупку отдельно/ }).waitFor();
     await tab(page, 'Добавить').click();
     const link = form.getByRole('switch', { name: /Добавить в поездку.*Browser trip/ });
     await link.waitFor();
@@ -874,6 +899,7 @@ async function main(): Promise<void> {
     await journal.locator('.journal-record').filter({ hasText: /✈.*Trip entry/ }).waitFor();
     await tab(page, 'Поездки').click();
     await page.locator('.tp-trip-numbers').getByText('85 ₽').waitFor();
+    assert.equal(await page.locator('.tp-trip-intro').count(), 0, 'hide the hint after recording the first trip expense');
     await page.screenshot({ path: path.join(ARTIFACTS, 'postcard.png') });
     await page.getByRole('button', { name: 'Обзор поездки' }).click();
     await report.locator('.report-amount').filter({ hasText: '85 ₽' }).waitFor();
@@ -912,7 +938,7 @@ async function main(): Promise<void> {
     await page.getByRole('button', { name: 'Изменить: Updated trip', exact: true }).click();
     await page.getByRole('button', { name: 'Удалить', exact: true }).filter({ visible: true }).click();
     await tab(page, 'Поездки').click();
-    await page.getByText('Поездок нет — создай первую', { exact: true }).waitFor();
+    await page.getByText('Во сколько обойдётся поездка?', { exact: true }).waitFor();
 
     await tab(page, 'Копилки').click();
     await page.getByRole('alert').waitFor({ state: 'hidden' });
@@ -923,15 +949,24 @@ async function main(): Promise<void> {
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-form.png'), animations: 'disabled' });
     await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
     await page.getByText('Свадьба', { exact: true }).waitFor();
+    await page.locator('.tp-funds .tp-how').waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-card.png') });
     await page.getByText('Свадьба', { exact: true }).click();
     await page.getByText('Отложить', { exact: true }).click();
     await page.locator('input[placeholder="0"]:visible').fill('500');
     await page.getByPlaceholder('Например, с зарплаты').fill('С зарплаты');
+    await page.getByText('Мои родители', { exact: true }).click();
+    await page.getByText('В копилку поступит 500 ₽. Ваши накопления и доход не изменятся.').waitFor();
+    await page.getByText('Мои', { exact: true }).click();
+    await page.getByText('Остаток и ваши накопления вырастут на 500 ₽. Расходов не будет.').waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-entry.png'), animations: 'disabled' });
     await page.getByText('Сохранить', { exact: true }).filter({ visible: true }).click();
     await page.locator('.fd-entry-list').getByText('С зарплаты', { exact: true }).waitFor();
     const detail = page.locator('.fund-detail');
+    await detail.locator('.tp-how').click();
+    await page.locator('.tp-sheet .sheet-main').click();
+    await page.locator('.tp-sheet-close').click();
+    await detail.locator('.fd-balance').filter({ hasText: '500 ₽' }).waitFor();
     await detail.locator('.fd-actions').getByText('Потратить').click();
     await page.locator('input[placeholder="0"]:visible').fill('120');
     const share = page.getByRole('textbox', { name: 'Моя часть · RUB', exact: true });
@@ -940,6 +975,7 @@ async function main(): Promise<void> {
     await share.fill('121');
     await page.getByText('Укажите сумму от 0 до полной стоимости покупки.').waitFor();
     await share.fill('40');
+    await page.getByText('Из копилки спишется 120 ₽. В ваши расходы попадёт 40 ₽.').waitFor();
     await saveFund.click();
     await detail.locator('.fd-balance').filter({ hasText: '380 ₽' }).waitFor();
     await detail.locator('.fd-entry').filter({ hasText: 'Моя часть: 40 ₽' }).waitFor();
@@ -958,9 +994,13 @@ async function main(): Promise<void> {
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-journal.png'), animations: 'disabled' });
     await fundPurchase.click();
     await share.waitFor();
+    await page.getByText('Вся покупка из копилки — 120 ₽. В личных расходах — 40 ₽.').waitFor();
     await page.getByRole('button', { name: 'Всё я', exact: true }).click();
+    await page.getByText('Вся покупка из копилки — 120 ₽. В личных расходах — 120 ₽.').waitFor();
     await saveFund.click();
     await fundPurchase.filter({ hasText: 'Моя часть: 120 ₽' }).waitFor();
+    await tab(page, 'Копилки').click();
+    await page.locator('.tp-funds .fund-card').filter({ hasText: 'Свадьба' }).getByText('380 ₽', { exact: true }).waitFor();
     await tab(page, 'Обзор').click();
     await total.filter({ hasText: '250 ₽' }).waitFor();
     await report.locator('.report-item').filter({ hasText: 'Свадьба' }).first().waitFor();
@@ -969,6 +1009,7 @@ async function main(): Promise<void> {
     await source.selectOption({ label: 'Свадьба · RUB' });
     await page.locator('.entry-amount input').fill('60');
     await page.getByRole('button', { name: 'Не я', exact: true }).click();
+    await page.getByText('Из копилки спишется 60 ₽. Ваши расходы не изменятся.').waitFor();
     await page.getByPlaceholder('На что потратил?').fill('Other payment');
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-from-add.png'), animations: 'disabled' });
     await page.locator('.entry-save').click();
@@ -982,7 +1023,7 @@ async function main(): Promise<void> {
     await detail.locator('.fd-balance').filter({ hasText: '320 ₽' }).waitFor();
     await detail.locator('.fd-options summary').click();
     await detail.getByRole('button', { name: 'Вернуть себе', exact: true }).click();
-    await page.getByText('Возврат своих денег из копилки.', { exact: false }).waitFor();
+    await page.getByText('Остаток и ваши накопления уменьшатся на сумму возврата. Доходы и расходы не изменятся.').waitFor();
     await page.locator('input[placeholder="0"]:visible').fill('50');
     await saveFund.click();
     await detail.locator('.fd-balance').filter({ hasText: '270 ₽' }).waitFor();

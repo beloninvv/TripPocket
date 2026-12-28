@@ -5,6 +5,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { AccountSection } from '../../src/components/AccountSection';
+import { WebFeedback } from '../../src/components/WebFeedback';
 import { useUpdateHold } from '../../src/components/WebPilotStatus';
 import { BackupPreview } from '../../src/components/BackupPreview';
 import type { BackupReview } from '../../src/services/backupReview';
@@ -43,6 +44,7 @@ export default function SettingsScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [preview, setPreview] = useState<BackupReview | null>(null);
+  const [feedback, setFeedback] = useState(false);
   useUpdateHold(!!busy || !!preview);
   const choice = useRef<((approved: boolean) => void) | null>(null);
   const focus = useRef(0);
@@ -171,6 +173,11 @@ export default function SettingsScreen() {
       <ScrollView contentContainerStyle={styles.body}>
         {/* Аккаунт и синхронизация (только web PWA) */}
         <AccountSection />
+        {Platform.OS === 'web' && <View style={styles.group}>
+          <ActionRow icon="chatbubble-ellipses-outline" label={t('feedback.title')}
+            onPress={() => setFeedback(true)} last />
+        </View>}
+        {feedback && <WebFeedback onClose={() => setFeedback(false)} />}
 
         {/* Язык */}
         <View style={styles.section}>
@@ -316,6 +323,8 @@ function ActionRow({
   return (
     <Pressable
       onPress={onPress}
+      accessibilityRole={Platform.OS === 'web' ? 'button' : undefined}
+      accessibilityLabel={Platform.OS === 'web' && !subtitle ? label : undefined}
       disabled={loading}
       style={[styles.actionRow, !last && styles.actionRowBorder]}
     >

@@ -139,6 +139,21 @@ export async function checkAutoUpdate(page: Page, start: string, version: { curr
   await page.context().setOffline(false);
   await reconnected;
   await verify([18.75, 19, 20]);
+  // A real historical build may predate feedback. For the synthetic upgrade,
+  // check a draft in the new UI even after the software keyboard has closed.
+  if (!process.env.PWA_UPGRADE_FROM) {
+    await settings();
+    await page.getByRole('button', { name: 'Оставить отзыв', exact: true }).click();
+    const feedback = page.locator('.tp-sheet textarea');
+    await feedback.fill('Unsaved feedback');
+    await feedback.blur();
+    await page.waitForTimeout(13500);
+    assert.equal(await waiting(), true, 'worker activated over feedback');
+    assert.equal(await feedback.inputValue(), 'Unsaved feedback');
+    await page.locator('.tp-sheet-close').click();
+    await tab('Добавить');
+    console.log('Auto: protected the feedback draft even after blur');
+  }
   const passive = await page.context().newPage();
   await passive.addInitScript(() => {
     navigator.serviceWorker.addEventListener('message', event => {

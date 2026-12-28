@@ -8,6 +8,7 @@ import { formatAmount } from '../lib/currencies';
 import { personalShare } from '../lib/fund';
 import { formatDayLabel, startOfDay } from '../lib/date';
 import type { FundStats } from '../services/analytics';
+import { HowItWorks } from './HowItWorks';
 
 export function WebFundDetail({ fund, entries, stats, loading, changing, onToggleArchive }: {
   fund: FundRow | null;
@@ -47,6 +48,7 @@ export function WebFundDetail({ fund, entries, stats, loading, changing, onToggl
         <button type="button" className="fd-back" aria-label={t('funds.title')} onClick={() => router.back()}>
           <Ionicons name="chevron-back" size={21} color="currentColor" />{t('funds.title')}
         </button>
+        <HowItWorks topic="fund" />
       </nav>
       {!fund || !stats ? <div className="fd-empty" role="status">{t(loading ? 'common.loading' : 'common.empty')}</div> : <>
         <header className="fd-title-row">
@@ -271,7 +273,7 @@ function BalanceHistory({ entries, currency, createdAt }: {
 }
 
 const styles = `
-.fund-detail .fd-nav { min-height:43px; display:flex; align-items:center; padding-top:5px }
+.fund-detail .fd-nav { min-height:43px; display:flex; align-items:center; justify-content:space-between; gap:4px; flex-wrap:wrap; padding-top:5px }
 .fund-detail .fd-back { color:var(--accent); display:flex; align-items:center; gap:3px; font-size:15px; min-height:40px; margin-left:-5px }
 .fund-detail .fd-title-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:4px 0 17px }
 .fund-detail .fd-title { font-size:clamp(28px,8vw,34px); font-weight:690; letter-spacing:-.054em; line-height:1.16; overflow-wrap:anywhere; min-width:0 }

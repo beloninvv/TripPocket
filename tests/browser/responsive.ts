@@ -51,7 +51,7 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
       });
       if (['login', 'entry', 'en-locked'].includes(screen)) await assertViewportTheme(page, colorScheme);
       const issues = await lastAction.evaluate((action, { width, height, top, bottom, side }) => {
-        let root = action.closest<HTMLElement>('.tp-page,.tp-entry,.tp-edit-entry,.tp-trip-form,main');
+        let root = action.closest<HTMLElement>('.tp-page,.tp-entry,.tp-edit-entry,.tp-trip-form,.tp-sheet-body,main');
         if (!root) {
           root = action.parentElement!;
           while (root.parentElement && !/scroll|auto/.test(getComputedStyle(root).overflowY)) root = root.parentElement;
@@ -71,7 +71,7 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
         }
         // The month selector intentionally overhangs its row inside the padded card.
         const targets = 'button,[role=button],h1,h2,.journal-meta,.report-line:not(.report-range),.report-caption,.report-ring,' +
-          '.entry-amount input,.edit-entry-amount input,.trip-form-budget input';
+          '.entry-amount input,.edit-entry-amount input,.trip-form-budget input,.example-pair b,.example-trip-copy strong';
         for (const item of new Set([root, scroller, ...root.querySelectorAll<HTMLElement>(targets)])) {
           if (!item.clientWidth || item.scrollWidth <= item.clientWidth + 2) continue;
           problems.push((item.className || item.tagName) + ' overflows by ' + (item.scrollWidth - item.clientWidth));
@@ -149,6 +149,13 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await entry.locator('.entry-date-done').tap();
   await entry.locator('.tp-profile').tap();
   await check('settings', visible('Категории'));
+  await button('Оставить отзыв').tap();
+  const sheet = page.locator('.tp-sheet');
+  const message = sheet.locator('textarea');
+  await message.fill('Можно добавить ещё один пример?');
+  await check('feedback', button('Скопировать'));
+  await keyboard('feedback', message, button('Скопировать'));
+  await sheet.locator('.tp-sheet-close').tap();
   await page.getByTestId('metrics-details').tap();
   await check('metrics', page.getByTestId('metrics-privacy'));
   await page.getByTestId('metrics-details').tap();
@@ -216,6 +223,10 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await page.locator('.report-heading button').tap();
   await tab('Поездки');
   await check('trips-empty', button('Новая поездка'));
+  await page.locator('.tp-trips .tp-how').tap();
+  await sheet.getByRole('switch').tap();
+  await check('guide-trip', sheet.locator('.sheet-main'));
+  await sheet.locator('.sheet-main').tap();
   await button('Новая поездка').tap();
   await page.getByPlaceholder('Например, Аргентина 2026').fill('Острова Средиземноморья');
   await page.locator('.trip-form-budget input').fill('1234567,89');
@@ -230,6 +241,12 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await check('trip-report', page.locator('.report-mode select'));
   await tab('Копилки');
   await check('funds-empty', button('Новая копилка'));
+  await page.locator('.tp-funds .tp-how').tap();
+  await sheet.locator('.sheet-main').tap();
+  await sheet.locator('.sheet-main').tap();
+  await sheet.locator('.example-share button').last().tap();
+  await check('guide-fund', sheet.locator('.sheet-main'));
+  await sheet.locator('.tp-sheet-close').tap();
   await button('Новая копилка').tap();
   await page.getByPlaceholder('Например, Свадьба').fill('Путешествие вокруг света');
   await check('fund-form', button('Сохранить'));

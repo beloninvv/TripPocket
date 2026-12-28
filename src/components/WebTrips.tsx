@@ -11,6 +11,7 @@ import { computeTripStats } from '../services/analytics';
 import type { TransactionWithCategory } from '../repositories/transactionsRepo';
 import { assertWriteIdentity, captureWriteIdentity } from '../services/accountGuard';
 import { notify } from './feedback';
+import { HowItWorks } from './HowItWorks';
 import { TripArtwork } from './TripArtwork';
 import { tripStyles } from './tripStyles';
 
@@ -79,18 +80,19 @@ export function WebTrips({ trips, active, loading, onToggle }: Props) {
             <ProfileButton />
           </div>
         </header>
-        <p className="tp-trip-intro">{t('trips.designSubtitle')}</p>
+        {!!trips.length && <HowItWorks topic="trip" />}
         {loading && !trips.length ? <p className="tp-trip-loading" role="status">{t('common.loading')}</p> :
           !trips.length ? (
             <div className="tp-trip-empty">
               <div className="tp-trip-empty-art"><TripArtwork seed="trippocket-first-journey" /></div>
               <div className="tp-trip-empty-copy">
                 <span className="tp-trip-empty-mark" aria-hidden="true"><Ionicons color="currentColor" name="airplane-outline" size={23} /></span>
-                <h2>{t('trips.empty')}</h2>
-                <p>{t('trips.emptyNote')}</p>
+                <h2>{t('guide.tripEmpty')}</h2>
+                <p>{t('guide.tripEmptyHint')}</p>
                 <button className="tp-trip-primary" aria-label={t('trips.new')} onClick={() => router.push('/trip/new')}>
                   {t('trips.new')}<Ionicons color="currentColor" name="arrow-forward" size={17} />
                 </button>
+                <HowItWorks topic="trip" />
               </div>
             </div>
           ) : (
@@ -137,6 +139,8 @@ export function WebTrips({ trips, active, loading, onToggle }: Props) {
                       {stats.hasUnconverted && !transactionsLoading && <p className="tp-trip-rate-warning">
                         <Ionicons color="currentColor" name="information-circle-outline" size={16} />{t('analytics.ratesMissing')}
                       </p>}
+                      {selected && !transactionsLoading && !stats.count &&
+                        <p className="tp-trip-intro">{t('guide.firstMeal')}</p>}
                       <div className="tp-trip-actions">
                         <button className={`tp-trip-select${selected ? ' is-selected' : ''}`} disabled={busy}
                           aria-pressed={selected} onClick={() => void toggle(trip.id)}>

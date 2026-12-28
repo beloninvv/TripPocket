@@ -8,6 +8,7 @@ import type { FundEntryRow, FundRow } from '../db/types';
 import { formatAmount } from '../lib/currencies';
 import { computeFundStats } from '../services/analytics';
 import { useTheme } from '../theme/ThemeProvider';
+import { HowItWorks } from './HowItWorks';
 
 export function WebFunds({ funds, entries, loading }: {
   funds: FundRow[];
@@ -58,6 +59,7 @@ export function WebFunds({ funds, entries, loading }: {
             <ProfileButton />
           </div>
         </header>
+        {!!funds.length && <HowItWorks topic="fund" />}
         {archiveCount > 0 && <div className="fund-switch" role="group" aria-label={t('funds.title')}>
           <button type="button" aria-pressed={!archived} onClick={() => setShowArchive(false)}>{t('funds.active')}</button>
           <button type="button" aria-pressed={archived} onClick={() => setShowArchive(true)}>
@@ -67,7 +69,7 @@ export function WebFunds({ funds, entries, loading }: {
         {loading && !funds.length ? <div className="fund-loading" role="status">{t('common.loading')}</div> :
           items.length ? (
             <>
-              <p className="fund-intro">{t(archived ? 'funds.archiveHint' : 'funds.intro')}</p>
+              {archived && <p className="fund-intro">{t('funds.archiveHint')}</p>}
               <div className="fund-list">
                 {items.map(({ fund, stats }, index) => {
                   const tone = tones[index % tones.length];
@@ -122,11 +124,12 @@ export function WebFunds({ funds, entries, loading }: {
           ) : archiveCount ? <p className="fund-intro">{t('funds.noActive')}</p> : (
             <div className="fund-empty">
               <FundGarden />
-              <h2>{t('funds.empty')}</h2>
-              <p>{t('funds.emptyHint')}</p>
+              <h2>{t('guide.fundEmpty')}</h2>
+              <p>{t('guide.fundEmptyHint')}</p>
               <button type="button" className="fund-empty-create" aria-label={t('funds.new')} onClick={create}>
                 <Ionicons name="add" size={20} color={colors.onPrimary} />{t('funds.new')}
               </button>
+              <HowItWorks topic="fund" />
             </div>
           )}
       </div>

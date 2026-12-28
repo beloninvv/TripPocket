@@ -118,9 +118,9 @@ export default function EditFundScreen() {
       {unavailable ? <Text style={{ color: colors.textMuted, padding: spacing.lg }}>
         {t(loading ? 'common.loading' : 'funds.unavailable')}
       </Text> : <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        {Platform.OS === 'web' && <View style={styles.intro}>
+        {Platform.OS === 'web' && !id && <View style={styles.intro}>
           <View style={styles.introIcon}><Ionicons name="leaf-outline" size={27} color={colors.primary} /></View>
-          <Text style={styles.introText}>{t('funds.emptyHint')}</Text>
+          <Text style={styles.introText}>{t('guide.fundForm')}</Text>
         </View>}
         <TextField
           label={t('funds.name')}
@@ -130,7 +130,7 @@ export default function EditFundScreen() {
           autoFocus={!id}
         />
         <TextField
-          label={t('funds.budget')}
+          label={t(Platform.OS === 'web' ? 'guide.fullGoal' : 'funds.budget')}
           placeholder="2000000"
           value={budget}
           onChangeText={setBudget}
@@ -138,7 +138,7 @@ export default function EditFundScreen() {
           keyboardType="decimal-pad"
         />
         <TextField
-          label={t('funds.goal')}
+          label={t(Platform.OS === 'web' ? 'guide.personalGoal' : 'funds.goal')}
           placeholder="1500000"
           value={goal}
           onChangeText={setGoal}
