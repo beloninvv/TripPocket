@@ -8,6 +8,7 @@ import { CurrencyPicker } from './CurrencyPicker';
 import { DateField } from './DateField';
 import { TextField } from './TextField';
 import { TripArtwork } from './TripArtwork';
+import { optionalAmount } from '../lib/calc';
 import { Colors, fontSize, spacing } from '../theme';
 import { useTheme } from '../theme/ThemeProvider';
 
@@ -38,9 +39,13 @@ export function TripForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
   );
   const [startDate, setStartDate] = useState<number | null>(initial.startDate);
   const [endDate, setEndDate] = useState<number | null>(initial.endDate);
+  const [startValid, setStartValid] = useState(true);
+  const [endValid, setEndValid] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const canSave = name.trim().length > 0 && !saving;
+  const parsedBudget = optionalAmount(budget, parseAmount);
+  const budgetError = parsedBudget.invalid ? t('common.optionalAmountError') : undefined;
+  const canSave = name.trim().length > 0 && !parsedBudget.invalid && startValid && endValid && !saving;
 
   async function submit() {
     if (!canSave) return;
@@ -49,7 +54,7 @@ export function TripForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
       await onSubmit({
         name,
         baseCurrency,
-        budget: parseAmount(budget),
+        budget: parsedBudget.value,
         startDate,
         endDate,
       });
@@ -75,7 +80,7 @@ export function TripForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
             <TextField label={t('trips.name')} placeholder={t('trips.namePlaceholder')}
               value={name} onChangeText={setName} autoFocus={initial.name.length === 0} />
             <div className="trip-form-budget" style={{ '--digits': Math.max(1, budget.length) } as React.CSSProperties}>
-              <TextField label={t('trips.budget')} placeholder="0"
+              <TextField label={t('trips.budget')} placeholder="0" error={budgetError}
                 value={budget} onChangeText={setBudget} keyboardType="decimal-pad" />
               <span>{baseCurrency}</span>
             </div>
@@ -84,8 +89,10 @@ export function TripForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
               <CurrencyPicker value={baseCurrency} onChange={setBaseCurrency} />
             </div>
             <div className="trip-form-dates">
-              <DateField label={t('trips.startDate')} value={startDate} onChange={setStartDate} locale={i18n.language} />
-              <DateField label={t('trips.endDate')} value={endDate} onChange={setEndDate} locale={i18n.language} />
+              <DateField label={t('trips.startDate')} value={startDate} onChange={setStartDate}
+                onValidityChange={setStartValid} locale={i18n.language} />
+              <DateField label={t('trips.endDate')} value={endDate} onChange={setEndDate}
+                onValidityChange={setEndValid} locale={i18n.language} />
             </div>
           </div>
         </div>
@@ -114,6 +121,7 @@ export function TripForm({ initial, submitLabel, onSubmit, onDelete }: Props) {
 
       <TextField
         label={t('trips.budget')}
+        error={budgetError}
         placeholder="0"
         value={budget}
         onChangeText={setBudget}

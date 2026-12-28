@@ -48,6 +48,7 @@ export default function EditTransactionScreen() {
   const [tripId, setTripId] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [spentAt, setSpentAt] = useState<number>(Date.now());
+  const [dateValid, setDateValid] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -88,10 +89,11 @@ export default function EditTransactionScreen() {
 
   const computed = evalExpression(amount);
   const amountValue = computed != null && computed > 0 ? computed : null;
-  const canSave = !!id && amountValue != null && !!categoryId && !saving;
+  const amountError = amount.trim() && amountValue == null ? t('add.invalidAmount') : undefined;
+  const canSave = !!id && amountValue != null && !!categoryId && dateValid && !saving;
 
   async function onSave() {
-    if (!id || amountValue == null || !categoryId) return;
+    if (!canSave || !id || amountValue == null || !categoryId) return;
     const identity = captureWriteIdentity();
     setSaving(true);
     try {
@@ -167,7 +169,7 @@ export default function EditTransactionScreen() {
             <div className="edit-entry-scroll">
               <div className="edit-entry-content">
                 <div className="edit-entry-amount" style={{ '--digits': Math.max(1, amount.length) } as React.CSSProperties}>
-                  <TextField label={t('common.amount')} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+                  <TextField label={t('common.amount')} value={amount} onChangeText={setAmount} error={amountError} keyboardType="decimal-pad" />
                   <span>{currency}</span>
                 </div>
                 <div className="edit-entry-field">
@@ -197,7 +199,7 @@ export default function EditTransactionScreen() {
                 <div className="edit-entry-details">
                   <TextField label={t('common.note')} value={note} onChangeText={setNote} />
                   <DateField label={t('common.dateTime')} mode="datetime" clearable={false} value={spentAt}
-                    onChange={(value) => value != null && setSpentAt(value)} locale={i18n.language} />
+                    onChange={(value) => value != null && setSpentAt(value)} onValidityChange={setDateValid} locale={i18n.language} />
                 </div>
               </div>
             </div>
@@ -223,6 +225,7 @@ export default function EditTransactionScreen() {
           <TextField
             label={t('common.amount')}
             value={amount}
+            error={amountError}
             onChangeText={setAmount}
             keyboardType="decimal-pad"
           />

@@ -10,6 +10,8 @@ type Props = {
   label: string;
   value: number | null; // ts или null
   onChange: (value: number | null) => void;
+  /** Web only. A partially typed date must not submit the previous value. */
+  onValidityChange?: (valid: boolean) => void;
   locale?: string;
   mode?: 'date' | 'datetime';
   /** Разрешать сброс значения. По умолчанию да. */

@@ -8,7 +8,7 @@ import { Button } from '../../src/components/Button';
 import { DateField } from '../../src/components/DateField';
 import { ModalHeader } from '../../src/components/ModalHeader';
 import { TextField } from '../../src/components/TextField';
-import { evalExpression } from '../../src/lib/calc';
+import { optionalAmount } from '../../src/lib/calc';
 import { useFund } from '../../src/hooks/data';
 import { createFund, deleteEmptyFund, deleteFund, FundUnavailableError, updateFund } from '../../src/repositories/fundsRepo';
 import { confirmAction, notify } from '../../src/components/feedback';
@@ -32,6 +32,7 @@ export default function EditFundScreen() {
   const [budget, setBudget] = useState('');
   const [goal, setGoal] = useState('');
   const [targetDate, setTargetDate] = useState<number | null>(null);
+  const [dateValid, setDateValid] = useState(true);
   const [saving, setSaving] = useState(false);
   const { fund, entries, loading, reload } = useFund(id);
   const initialized = useRef<string | null>(null);
@@ -47,7 +48,10 @@ export default function EditFundScreen() {
   }, [id, fund]);
 
   const unavailable = !!id && (!fund || fund.id !== id || !!fund.is_archived);
-  const canSave = !unavailable && name.trim().length > 0 && !saving;
+  const parsedBudget = optionalAmount(budget);
+  const parsedGoal = optionalAmount(goal);
+  const canSave = !unavailable && dateValid && !parsedBudget.invalid && !parsedGoal.invalid
+    && name.trim().length > 0 && !saving;
   const canDelete = !!id && !unavailable && (Platform.OS !== 'web' || !entries.length);
 
   async function reportError(error: unknown) {
@@ -65,8 +69,8 @@ export default function EditFundScreen() {
     try {
       const values = {
         name,
-        budget: positive(budget),
-        goal: positive(goal),
+        budget: parsedBudget.value,
+        goal: parsedGoal.value,
         targetDate,
       };
       assertWriteIdentity(identity);
@@ -130,6 +134,7 @@ export default function EditFundScreen() {
           placeholder="2000000"
           value={budget}
           onChangeText={setBudget}
+          error={parsedBudget.invalid ? t('common.optionalAmountError') : undefined}
           keyboardType="decimal-pad"
         />
         <TextField
@@ -137,11 +142,13 @@ export default function EditFundScreen() {
           placeholder="1500000"
           value={goal}
           onChangeText={setGoal}
+          error={parsedGoal.invalid ? t('common.optionalAmountError') : undefined}
           keyboardType="decimal-pad"
         />
         <DateField
           label={t('funds.targetDate')}
           value={targetDate}
+          onValidityChange={setDateValid}
           onChange={setTargetDate}
           locale={i18n.language}
         />
@@ -157,11 +164,6 @@ export default function EditFundScreen() {
       </ScrollView>}
     </View>
   );
-}
-
-function positive(raw: string): number | null {
-  const n = evalExpression(raw);
-  return n != null && n > 0 ? n : null;
 }
 
 const makeStyles = (colors: Colors) => StyleSheet.create({

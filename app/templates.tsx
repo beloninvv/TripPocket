@@ -12,7 +12,7 @@ import { TextField } from '../src/components/TextField';
 import { ToolCurrency, ToolEmpty, ToolField, ToolIcon, WebToolPage } from '../src/components/WebToolsUI';
 import { confirmAction, notify } from '../src/components/feedback';
 import { useCategories, useTemplates } from '../src/hooks/data';
-import { evalExpression } from '../src/lib/calc';
+import { optionalAmount } from '../src/lib/calc';
 import { categoryLabel } from '../src/lib/category';
 import { formatAmount } from '../src/lib/currencies';
 import { addTemplate, deleteTemplate } from '../src/repositories/templatesRepo';
@@ -38,17 +38,17 @@ export default function TemplatesScreen() {
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [note, setNote] = useState('');
 
-  const canAdd = name.trim().length > 0 && !!categoryId;
+  const parsedAmount = optionalAmount(amount);
+  const canAdd = name.trim().length > 0 && !!categoryId && !parsedAmount.invalid;
 
   async function onAdd() {
     if (!canAdd || !categoryId) return;
-    const amt = evalExpression(amount);
     const identity = captureWriteIdentity();
     try {
       assertWriteIdentity(identity);
       await addTemplate({
         name,
-        amount: amt != null && amt > 0 ? amt : null,
+        amount: parsedAmount.value,
         currency: currency || null,
         categoryId,
         note: note.trim() || null,
@@ -100,7 +100,8 @@ export default function TemplatesScreen() {
         <ToolField label={t('templates.name')} placeholder={t('templates.namePlaceholder')}
           value={name} onChange={setName} />
         <ToolField label={`${t('common.amount')} (${t('templates.optional')})`} placeholder="0"
-          value={amount} onChange={setAmount} numeric />
+          value={amount} onChange={setAmount} numeric
+          error={parsedAmount.invalid ? t('common.optionalAmountError') : undefined} />
         <ToolCurrency label={t('common.currency')} value={currency} onChange={setCurrency} />
         <div className="tools-field-group" role="group" aria-label={t('common.category')}>
           <span className="tools-label">{t('common.category')}</span>
@@ -154,6 +155,7 @@ export default function TemplatesScreen() {
               placeholder="0"
               value={amount}
               onChangeText={setAmount}
+              error={parsedAmount.invalid ? t('common.optionalAmountError') : undefined}
               keyboardType="numbers-and-punctuation"
             />
             <View style={styles.field}>

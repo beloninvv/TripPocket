@@ -42,7 +42,13 @@ export function formatMonth(ts: number, locale: string): string {
 
 /** Количество календарных дней в диапазоне (включительно), минимум 1. */
 export function dayCount(fromTs: number, toTs: number): number {
-  const days = Math.floor((startOfDay(toTs) - startOfDay(fromTs)) / 86400000) + 1;
+  // Compare calendar labels without counting the hours between local midnights.
+  // On the spring daylight-saving transition a full day may last only 23 hours.
+  const ordinal = (ts: number) => {
+    const date = new Date(ts);
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+  };
+  const days = ordinal(toTs) - ordinal(fromTs) + 1;
   return Math.max(1, days);
 }
 

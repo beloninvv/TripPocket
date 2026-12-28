@@ -340,6 +340,7 @@ export default function AddTransactionScreen() {
           setType(next);
         }}
         amount={amount}
+        invalidAmount={amount.trim().length > 0 && amountValue == null}
         onAmount={setAmount}
         currency={paymentFund?.currency ?? currency}
         onCurrency={pickCurrency}

@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { SphereRow, TransactionType } from '../db/types';
@@ -89,6 +90,17 @@ export function WebJournal(p: Props) {
     return result;
   }, [days, limit]);
   const hasMore = limit < p.transactions.length;
+
+  // Tabs stay mounted. Preserve the reader's place, but never carry an
+  // exposed destructive action across navigation or a background resume.
+  useFocusEffect(useCallback(() => {
+    const hideAction = () => { if (document.hidden) setRevealedId(null); };
+    document.addEventListener('visibilitychange', hideAction);
+    return () => {
+      document.removeEventListener('visibilitychange', hideAction);
+      setRevealedId(null);
+    };
+  }, []));
 
   useEffect(() => {
     setLimit(PAGE_SIZE);

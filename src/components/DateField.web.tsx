@@ -1,6 +1,8 @@
+import { useId, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
+import { earliestLocalDateInput, localDateInput, parseLocalDateInput } from '../lib/localDateInput';
 import { fontSize, spacing } from '../theme';
 import { useTheme } from '../theme/ThemeProvider';
 
@@ -8,23 +10,29 @@ type Props = {
   label: string;
   value: number | null;
   onChange: (value: number | null) => void;
+  onValidityChange?: (valid: boolean) => void;
   locale?: string;
   mode?: 'date' | 'datetime';
   clearable?: boolean;
   nullLabel?: string;
 };
 
-function inputValue(timestamp: number, withTime: boolean) {
-  const date = new Date(timestamp);
-  const pad = (value: number) => String(value).padStart(2, '0');
-  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  return withTime ? `${day}T${pad(date.getHours())}:${pad(date.getMinutes())}` : day;
-}
-
 /** Use the browser's accessible, local-time date control on web. */
-export function DateField({ label, value, onChange, locale = 'ru', mode = 'date', clearable = true, nullLabel }: Props) {
+export function DateField({ label, value, onChange, onValidityChange, locale = 'ru', mode = 'date', clearable = true, nullLabel }: Props) {
   const { colors, isDark } = useTheme();
   const { t } = useTranslation();
+  const errorId = useId();
+  const [invalidDraft, setInvalidDraft] = useState<{ text: string; tooEarly: boolean } | null>(null);
+  const withTime = mode === 'datetime';
+  const first = earliestLocalDateInput(withTime);
+  const invalid = invalidDraft !== null;
+
+  function accept(next: number | null) {
+    setInvalidDraft(null);
+    onValidityChange?.(true);
+    onChange(next);
+  }
+
   return (
     <View style={{ gap: spacing.sm, minWidth: 0 }}>
       <style>{`.tp-date-input:focus-visible { outline:2px solid ${colors.primary}; outline-offset:2px } .tp-date-input::-webkit-date-and-time-value { text-align:left }`}</style>
@@ -33,16 +41,19 @@ export function DateField({ label, value, onChange, locale = 'ru', mode = 'date'
         className="tp-date-input"
         aria-label={label}
         lang={locale}
-        type={mode === 'datetime' ? 'datetime-local' : 'date'}
-        value={value == null ? '' : inputValue(value, mode === 'datetime')}
+        type={withTime ? 'datetime-local' : 'date'}
+        min={first}
+        required={!clearable}
+        aria-invalid={invalid}
+        aria-describedby={invalid ? errorId : undefined}
+        value={invalidDraft?.text ?? (value == null ? '' : localDateInput(value, withTime))}
         onChange={(event) => {
-          const next = event.target.value;
-          if (!next) {
-            if (clearable) onChange(null);
-            return;
-          }
-          const timestamp = new Date(mode === 'datetime' ? next : `${next}T00:00:00`).getTime();
-          if (Number.isFinite(timestamp)) onChange(timestamp);
+          const { value: next, validity } = event.currentTarget;
+          if (!next && clearable && !validity.badInput) return accept(null);
+          const timestamp = parseLocalDateInput(next, withTime);
+          if (validity.valid && timestamp != null) return accept(timestamp);
+          setInvalidDraft({ text: next, tooEarly: validity.rangeUnderflow });
+          onValidityChange?.(false);
         }}
         style={{
           boxSizing: 'border-box', width: '100%', minWidth: 0, height: 50,
@@ -52,8 +63,12 @@ export function DateField({ label, value, onChange, locale = 'ru', mode = 'date'
           colorScheme: isDark ? 'dark' : 'light',
         }}
       />
-      {value != null && clearable ? (
-        <button type="button" onClick={() => onChange(null)} style={{ color: colors.primary, alignSelf: 'flex-start', border: 0, background: 'none', padding: '3px 0', cursor: 'pointer', fontFamily: 'inherit', fontSize: fontSize.sm }}>
+      {invalidDraft && <span id={errorId} role="alert" style={{ color: colors.danger, fontSize: fontSize.sm }}>
+        {invalidDraft.tooEarly ? t('common.dateTooEarly', { first: first.replace('T', ' ') })
+          : t(withTime ? 'common.invalidDateTime' : 'common.invalidDate')}
+      </span>}
+      {(value != null || invalid) && clearable ? (
+        <button type="button" onClick={() => accept(null)} style={{ color: colors.primary, alignSelf: 'flex-start', border: 0, background: 'none', padding: '3px 0', cursor: 'pointer', fontFamily: 'inherit', fontSize: fontSize.sm }}>
           {t('common.cancel')}
         </button>
       ) : null}

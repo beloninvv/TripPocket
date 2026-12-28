@@ -56,6 +56,7 @@ export default function FundEntryScreen() {
   );
   const [note, setNote] = useState('');
   const [spentAt, setSpentAt] = useState<number | null>(null); // null = «Сейчас»
+  const [dateValid, setDateValid] = useState(true);
   const [saving, setSaving] = useState(false);
   const [fund, setFund] = useState<FundRow | null>(null);
   const [unavailable, setUnavailable] = useState(false);
@@ -99,7 +100,7 @@ export default function FundEntryScreen() {
   const computed = evalExpression(amount);
   const amountValue = computed != null && computed > 0 ? computed : null;
   const share = amountValue == null ? null : parsePersonalShare(personalAmount, amountValue);
-  const canSave = !unavailable && amountValue != null && !saving && !loading && !loadFailed && !!fund
+  const canSave = !unavailable && dateValid && amountValue != null && !saving && !loading && !loadFailed && !!fund
     && (type === 'deposit' || isReturn || share != null);
   const sources: FundSource[] = FUND_SOURCES;
 
@@ -252,6 +253,7 @@ export default function FundEntryScreen() {
           label={t('common.dateTime')}
           mode="datetime"
           value={spentAt}
+          onValidityChange={setDateValid}
           onChange={(value) => { if (!loading && !saving && !loadFailed) setSpentAt(value); }}
           nullLabel={t('common.now')}
           locale={i18n.language}

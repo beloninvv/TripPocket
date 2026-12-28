@@ -349,6 +349,8 @@ PWA_HANDOFF=1 npm run test:web:e2e # WebKit → чистый Chrome → WebKit, 
 PWA_CONFLICTS=1 npm run test:web:e2e # два профиля, локальные настройки, общая валюта и разные сферы
 PWA_CONFLICTS=1 PWA_UPGRADE_FROM=/path/to/1ab78970/dist-web-pilot npm run test:web:e2e # три старых конфликта, запуск офлайн
 PWA_SIGNUP=1 npm run test:web:e2e # регистрация, ограниченный браузер, повторная загрузка, одно уведомление
+PWA_DAILY=1 npm run test:web:e2e # офлайн-ввод, даты, отмена удаления и сверка сумм в PostgreSQL
+PWA_BROWSER=webkit PWA_DAILY=1 npm run test:web:e2e # тот же сценарий в WebKit
 PWA_HISTORY=1 npm run test:web:e2e # 36 месяцев, 7 200 искусственных записей, лимиты, жесты, поиск и экспорт
 PWA_RESPONSIVE=1 npm run test:web:e2e # размеры экранов, ориентации и темы
 PWA_BROWSER=webkit PWA_HISTORY=1 npm run test:web:e2e # тот же сценарий в WebKit
@@ -358,7 +360,11 @@ PWA_UPGRADE_FROM=/path/to/previous/dist-web-pilot npm run test:web:e2e
 TEST_DATABASE_URL=... TEST_MIGRATION_DATABASE_URL=... npm run test:sync:e2e
 ```
 
-Запускайте сценарии с общей тестовой БД по очереди. Для замеров
+Запускайте сценарии с общей тестовой БД по очереди. В режиме `PWA_DAILY`
+браузер использует часовой пояс Нью-Йорка. Сценарий проверяет ввод
+несуществующего времени при переходе на летнее время, выбор 29 февраля,
+вычисления и исправление ошибок ввода. После восстановления сети он сверяет
+суммы и даты покупки, поездки, копилки и взноса с тестовой базой. Для замеров
 `PWA_HISTORY` создаёт данные в памяти и отключает сеть браузера после
 первой синхронизации. Метки времени показывают задержку до отрисовки
 нужного итога на этой машине. Проверки расчётов выполняются независимо

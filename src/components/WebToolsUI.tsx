@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { CURRENCIES } from '../lib/currencies';
@@ -58,19 +58,26 @@ export function ToolCurrency({ label, value, onChange }: {
   </label>;
 }
 
-export function ToolField({ label, value, onChange, placeholder, numeric = false, autoFocus = false }: {
+export function ToolField({ label, value, onChange, placeholder, numeric = false, autoFocus = false, error }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   numeric?: boolean;
   autoFocus?: boolean;
+  error?: string;
 }) {
   const id = useId();
+  const { colors } = useTheme();
+  const [focused, setFocused] = useState(false);
+  const showError = !!error && !focused;
   return <label className="tools-field" htmlFor={id}>
     <span>{label}</span>
     <input id={id} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder}
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      aria-invalid={showError} aria-describedby={showError ? id + '-error' : undefined}
       inputMode={numeric ? 'decimal' : 'text'} autoComplete="off" autoFocus={autoFocus} />
+    {showError && <small id={id + '-error'} role="alert" style={{ color: colors.danger }}>{error}</small>}
   </label>;
 }
 

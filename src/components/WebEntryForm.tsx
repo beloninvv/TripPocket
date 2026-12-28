@@ -12,6 +12,8 @@ import type { ProductActivity } from '../services/productActivity';
 import { ProfileButton } from './WalletUI';
 import { DateField } from './DateField';
 
+const amountCharacters = /^[0-9.,+*/()\s-]*$/;
+
 function PilotNotice({ metrics }: { metrics: ProductActivity }) {
   const { t } = useTranslation();
   const shown = useSyncExternalStore(metrics.subscribe, metrics.notice, metrics.notice);
@@ -32,6 +34,7 @@ type Props = {
   type: TransactionType;
   onType: (type: TransactionType) => void;
   amount: string;
+  invalidAmount: boolean;
   onAmount: (value: string) => void;
   currency: string;
   onCurrency: (code: string) => void;
@@ -67,6 +70,15 @@ export function WebEntryForm(p: Props) {
   const metrics = useProductActivity();
   const { colors, isDark } = useTheme();
   const [calendar, setCalendar] = useState(false);
+  const [dateValid, setDateValid] = useState(true);
+  const [amountFocused, setAmountFocused] = useState(false);
+  const [pasteRejected, setPasteRejected] = useState(false);
+  const amountError = pasteRejected || (!amountFocused && p.invalidAmount);
+  function closeCalendar() {
+    // Dismiss an uncommitted invalid draft. The last valid date stays selected.
+    setDateValid(true);
+    setCalendar(false);
+  }
   const amountInput = useRef<HTMLInputElement>(null);
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
@@ -86,6 +98,7 @@ export function WebEntryForm(p: Props) {
   const missingFund = expense && !!p.paymentFundId && !fund;
   const payment = missingFund ? '' : fund ? 'fund:' + fund.id : p.paymentMethod;
   function mathKey(operator: string) {
+    setPasteRejected(false);
     const input = amountInput.current;
     if (!input || input !== document.activeElement) {
       p.onAmount(operator ? p.amount + operator : p.amount.slice(0, -1));
@@ -116,7 +129,7 @@ export function WebEntryForm(p: Props) {
           <header>
             <h1>{t('add.title')}</h1>
             <button className="entry-date" aria-expanded={calendar} aria-label={t(calendar ? 'add.closeDate' : 'common.dateTime')}
-              onClick={() => setCalendar(!calendar)}>
+              onClick={() => calendar ? closeCalendar() : setCalendar(true)}>
               {icon('calendar-clear-outline', colors.text, 16)} {date}
             </button>
             <ProfileButton />
@@ -124,19 +137,19 @@ export function WebEntryForm(p: Props) {
           {metrics && <PilotNotice metrics={metrics} />}
           {calendar && <div className="entry-calendar">
             <div className="entry-days">
-              <button aria-pressed={currentDay} onClick={() => { p.onDate(null); setCalendar(false); }}>
+              <button aria-pressed={dateValid && currentDay} onClick={() => { p.onDate(null); closeCalendar(); }}>
                 {t('common.today')}
               </button>
-              <button aria-pressed={previousDay} onClick={() => {
+              <button aria-pressed={dateValid && previousDay} onClick={() => {
                 const day = new Date();
                 day.setDate(day.getDate() - 1);
                 p.onDate(day.getTime());
-                setCalendar(false);
+                closeCalendar();
               }}>{t('add.yesterday')}</button>
             </div>
             <DateField label={t('add.chooseDate')} value={p.spentAt ?? Date.now()} onChange={p.onDate}
-              clearable={false} locale={i18n.language} mode="datetime" />
-            <button className="entry-date-done" onClick={() => setCalendar(false)}>{t('common.done')}</button>
+              clearable={false} locale={i18n.language} mode="datetime" onValidityChange={setDateValid} />
+            <button className="entry-date-done" onClick={closeCalendar}>{t(dateValid ? 'common.done' : 'common.cancel')}</button>
           </div>}
           <div className="entry-card">
             <div className="entry-tabs">
@@ -149,6 +162,16 @@ export function WebEntryForm(p: Props) {
               if (event.target === event.currentTarget) amountInput.current?.focus();
             }}>
               <input ref={amountInput} aria-label={t('common.amount')} inputMode="decimal" enterKeyHint="done" autoComplete="off" spellCheck={false}
+                aria-invalid={amountError} aria-describedby={amountError ? 'entry-amount-error' : undefined}
+                onFocus={() => setAmountFocused(true)} onBlur={() => setAmountFocused(false)}
+                onPaste={event => {
+                  // Single-line inputs strip line breaks before onChange, e.g.
+                  // two copied cells "12\n34" can otherwise become 1234.
+                  const text = event.clipboardData.getData('text/plain').trim();
+                  const reject = /[\r\n\t]/.test(text) || !amountCharacters.test(text);
+                  if (reject) event.preventDefault();
+                  setPasteRejected(reject);
+                }}
                 onKeyDown={event => {
                   if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                     event.preventDefault();
@@ -157,7 +180,10 @@ export function WebEntryForm(p: Props) {
                 }}
                 value={p.amount} placeholder={t('add.amountPlaceholder')} onChange={e => {
                   // Reject the whole edit so pasted text cannot silently change the amount.
-                  if (/^[0-9.,+*/()\s-]*$/.test(e.target.value)) p.onAmount(e.target.value);
+                  if (amountCharacters.test(e.target.value)) {
+                    setPasteRejected(false);
+                    p.onAmount(e.target.value);
+                  }
                 }}
                 style={{ width: Math.max(1.05, p.amount.length * 0.57 + 0.35) + 'em',
                   fontSize: p.amount.length > 6
@@ -171,7 +197,10 @@ export function WebEntryForm(p: Props) {
                 </select>}
               </label>
             </div>
-            {(p.calculation || p.conversion) && <div className="entry-preview" aria-live="polite">
+            {amountError && <div id="entry-amount-error" className="entry-preview" role="alert" style={{ color: colors.danger }}>
+              {t(pasteRejected ? 'add.rejectedPaste' : 'add.invalidAmount')}
+            </div>}
+            {!pasteRejected && !p.invalidAmount && (p.calculation || p.conversion) && <div className="entry-preview" aria-live="polite">
               {[p.calculation && '= ' + p.calculation, p.conversion && '≈ ' + p.conversion].filter(Boolean).join(' · ')}
             </div>}
             <div className="entry-pay-row">
@@ -238,7 +267,7 @@ export function WebEntryForm(p: Props) {
         {p.saved && <button className="entry-saved" aria-live="polite" onClick={() => router.push('/expenses')}>
           {icon('checkmark-circle', colors.success)} {t('add.saved')} · {t('tabs.expenses')}
         </button>}
-        <button className="entry-save" disabled={!p.canSave} aria-busy={p.saving}
+        <button className="entry-save" disabled={!p.canSave || !dateValid || pasteRejected} aria-busy={p.saving}
           onClick={() => { setCalendar(false); setCalculator(false); void p.onSave(); }}>
           {p.saving ? t('common.loading') : t('common.save')}
         </button>

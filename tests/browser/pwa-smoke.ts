@@ -9,6 +9,7 @@
  * PWA_HANDOFF=1 runs only the two-profile WebKit to Chrome transfer check.
  * PWA_SIGNUP=1 exercises enrollment with a test challenge and in-memory mail.
  * PWA_HISTORY=1 imports a synthetic multi-year wallet and exercises its reports.
+ * PWA_DAILY=1 checks calculator edits, local dates, swipe cancellation and the saved record.
  * PWA_CONFLICTS=1 checks device preferences and shared settings in two signed-in profiles.
  * With PWA_UPGRADE_FROM it checks offline cleanup of three legacy conflicts after a worker upgrade.
  * PWA_UPGRADE_FROM points at the previous local dist-web-pilot for an offline update.
@@ -31,6 +32,7 @@ import { createPool } from '../../server/src/db/pool';
 import { withTenant } from '../../server/src/db/tenant';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
+import { checkDailyEntry } from './daily-entry';
 import { checkLongHistory } from './long-history';
 import { checkSettingConflicts } from './settings-conflicts';
 import { checkUpgrade, upgradeVersions } from './upgrade';
@@ -65,6 +67,10 @@ const handoff = process.env.PWA_HANDOFF === '1';
 const signup = process.env.PWA_SIGNUP === '1';
 const history = process.env.PWA_HISTORY === '1';
 const conflicts = process.env.PWA_CONFLICTS === '1';
+const daily = process.env.PWA_DAILY === '1';
+assert.ok(!daily || (!history && !signup && !handoff && !conflicts && !upgradeFrom && !useDeviceKey &&
+  !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
+  'Run daily entry checks separately from the other browser scenarios');
 assert.ok(!conflicts || (!history && !signup && !handoff && !useDeviceKey &&
   !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
   'Run synthetic setting conflicts separately from the other browser scenarios');
@@ -509,8 +515,9 @@ async function main(): Promise<void> {
 
     const responsive = process.env.PWA_RESPONSIVE === '1';
     const options = {
-      isMobile: responsive || useWebKit || history || conflicts,
-      hasTouch: responsive || useWebKit || history || conflicts,
+      isMobile: responsive || useWebKit || history || conflicts || daily,
+      hasTouch: responsive || useWebKit || history || conflicts || daily,
+      ...(daily ? { timezoneId: 'America/New_York' } : {}),
       viewport: { width: 390, height: 844 },
       locale: 'ru-RU',
       permissions: [],
@@ -568,7 +575,7 @@ async function main(): Promise<void> {
         return original(input, init);
       };
     });
-    if (!conflicts) page.on('dialog', (dialog) => void dialog.accept().catch(() => {}));
+    if (!conflicts && !daily) page.on('dialog', (dialog) => void dialog.accept().catch(() => {}));
     page.on('console', (message) => {
       if (message.type() === 'error') {
         console.log(`[browser console] ${message.text()}`);
@@ -624,6 +631,33 @@ async function main(): Promise<void> {
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
     if (handoff) return await checkDeviceTransfer(page, mailer, emailA);
+    if (daily) {
+      const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
+      const expected = await checkDailyEntry(page, ARTIFACTS);
+      await withTenant(runtime, owner, async client => {
+        const { rows } = await client.query('SELECT amount, spent_at FROM transactions WHERE owner_id=$1', [owner]);
+        assert.equal(rows.length, 1);
+        assert.equal(Number(rows[0].amount), 15.5);
+        assert.equal(Number(rows[0].spent_at), expected.spentAt);
+        const trips = await client.query('SELECT budget, start_date, end_date FROM trips WHERE owner_id=$1', [owner]);
+        assert.equal(trips.rows.length, 1);
+        assert.equal(Number(trips.rows[0].budget), 1234.56);
+        assert.equal(Number(trips.rows[0].start_date), expected.tripStart);
+        assert.equal(Number(trips.rows[0].end_date), expected.tripEnd);
+        const funds = await client.query('SELECT budget, goal, target_date FROM funds WHERE owner_id=$1', [owner]);
+        assert.equal(funds.rows.length, 1);
+        assert.equal(Number(funds.rows[0].budget), 2000.5);
+        assert.equal(Number(funds.rows[0].goal), 1510);
+        assert.equal(funds.rows[0].target_date, null);
+        const deposits = await client.query('SELECT type, amount, spent_at FROM fund_entries WHERE owner_id=$1', [owner]);
+        assert.equal(deposits.rows.length, 1);
+        assert.equal(deposits.rows[0].type, 'deposit');
+        assert.equal(Number(deposits.rows[0].amount), 50);
+        assert.equal(Number(deposits.rows[0].spent_at), expected.depositedAt);
+      });
+      console.log('Daily entry passed: one purchase, trip, fund and deposit synced with exact amounts and local times');
+      return;
+    }
     if (conflicts) {
       const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
       return await checkSettingConflicts(page, CHROME, ARTIFACTS, p => login(p, mailer, emailA), addTransaction,
@@ -1165,6 +1199,17 @@ async function main(): Promise<void> {
     ]) {
       await page.goto(`${STATIC_ORIGIN}${pathname}`, { waitUntil: 'domcontentloaded' });
       await page.getByText(heading, { exact: true }).last().waitFor({ timeout: 90_000 });
+      if (pathname === '/templates') {
+        const template = page.locator('.tp-tools form');
+        const amount = template.locator('input[inputmode=decimal]');
+        await amount.fill('1(2+)');
+        await amount.blur();
+        await template.getByRole('alert').waitFor();
+        assert.ok(await template.locator('[type=submit]').isDisabled());
+        await amount.fill('');
+        await amount.blur();
+        assert.equal(await template.getByRole('alert').count(), 0);
+      }
       await page.screenshot({ path: path.join(ARTIFACTS, pathname.slice(1) + '.png'), animations: 'disabled' });
       assert.ok(await page.locator('.tp-tools').evaluate(node => node.scrollWidth <= node.clientWidth));
     }

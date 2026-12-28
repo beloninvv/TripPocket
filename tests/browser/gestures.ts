@@ -3,7 +3,7 @@ import type { Locator, Page } from 'playwright-core';
 
 // Chromium accepts touch sequences. Playwright WebKit can tap, but uses a
 // mouse for drags, so it only covers the shared pointer handlers.
-async function drag(page: Page, target: Locator, from: number, to: number, dy = 0, cancel = false) {
+export async function drag(page: Page, target: Locator, from: number, to: number, dy = 0, cancel = false) {
   await target.scrollIntoViewIfNeeded();
   const box = await target.boundingBox();
   assert.ok(box);

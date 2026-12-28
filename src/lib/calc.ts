@@ -8,18 +8,27 @@ type Token = { type: 'num'; value: number } | { type: 'op'; value: string } | { 
 
 const PRECEDENCE: Record<string, number> = { '+': 1, '-': 1, '*': 2, '/': 2 };
 
+// Spaces inside a number must separate full groups of thousands. Pasting
+// two separate numbers must not quietly concatenate them into a larger one.
+const NUMBER = /^(?:(?:\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:\.\d*)?|\.\d+)$/;
+
 function tokenize(input: string): Token[] | null {
   const tokens: Token[] = [];
   let i = 0;
-  const s = input.replace(/,/g, '.').replace(/\s+/g, '');
+  const s = input.replace(/,/g, '.');
   while (i < s.length) {
     const ch = s[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
     if (/[0-9.]/.test(ch)) {
-      let num = '';
-      while (i < s.length && /[0-9.]/.test(s[i])) num += s[i++];
-      if ((num.match(/\./g)?.length ?? 0) > 1) return null;
-      const value = Number(num);
-      if (!Number.isFinite(value)) return null;
+      const start = i;
+      while (i < s.length && /[0-9. \u00a0\u202f]/.test(s[i])) i++;
+      const num = s.slice(start, i).trimEnd();
+      if (!NUMBER.test(num)) return null;
+      const value = Number(num.replace(/\s/g, ''));
+      if (!Number.isFinite(value) || value > Number.MAX_SAFE_INTEGER) return null;
       tokens.push({ type: 'num', value });
       continue;
     }
@@ -41,10 +50,17 @@ function tokenize(input: string): Token[] | null {
 function toRpn(tokens: Token[]): Token[] | null {
   const output: Token[] = [];
   const ops: Token[] = [];
+  // Enforce the infix grammar before moving operators out of parentheses.
+  // Otherwise e.g. "1(2+)" would become the valid postfix sequence "1 2 +".
+  let needOperand = true;
   for (const tok of tokens) {
     if (tok.type === 'num') {
+      if (!needOperand) return null;
+      needOperand = false;
       output.push(tok);
     } else if (tok.type === 'op') {
+      if (needOperand) return null;
+      needOperand = true;
       while (
         ops.length &&
         ops[ops.length - 1].type === 'op' &&
@@ -54,9 +70,11 @@ function toRpn(tokens: Token[]): Token[] | null {
       }
       ops.push(tok);
     } else if (tok.value === '(') {
+      if (!needOperand) return null;
       ops.push(tok);
     } else {
       // ')'
+      if (needOperand) return null;
       while (ops.length && !(ops[ops.length - 1].type === 'paren')) {
         output.push(ops.pop()!);
       }
@@ -64,6 +82,7 @@ function toRpn(tokens: Token[]): Token[] | null {
       ops.pop(); // убрать '('
     }
   }
+  if (needOperand) return null;
   while (ops.length) {
     const op = ops.pop()!;
     if (op.type === 'paren') return null;
@@ -107,7 +126,19 @@ export function evalExpression(input: string): number | null {
   if (!rpn) return null;
   const result = evalRpn(rpn);
   if (result == null || !Number.isFinite(result)) return null;
-  return Math.round(result * 100) / 100;
+  const cents = Math.round(result * 100);
+  if (!Number.isSafeInteger(cents)) return null;
+  const amount = cents / 100;
+  return Math.round(amount * 100) === cents ? amount : null;
+}
+
+/** Only a blank field means "no amount". A typo must not erase a saved goal. */
+export function optionalAmount(raw: string, parse = evalExpression) {
+  if (!raw.trim()) return { value: null, invalid: false };
+  const value = parse(raw);
+  return value != null && value > 0
+    ? { value, invalid: false }
+    : { value: null, invalid: true };
 }
 
 /** Есть ли в строке оператор (чтобы показать превью результата). */
