@@ -7,6 +7,7 @@
  * Playwright WebKit installation with a fresh temporary profile. Set
  * PWA_WEBAUTHN=1 for Chrome's virtual platform authenticator on localhost.
  * PWA_HANDOFF=1 runs only the two-profile WebKit to Chrome transfer check.
+ * PWA_SIGNUP=1 exercises enrollment with a test challenge and in-memory mail.
  *
  * Run `npm run build:web:pilot` first, then `npm run test:web:e2e`.
  */
@@ -19,7 +20,7 @@ import { chromium, webkit, type Browser, type BrowserContext, type Page } from '
 import assert from 'node:assert/strict';
 
 import { buildApp } from '../../server/src/app';
-import type { Mailer, OtpMessage } from '../../server/src/auth/mailer';
+import type { Mailer, OtpMessage, SignupNotice } from '../../server/src/auth/mailer';
 import { parseEnv } from '../../server/src/config/env';
 import { runMigrations as runServerMigrations } from '../../server/src/db/migrate';
 import { createPool } from '../../server/src/db/pool';
@@ -27,7 +28,7 @@ import { withTenant } from '../../server/src/db/tenant';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
 import { checkWalletStartup } from './wallet-startup';
-import { checkLoginChallenge } from './login-challenge';
+import { challengeFixture, checkLoginChallenge } from './login-challenge';
 import { assertViewportTheme, checkWalletThemes } from './viewport-theme';
 
 async function approveBackup(page: Page) {
@@ -51,6 +52,9 @@ const useDeviceKey = process.env.PWA_WEBAUTHN === '1';
 const STATIC_ORIGIN = `http://${useDeviceKey ? 'localhost' : '127.0.0.1'}:${STATIC_PORT}`;
 const DIST = path.join(process.cwd(), 'dist-web-pilot');
 const handoff = process.env.PWA_HANDOFF === '1';
+const signup = process.env.PWA_SIGNUP === '1';
+assert.ok(!signup || (!handoff && !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
+  'Run synthetic signup separately from the other browser scenarios');
 const useWebKit = handoff || process.env.PWA_BROWSER === 'webkit';
 assert.ok(!handoff || (!process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
   'Run the synthetic device transfer separately from import and responsive tests');
@@ -90,6 +94,7 @@ const TABLES = [
   'otp_send_events',
   'otp_verify_events',
   'allowed_emails',
+  'blocked_emails',
   '"session"',
   'account',
   'verification',
@@ -108,9 +113,14 @@ const TABLES = [
 
 class FakeMailer implements Mailer {
   messages: OtpMessage[] = [];
+  notices: SignupNotice[] = [];
 
   async sendOtp(message: OtpMessage): Promise<void> {
     this.messages.push(message);
+  }
+
+  async sendSignupNotice(notice: SignupNotice): Promise<void> {
+    this.notices.push(notice);
   }
 }
 
@@ -423,6 +433,7 @@ async function main(): Promise<void> {
     const env = parseEnv({
       NODE_ENV: 'test',
       AUTH_TEST_MODE: 'true',
+      ...(signup ? { TURNSTILE_SITE_KEY: 'fixture-key', TURNSTILE_SECRET_KEY: 'local-fixture' } : {}),
       PUBLIC_ORIGIN: STATIC_ORIGIN,
       DATABASE_URL: runtimeUrl,
       BETTER_AUTH_SECRET: 'browser-e2e-secret-with-enough-entropy-1234567890',
@@ -440,7 +451,10 @@ async function main(): Promise<void> {
       SYNC_HTTP_MAX_TRACKED_OWNERS: '1024',
     });
     const mailer = new FakeMailer();
-    const built = await buildApp({ env, pool: runtime, mailer, turnstile: null });
+    const built = await buildApp({
+      env, pool: runtime, mailer,
+      turnstile: signup ? { verify: async token => token === 'fixture-response' } : null,
+    });
     app = built.app;
     await app.listen({ host: '127.0.0.1', port: API_PORT });
 
@@ -463,10 +477,14 @@ async function main(): Promise<void> {
 
     const emailA = `browser-e2e-a-${Date.now()}@example.com`;
     const emailB = `browser-e2e-b-${Date.now()}@example.com`;
-    await admin.query(
-      'INSERT INTO allowed_emails (email) VALUES ($1), ($2) ON CONFLICT (email) DO NOTHING',
-      [emailA, emailB]
-    );
+    if (signup) {
+      // Only B is a member. A has to enroll through the real request and verification routes.
+      await admin.query(`INSERT INTO "user"(id, name, email, "emailVerified") VALUES ('owner','Owner',$1,true)`, [emailB]);
+      await admin.query('INSERT INTO allowed_emails (email) VALUES ($1)', [emailB]);
+      await admin.query('INSERT INTO registration_policy (recipient, origin, enabled) VALUES ($1,$2,true)', [emailB, STATIC_ORIGIN]);
+    } else {
+      await admin.query('INSERT INTO allowed_emails (email) VALUES ($1), ($2)', [emailA, emailB]);
+    }
 
     const responsive = process.env.PWA_RESPONSIVE === '1';
     const options = {
@@ -497,6 +515,15 @@ async function main(): Promise<void> {
     }
     if (!responsive) await checkLoginChallenge(context, STATIC_ORIGIN);
     const page = await context.newPage();
+    if (signup) {
+      // Only the loopback login page uses the fake provider. Keeping a
+      // Playwright route active can prevent WebKit loading SQLite's Blob worker.
+      await page.addInitScript({ content: `
+        if (location.origin === ${JSON.stringify(STATIC_ORIGIN)} && location.pathname.startsWith('/login/')) {
+          ${challengeFixture}
+        }
+      ` });
+    }
     const cdp = useDeviceKey ? await context.newCDPSession(page) : null;
     let authenticatorId = '';
     if (cdp) {
@@ -526,7 +553,7 @@ async function main(): Promise<void> {
       }
     });
 
-    console.log('1. opening the app and logging in as the first invited account');
+    console.log(signup ? 'Opening the app as a new user' : '1. opening the app with an invitation');
     await page.goto(STATIC_ORIGIN, { waitUntil: 'domcontentloaded' });
     await page.waitForURL('**/login/**', { timeout: 60_000 });
     await page.locator('#email').waitFor({ timeout: 60_000 });
@@ -534,6 +561,30 @@ async function main(): Promise<void> {
     await page.locator('#metrics-notice').filter({ hasText: 'События связаны с аккаунтом до 90 дней' }).waitFor();
     await page.screenshot({ path: path.join(ARTIFACTS, '00-login.png'), animations: 'disabled' });
     if (responsive) return await runResponsiveSuite(page, path.join(ARTIFACTS, 'responsive'), () => login(page, mailer, emailA));
+    if (signup) {
+      const notice = page.locator('#signup-notice');
+      await notice.waitFor();
+      assert.match(await notice.innerText(), /владельцу TripPocket/);
+      assert.equal((await page.locator('body').innerText()).includes(emailB), false);
+      const signIn = async () => {
+        await page.locator('#fixture-verify').click();
+        await login(page, mailer, emailA);
+      };
+      await signIn();
+      await page.getByTestId('metrics-notice-dismiss').click();
+      await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+      await page.getByText('Синхронизировано', { exact: true }).waitFor();
+      await page.getByText('Выйти', { exact: true }).click();
+      await page.waitForURL('**/login/**', { timeout: 60_000 });
+      await signIn();
+      assert.deepEqual(mailer.messages.map(m => m.email), [emailA, emailA]);
+      assert.equal(mailer.notices.length, 1);
+      assert.equal(mailer.notices[0]!.address, emailA);
+      assert.equal(mailer.notices[0]!.recipient, emailB);
+      assert.deepEqual((await admin.query('SELECT state, attempts FROM signup_notices')).rows, [{ state: 'sent', attempts: 1 }]);
+      console.log('Signup passed: uninvited user, sync, logout, second sign-in, one owner notification.');
+      return;
+    }
     for (const colorScheme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme });
       await assertViewportTheme(page, colorScheme);

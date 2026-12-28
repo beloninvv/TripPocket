@@ -1,12 +1,30 @@
 import assert from 'node:assert/strict';
 import type { BrowserContext } from 'playwright-core';
 
+const challengeScript = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+
+export const challengeFixture = `
+  window.turnstile = {
+    render(node, options) {
+      if (!node.isConnected || options.sitekey !== 'fixture-key' ||
+          options.action !== 'trippocket-otp') throw new Error('Invalid challenge config');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.id = 'fixture-verify';
+      button.textContent = 'Test verification';
+      button.onclick = () => options.callback('fixture-response');
+      node.appendChild(button);
+      return 'fixture';
+    },
+    reset() {}
+  };
+`;
+
 // The ordinary test mailer disables the challenge. Exercise the exported
 // login page with verification required, without contacting Cloudflare or
 // sending a message. Keep the fixture and all intercepted requests on one tab.
 export async function checkLoginChallenge(context: BrowserContext, origin: string) {
   const page = await context.newPage();
-  const script = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
   const sent: unknown[] = [];
   let scripts = 0;
   let blocked = true;
@@ -24,24 +42,10 @@ export async function checkLoginChallenge(context: BrowserContext, origin: strin
         sent.push(request.postDataJSON());
         return route.fulfill({ status: 202, json: {} });
       }
-      if (url === script) {
+      if (url === challengeScript) {
         scripts++;
         if (blocked) return route.abort();
-        return route.fulfill({ contentType: 'application/javascript', body: `
-          window.turnstile = {
-            render(node, options) {
-              if (!node.isConnected || options.sitekey !== 'fixture-key' ||
-                  options.action !== 'trippocket-otp') throw new Error('Invalid challenge config');
-              const button = document.createElement('button');
-              button.type = 'button';
-              button.id = 'fixture-verify';
-              button.onclick = () => options.callback('fixture-response');
-              node.appendChild(button);
-              return 'fixture';
-            },
-            reset() {}
-          };
-        ` });
+        return route.fulfill({ contentType: 'application/javascript', body: challengeFixture });
       }
       if (new URL(url).origin !== origin || request.method() !== 'GET') return route.abort();
       return route.continue();

@@ -322,6 +322,7 @@ npm run test:sync   # реальный SQLite: capture, retry, pull, conflicts, 
 npm run build:web:pilot
 npm run test:web:e2e # Chrome: вход, CRUD, офлайн, синхронизация, изоляция аккаунтов
 PWA_HANDOFF=1 npm run test:web:e2e # WebKit → чистый Chrome → WebKit, два PIN и офлайн-удаление
+PWA_SIGNUP=1 npm run test:web:e2e # открытая регистрация, синхронизация, повторный вход и одно тестовое уведомление
 # Опциональный настоящий E2E: клиентский SQLite → createFetchTransport →
 # Fastify inject → одноразовая PostgreSQL trippocket_test.
 TEST_DATABASE_URL=... TEST_MIGRATION_DATABASE_URL=... npm run test:sync:e2e
