@@ -65,7 +65,9 @@ const version = hash.digest('hex').slice(0, 20);
 const shellPath = path.join(outputRoot, 'index.html');
 const shell = await readFile(shellPath, 'utf8');
 if (!shell.includes('</head>')) throw new Error('Missing HTML head');
-await writeFile(shellPath, shell.replace('</head>', `<meta name="trippocket-build" content="${version}" /></head>`));
+const taggedShell = shell.replace('</head>', `<meta name="trippocket-build" content="${version}" /></head>`);
+await writeFile(shellPath, taggedShell);
+const shellIntegrity = 'sha256-' + createHash('sha256').update(taggedShell).digest('base64');
 // Match the browser's URLs exactly. EAS Hosting treats literal '@' differently
 // from '%40' and falls back to index.html for the latter, even with HTTP 200.
 // The login document is deliberately not precached: it is network-only and must
@@ -90,7 +92,10 @@ self.addEventListener('install', (event) => {
     try {
       // Fetch sequentially so failure cannot leave background writes racing cache deletion.
       for (const url of FILES) {
-        const request = new Request(url, { cache: 'reload', integrity: WALLET_RESOURCES[url] || '' });
+        // A release can change on the server while this worker is installing.
+        // Never put a different shell (or an HTML fallback) in this version.
+        const integrity = url === '/index.html' ? '${shellIntegrity}' : WALLET_RESOURCES[url] || '';
+        const request = new Request(url, { cache: 'reload', integrity });
         const response = await fetch(request);
         const contentType = response.headers.get('content-type') || '';
         if (!response.ok || response.redirected || (!url.endsWith('.html') && contentType.toLowerCase().includes('text/html'))) {
@@ -105,7 +110,8 @@ self.addEventListener('install', (event) => {
   })());
 });
 self.addEventListener('activate', (event) => {
-  // Updates wait for existing tabs to close before activating; then old builds are safe to remove.
+  // Normally the last tab closed. An open wallet can also explicitly approve
+  // activation below, but only when there are no other live wallets.
   event.waitUntil((async () => {
     const names = await caches.keys();
     await Promise.all(names.filter((name) => name.startsWith('trippocket-pilot-') && name !== CACHE)
@@ -113,13 +119,45 @@ self.addEventListener('activate', (event) => {
     await self.clients.claim();
   })());
 });
+async function complete() {
+  const cache = await caches.open(CACHE);
+  const available = await Promise.all(FILES.map((url) => cache.match(url)));
+  return available.every(Boolean);
+}
+function ask(port, send, expected) {
+  return new Promise(resolve => {
+    const finish = ok => { clearTimeout(timer); port.close(); resolve(ok); };
+    const timer = setTimeout(() => finish(false), 3500);
+    port.onmessage = event => finish(event.data === expected);
+    try { send(); } catch { finish(false); }
+  });
+}
+async function requestUpdate(source, port) {
+  if (source?.type !== 'window' || new URL(source.url).origin !== self.location.origin ||
+      !self.registration.waiting || !await complete()) return;
+  const windows = () => self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const before = await windows();
+  if (!before.some(client => client.id === source.id)) return;
+  const passive = await Promise.all(before.filter(client => client.id !== source.id).map(client => {
+    if (new URL(client.url).pathname.split('/')[1] === 'login') return true;
+    const channel = new MessageChannel();
+    return ask(channel.port1, () => client.postMessage({ type: 'CHECK_PASSIVE_TAB' }, [channel.port2]), 'NO_WALLET');
+  }));
+  // An old, unresponsive or editing tab vetoes the switch. Try again later.
+  if (!passive.every(Boolean) || !await ask(port, () => port.postMessage('CONFIRM_UPDATE'), 'APPLY_UPDATE')) return;
+  const after = await windows();
+  if (!after.some(client => client.id === source.id) ||
+      after.some(client => !before.some(old => old.id === client.id))) return;
+  await self.skipWaiting();
+}
 self.addEventListener('message', (event) => {
-  if (event.data?.type !== 'OFFLINE_STATUS' || !event.ports[0]) return;
-  event.waitUntil((async () => {
-    const cache = await caches.open(CACHE);
-    const available = await Promise.all(FILES.map((url) => cache.match(url)));
-    event.ports[0].postMessage({ ready: available.every(Boolean), version: CACHE });
-  })());
+  const port = event.ports[0];
+  if (!port) return;
+  if (event.data?.type === 'OFFLINE_STATUS') {
+    event.waitUntil(complete().then(ready => port.postMessage({ ready, version: CACHE })));
+  } else if (event.data?.type === 'REQUEST_UPDATE') {
+    event.waitUntil(requestUpdate(event.source, port).finally(() => port.close()));
+  }
 });
 // Expo waits for a reply even when its database worker could not load.
 // The failed request may belong to a nested worker, so notify controlled

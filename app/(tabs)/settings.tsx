@@ -5,6 +5,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { AccountSection } from '../../src/components/AccountSection';
+import { useUpdateHold } from '../../src/components/WebPilotStatus';
 import { BackupPreview } from '../../src/components/BackupPreview';
 import type { BackupReview } from '../../src/services/backupReview';
 import { CurrencyPicker } from '../../src/components/CurrencyPicker';
@@ -42,6 +43,7 @@ export default function SettingsScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [preview, setPreview] = useState<BackupReview | null>(null);
+  useUpdateHold(!!busy || !!preview);
   const choice = useRef<((approved: boolean) => void) | null>(null);
   const focus = useRef(0);
   const currencyRead = useRef(0);

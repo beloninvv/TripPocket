@@ -10,6 +10,7 @@ import {
   unlockWithDeviceKey, verifyPin, type Enroll,
 } from './devicePin';
 import { deviceKeyAvailable, usableHost } from './deviceKey';
+import { useUpdateHold } from '../../components/WebPilotStatus';
 
 type Lock = { owner: string; enabled: boolean; setEnabled: (enabled: boolean) => void; lock: () => void };
 type Mode = 'unlock' | 'enable' | 'disable' | 'enroll' | 'revoke';
@@ -126,6 +127,7 @@ export function PinSettings() {
   const { colors } = useTheme();
   const { t } = useTranslation();
   const [editing, setEditing] = useState<Mode | null>(null);
+  useUpdateHold(editing !== null);
   const support = useDeviceSupport(!!lock?.enabled);
   useFocusEffect(useCallback(() => {
     if (typeof document === 'undefined') return;

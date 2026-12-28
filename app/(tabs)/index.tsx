@@ -17,6 +17,7 @@ import { FundPersonalShare } from '../../src/components/FundPersonalShare';
 import { parsePersonalShare } from '../../src/lib/fund';
 import { addFundEntry, FundUnavailableError } from '../../src/repositories/fundsRepo';
 import { WebEntryForm } from '../../src/components/WebEntryForm';
+import { useUpdateHold } from '../../src/components/WebPilotStatus';
 import { Button } from '../../src/components/Button';
 import { CategoryPicker } from '../../src/components/CategoryPicker';
 import { CurrencyPicker } from '../../src/components/CurrencyPicker';
@@ -86,6 +87,10 @@ export default function AddTransactionScreen() {
   const [note, setNote] = useState('');
   const [spentAt, setSpentAt] = useState<number | null>(null); // null = «Сейчас»
   const [saving, setSaving] = useState(false);
+  const [pickedOptions, setPickedOptions] = useState(false);
+  // The other tabs can be in front of this still-mounted draft.
+  useUpdateHold(saving || !!amount || !!note || !!personalAmount || !!paymentFundId ||
+    !!webTrip || spentAt !== null || method !== 'card' || pickedOptions);
   const [savedFlash, setSavedFlash] = useState(false);
   const saveLock = useRef(false);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -261,6 +266,7 @@ export default function AddTransactionScreen() {
           note: note.trim() || null, spentAt: spentAt ?? Date.now() });
         assertWriteIdentity(identity);
         setPaymentFundId('');
+        setPickedOptions(false);
         setPersonalAmount('');
         setAmount('');
         setNote('');
@@ -307,6 +313,7 @@ export default function AddTransactionScreen() {
         }
       }
       setMethod('card');
+      setPickedOptions(false);
       if (Platform.OS !== 'web') reloadMonth();
       // Привязка в PWA действует на одну покупку. В Expo Go сохраняем прошлый выбор.
       setAmount('');
@@ -336,6 +343,7 @@ export default function AddTransactionScreen() {
       <WebEntryForm
         type={type}
         onType={(next) => {
+          if (next !== type) setPickedOptions(true);
           if (next === 'income') { setLinked(null); setPaymentFundId(''); setPersonalAmount(''); }
           setType(next);
         }}
@@ -343,14 +351,18 @@ export default function AddTransactionScreen() {
         invalidAmount={amount.trim().length > 0 && amountValue == null}
         onAmount={setAmount}
         currency={paymentFund?.currency ?? currency}
-        onCurrency={pickCurrency}
+        onCurrency={(code) => { setPickedOptions(true); pickCurrency(code); }}
         calculation={showPreview ? formatAmount(amountValue!, paymentFund?.currency ?? currency) : null}
         conversion={!paymentFund && homePreview != null ? formatAmount(homePreview, home) : null}
         paymentMethod={method}
         onMethod={setMethod}
         spheres={spheres}
         sphereId={selectedSphere}
-        onSphere={(id) => webTrip ? setLinked({ ...webTrip, sphere: id }) : pickSphere(id)}
+        onSphere={(id) => {
+          setPickedOptions(true);
+          if (webTrip) setLinked({ ...webTrip, sphere: id });
+          else pickSphere(id);
+        }}
         trip={trip}
         inTrip={inTrip}
         onTrip={() => setLinked(trip && !webTrip ? {
@@ -375,7 +387,8 @@ export default function AddTransactionScreen() {
         saved={savedFlash}
         onSave={onSave}
       >
-        <CategoryPicker compact key={type + selectedSphere} categories={visibleCategories} value={categoryId} onChange={pickCategory} />
+        <CategoryPicker compact key={type + selectedSphere} categories={visibleCategories} value={categoryId}
+          onChange={(id) => { setPickedOptions(true); pickCategory(id); }} />
       </WebEntryForm>
     );
   }

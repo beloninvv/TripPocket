@@ -2,8 +2,8 @@ import { readFundLedger, type FundOperation } from './fundLedger';
 import { getDb } from '../db';
 import type { TransactionRow, TransactionType } from '../db/types';
 import { uuid } from '../lib/id';
-import { insertTransactionRow, updateTransactionRow, type NewTransaction } from './transactionWrites';
-import { runSerialized, serializedTransaction } from '../sync/db';
+import { deleteTransactionRow, insertTransactionRow, updateTransactionRow, type NewTransaction } from './transactionWrites';
+import { serializedTransaction } from '../sync/db';
 
 /** Транзакция вместе с категорией и сферой (для лент/аналитики). */
 export type TransactionWithCategory = TransactionRow & {
@@ -93,7 +93,7 @@ export async function updateTransaction(id: string, data: Partial<NewTransaction
 }
 
 export async function deleteTransaction(id: string): Promise<void> {
-  await runSerialized(getDb(), 'DELETE FROM transactions WHERE id = ?', [id]);
+  await deleteTransactionRow(getDb(), id);
 }
 
 export async function categoryHasTransactions(categoryId: string): Promise<boolean> {

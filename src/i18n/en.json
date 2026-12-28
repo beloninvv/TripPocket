@@ -377,7 +377,7 @@
     "browser_other": "To install TripPocket, open this link in your regular browser.",
     "syncFirst": "Wait for sync to finish before switching browsers.",
     "error": "Couldn’t prepare TripPocket for offline use.",
-    "reopen": "To finish updating, close all TripPocket windows and reopen the app.",
+    "reopen": "New version downloaded. If the update is delayed, save your entries and reopen TripPocket.",
     "development": "Offline mode is available in the web build"
   },
   "account": {
@@ -406,7 +406,7 @@
     "retryTime": "Next attempt {{when}}.",
     "build": "Build {{version}}",
     "checkUpdate": "Check for updates",
-    "update_waiting": "Update ready. Close TripPocket and all its tabs, then reopen.",
+    "update_waiting": "Update ready. TripPocket will restart automatically when you're done editing and sync is complete.",
     "update_downloading": "Downloading update…",
     "update_failed": "Could not check for updates.",
     "update_current": "You are up to date.",

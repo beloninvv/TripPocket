@@ -25,6 +25,7 @@ import {
 import { AccountIdentityMismatchError, type AccountIdentity } from '../../sync/identity';
 import { SyncLockBusyError, SyncLockUnsupportedError } from '../../sync/lock';
 import { createAccountSyncManager } from '../../sync/expo';
+import { subscribeLocalChanges } from '../../sync/localChanges';
 import { SyncAuthError, SyncHttpError, SyncNetworkError } from '../../sync/transport';
 import type {
   SyncConflictRecord,
@@ -125,6 +126,21 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
   const suspended = useRef(false);
   const loggingOut = useRef(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Only a second tab denied the SQLite lock has no wallet or draft. Let
+  // the owning tab update without requiring this attention screen to close.
+  useEffect(() => {
+    if (state.kind !== 'locked' || state.reason !== 'busy') return;
+    const workers = browserWorkers();
+    if (!workers) return;
+    const passive = (event: MessageEvent) => {
+      if (event.data?.type === 'CHECK_PASSIVE_TAB' && event.origin === location.origin) {
+        event.ports[0]?.postMessage('NO_WALLET');
+      }
+    };
+    workers.addEventListener('message', passive);
+    return () => workers.removeEventListener('message', passive);
+  }, [state]);
 
   const suspend = useCallback(
     (reason: 'auth' | 'accountChanged') => {
@@ -526,9 +542,19 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
       if (active) void refreshStatus();
     };
     tick();
+    // Surface pending commits immediately if the profile opens before push.
+    const account = manager.getCurrent();
+    const unsubscribe = account && subscribeLocalChanges(account.db, tick);
     const interval = setInterval(tick, 4000);
     const connection = (navigator as Navigator & { connection?: EventTarget }).connection;
     let pending: ReturnType<typeof setTimeout> | null = null;
+    const leave = () => {
+      if (pending) clearTimeout(pending);
+      pending = null;
+      // iOS may freeze this page at any moment. Only accelerate a queued
+      // local save. Its SQLite record survives even if the request is cut off.
+      if (!suspended.current && !loggingOut.current) manager.getCurrent()?.engine.flushLocalChangeSoon();
+    };
     const wake = () => {
       if (!active || document.visibilityState === 'hidden') return;
       if (pending) clearTimeout(pending);
@@ -537,22 +563,26 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
         if (active) void runSync().catch(() => void refreshStatus());
       }, 350);
     };
+    const visibility = () => document.hidden ? leave() : wake();
     window.addEventListener('online', wake);
     window.addEventListener('focus', wake);
     window.addEventListener('pageshow', wake);
-    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('pagehide', leave);
+    document.addEventListener('visibilitychange', visibility);
     connection?.addEventListener('change', wake);
     return () => {
       active = false;
+      unsubscribe?.();
       if (pending) clearTimeout(pending);
       clearInterval(interval);
       window.removeEventListener('online', wake);
       window.removeEventListener('focus', wake);
       window.removeEventListener('pageshow', wake);
-      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('pagehide', leave);
+      document.removeEventListener('visibilitychange', visibility);
       connection?.removeEventListener('change', wake);
     };
-  }, [state.kind, refreshStatus, runSync]);
+  }, [manager, state.kind, refreshStatus, runSync]);
 
   if (state.kind === 'ready' && accountValue) {
     return (

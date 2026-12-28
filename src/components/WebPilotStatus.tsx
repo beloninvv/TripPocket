@@ -9,6 +9,8 @@ export function useUpdateWorkers(): ServiceWorkerContainer | undefined {
   return undefined;
 }
 
+export function useUpdateHold(_blocked: boolean) {}
+
 export function OfflineDetails() {
   return null;
 }

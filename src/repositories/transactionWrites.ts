@@ -2,6 +2,7 @@ import { LOCAL_USER_ID } from '../db/migrations';
 import type { PaymentMethod, TransactionType } from '../db/types';
 import { runSerialized, type SyncDatabase } from '../sync/db';
 import { prepareUsage } from '../services/productActivity';
+import { notifyLocalChange } from '../sync/localChanges';
 
 export type NewTransaction = {
   type: TransactionType;
@@ -50,6 +51,7 @@ export async function insertTransactionRow(db: SyncDatabase, id: string, data: N
       data.type === 'expense' ? data.paymentMethod ?? null : null,
     ]
   );
+  notifyLocalChange(db);
   await recordActivity?.();
 }
 
@@ -78,8 +80,14 @@ export async function updateTransactionRow(db: SyncDatabase, id: string, data: P
   if (data.spentAt !== undefined) set('spent_at', data.spentAt);
   if (fields.length === 0) return;
   values.push(id);
-  await runSerialized(db,
+  const result = await runSerialized(db,
     `UPDATE transactions SET ${fields.join(', ')} WHERE id = ?`,
     values
   );
+  if (result.changes) notifyLocalChange(db);
+}
+
+export async function deleteTransactionRow(db: SyncDatabase, id: string): Promise<void> {
+  const result = await runSerialized(db, 'DELETE FROM transactions WHERE id = ?', [id]);
+  if (result.changes) notifyLocalChange(db);
 }

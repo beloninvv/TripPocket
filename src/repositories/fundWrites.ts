@@ -2,6 +2,7 @@ import { LOCAL_USER_ID } from '../db/migrations';
 import type { FundEntryRow, FundEntryType, FundSource } from '../db/types';
 import { runSerialized, serializedTransaction, type SyncDatabase } from '../sync/db';
 import { prepareUsage } from '../services/productActivity';
+import { notifyLocalChange } from '../sync/localChanges';
 
 export class FundUnavailableError extends Error {
   constructor() {
@@ -32,6 +33,7 @@ export async function deleteActiveFundEntry(db: SyncDatabase, id: string) {
        SELECT 1 FROM funds WHERE id = fund_entries.fund_id AND user_id = fund_entries.user_id AND is_archived = 0
      )`, [id, LOCAL_USER_ID]);
   if (!result.changes) throw new FundUnavailableError();
+  notifyLocalChange(db);
 }
 
 export type NewFundEntry = {
@@ -94,5 +96,6 @@ export async function writeFundEntry(db: SyncDatabase, id: string, data: NewFund
         [...values, id, LOCAL_USER_ID, data.fundId, Date.now()]);
     }
   });
+  notifyLocalChange(db);
   await recordActivity?.();
 }

@@ -1,25 +1,40 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { browserWorkers } from '../lib/browserWorkers';
+import { watchUpdates } from '../lib/pwaUpdates';
+import type { SyncStatus } from '../sync/types';
 import { useAccount } from '../providers/auth/context';
 import { usagePlatform } from '../services/usage';
 import { fontSize, spacing } from '../theme';
 import { useTheme } from '../theme/ThemeProvider';
 
 type OfflineStatus = 'loading' | 'slow' | 'ready' | 'unsupported' | 'error' | 'reopen' | 'development';
-const OfflineContext = createContext<{ status: OfflineStatus; retry: () => void }>({
+const OfflineContext = createContext<{ status: OfflineStatus; retry: () => void; holds?: Set<symbol> }>({
   status: 'loading', retry: () => {},
 });
 
-function watchOffline(report: (status: OfflineStatus) => void) {
+/** Holds are scoped to this wallet, including its mounted but hidden tabs. */
+export function useUpdateHold(blocked: boolean) {
+  const { holds } = useContext(OfflineContext);
+  useLayoutEffect(() => {
+    if (!holds || !blocked) return;
+    const token = Symbol();
+    holds.add(token);
+    return () => { holds.delete(token); };
+  }, [blocked, holds]);
+}
+
+function watchOffline(report: (status: OfflineStatus) => void, holds: Set<symbol>,
+  readStatus: () => Promise<SyncStatus | null>) {
   const workers = browserWorkers();
   if (!workers) {
     report('unsupported');
     return;
   }
   const build = document.querySelector<HTMLMetaElement>('meta[name="trippocket-build"]')?.content;
+  const updates = watchUpdates(workers, holds, readStatus);
   let disposed = false;
   let installing: ServiceWorker | null = null;
   let port: MessagePort | undefined;
@@ -47,7 +62,13 @@ function watchOffline(report: (status: OfflineStatus) => void) {
       timer = setTimeout(() => finish('error'), 10000);
       port.onmessage = ({ data }) => {
         if (disposed || port !== channel.port1 || workers.controller !== worker) return;
-        if (data?.version !== 'trippocket-pilot-' + build) return finish('reopen');
+        if (data?.version !== 'trippocket-pilot-' + build) {
+          if (data?.ready === true && /^trippocket-pilot-[a-f0-9]{20}$/.test(data.version)) {
+            updates.replacementReady(worker, data.version);
+          }
+          return finish('reopen');
+        }
+        if (data.ready === true) updates.currentReady(data.version);
         finish(data.ready === true ? 'ready' : 'error');
       };
       worker.postMessage({ type: 'OFFLINE_STATUS' }, [channel.port2]);
@@ -81,6 +102,7 @@ function watchOffline(report: (status: OfflineStatus) => void) {
   })();
   return () => {
     disposed = true;
+    updates.dispose();
     clear();
     workers.removeEventListener('controllerchange', checkController);
   };
@@ -88,13 +110,15 @@ function watchOffline(report: (status: OfflineStatus) => void) {
 
 // Install immediately after login, but only display status in the profile.
 export function WebPilotStatus({ children }: { children: ReactNode }) {
+  const readStatus = useAccount()?.refreshStatus;
+  const [holds] = useState(() => new Set<symbol>());
   const [status, setStatus] = useState<OfflineStatus>(__DEV__ ? 'development' : 'loading');
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt(n => n + 1), []);
 
   useEffect(() => {
-    if (!__DEV__) return watchOffline(setStatus);
-  }, [attempt]);
+    if (!__DEV__ && readStatus) return watchOffline(setStatus, holds, readStatus);
+  }, [attempt, holds, readStatus]);
   useEffect(() => {
     if (status === 'ready') {
       // Best effort only. Browser policy can decline persistent storage.
@@ -105,7 +129,7 @@ export function WebPilotStatus({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('online', retry);
   }, [status, retry]);
 
-  return <OfflineContext.Provider value={{ status, retry }}>{children}</OfflineContext.Provider>;
+  return <OfflineContext.Provider value={{ status, retry, holds }}>{children}</OfflineContext.Provider>;
 }
 
 export function useUpdateWorkers(): ServiceWorkerContainer | undefined {

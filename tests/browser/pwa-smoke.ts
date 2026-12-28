@@ -10,6 +10,7 @@
  * PWA_SIGNUP=1 exercises enrollment with a test challenge and in-memory mail.
  * PWA_HISTORY=1 imports a synthetic multi-year wallet and exercises its reports.
  * PWA_DAILY=1 checks calculator edits, local dates, swipe cancellation and the saved record.
+ * PWA_AUTOUPDATE=1 checks fast delivery and a hands-free upgrade with a draft and a second tab.
  * PWA_CONFLICTS=1 checks device preferences and shared settings in two signed-in profiles.
  * With PWA_UPGRADE_FROM it checks offline cleanup of three legacy conflicts after a worker upgrade.
  * PWA_UPGRADE_FROM points at the previous local dist-web-pilot for an offline update.
@@ -33,6 +34,7 @@ import { withTenant } from '../../server/src/db/tenant';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
 import { checkDailyEntry } from './daily-entry';
+import { checkAutoUpdate, nextRelease, watchHourlyCheck } from './auto-update';
 import { checkLongHistory } from './long-history';
 import { checkSettingConflicts } from './settings-conflicts';
 import { checkUpgrade, upgradeVersions } from './upgrade';
@@ -68,6 +70,10 @@ const signup = process.env.PWA_SIGNUP === '1';
 const history = process.env.PWA_HISTORY === '1';
 const conflicts = process.env.PWA_CONFLICTS === '1';
 const daily = process.env.PWA_DAILY === '1';
+const autoUpdate = process.env.PWA_AUTOUPDATE === '1';
+assert.ok(!autoUpdate || (!daily && !history && !signup && !handoff && !conflicts && !upgradeFrom &&
+  !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
+  'Run automatic update checks separately from the other browser scenarios');
 assert.ok(!daily || (!history && !signup && !handoff && !conflicts && !upgradeFrom && !useDeviceKey &&
   !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
   'Run daily entry checks separately from the other browser scenarios');
@@ -182,7 +188,8 @@ function resolveStatic(pathname: string, root: string): string {
   return candidate;
 }
 
-let offerWorkerUpdate = false;
+let nextBuild: Awaited<ReturnType<typeof nextRelease>> | undefined;
+let rollout: 'current' | 'wrong-shell' | 'ready' = 'current';
 let delayStartDocument: Promise<void> | null = null;
 let changedAsset: { path: string; offline: boolean } | null = null;
 
@@ -206,10 +213,11 @@ async function serveStatic(
     file = path.join(root, 'index.html');
   }
   let source = await readFile(file);
+  if (nextBuild && rollout !== 'current') {
+    if (url.pathname === '/service-worker.js') source = nextBuild.worker;
+    if (file === path.join(root, 'index.html') && rollout === 'ready') source = nextBuild.html;
+  }
   if (url.pathname === changedAsset?.path) source = Buffer.concat([source, Buffer.from('\n')]);
-  const body = offerWorkerUpdate && file.endsWith('service-worker.js')
-    ? Buffer.from(source.toString().replace('trippocket-pilot-', 'trippocket-pilot-test-update-'))
-    : source;
   const login = isLoginPath(url.pathname);
   res.writeHead(200, {
     'Content-Security-Policy': login ? securityPolicies.login : securityPolicies.app,
@@ -225,7 +233,7 @@ async function serveStatic(
         ? 'no-cache'
         : 'public, max-age=60',
   });
-  res.end(body);
+  res.end(source);
 }
 
 function proxyApi(req: IncomingMessage, res: ServerResponse): void {
@@ -407,6 +415,7 @@ async function homeScreenStart(page: Page): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  if (autoUpdate) nextBuild = await nextRelease(currentDist);
   const versions = upgradeFrom && await upgradeVersions(upgradeFrom, currentDist);
   const caddy = await readFile(path.join(process.cwd(), 'deploy/Caddyfile'), 'utf8');
   const policies = [...caddy.matchAll(/Content-Security-Policy "([^"\n]+)"/g)];
@@ -543,6 +552,7 @@ async function main(): Promise<void> {
     }
     if (!responsive) await checkLoginChallenge(context, STATIC_ORIGIN);
     const page = await context.newPage();
+    if (autoUpdate) await watchHourlyCheck(page);
     if (signup) {
       await simulateEmbeddedBrowser(page, STATIC_ORIGIN);
       // Only the loopback login page uses the fake provider. Keeping a
@@ -631,6 +641,18 @@ async function main(): Promise<void> {
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
     if (handoff) return await checkDeviceTransfer(page, mailer, emailA);
+    if (nextBuild) {
+      await waitForController(page);
+      const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
+      return await checkAutoUpdate(page, installedStart, nextBuild, mode => { rollout = mode; },
+        amounts => withTenant(runtime, owner, async client => {
+          const records = await client.query('SELECT amount FROM transactions WHERE owner_id=$1 ORDER BY amount', [owner]);
+          assert.deepEqual(records.rows.map(row => Number(row.amount)), amounts);
+          const journal = await client.query(
+            "SELECT count(*) AS n FROM sync_journal WHERE owner_id=$1 AND entity='transactions'", [owner]);
+          assert.equal(Number(journal.rows[0].n), amounts.length);
+        }));
+    }
     if (daily) {
       const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
       const expected = await checkDailyEntry(page, ARTIFACTS);
@@ -1632,7 +1654,8 @@ async function main(): Promise<void> {
 
     console.log('7b. an available service worker update waits for the current wallet');
     if (!page.url().endsWith('/settings')) await page.getByRole('button', { name: 'Настройки', exact: true }).click();
-    offerWorkerUpdate = true;
+    nextBuild = await nextRelease(currentDist);
+    rollout = 'ready';
     await page.getByText('Проверить обновления', { exact: true }).click();
     await page.getByText(/Обновление готово/).waitFor();
     assert.equal(await page.evaluate(async () => !!(await navigator.serviceWorker.ready).waiting), true);

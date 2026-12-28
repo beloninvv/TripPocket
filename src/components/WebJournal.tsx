@@ -12,6 +12,7 @@ import { journalAmount } from '../repositories/fundLedger';
 import { useTheme } from '../theme/ThemeProvider';
 import { MonthNav, ProfileButton } from './WalletUI';
 import { journalStyles } from './journalStyles';
+import { useUpdateHold } from './WebPilotStatus';
 
 type Props = {
   month: number;
@@ -52,6 +53,7 @@ export function WebJournal(p: Props) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [revealedId, setRevealedId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  useUpdateHold(!!deleting || !!revealedId || (searchOpen && !!p.query));
   const filtered = p.typeFilter !== null || p.sphereFilter !== null || p.query.trim().length > 0;
   const pending = p.transactions.some(tx => tx.fund_operation === 'purchase' && tx.fund_share == null);
   const awaitingRows = p.loading && p.transactions.length === 0;

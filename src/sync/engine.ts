@@ -50,6 +50,9 @@ import { compareVersion, isVersionString } from './decimal';
 import { ConflictChangedError } from './errors';
 import { validateEntityData, validateEntityKey } from './validate';
 import { SyncProtocolError, validatePullResponse, validatePushResponse } from './wire';
+import { subscribeLocalChanges } from './localChanges';
+
+const LOCAL_CHANGE_DELAY_MS = 1_500;
 
 export type SyncEngineOptions = {
   db: SyncDatabase;
@@ -177,6 +180,9 @@ export class SyncEngine {
   private abort: AbortController | null = null;
   private stopped = true;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private timerDueAt: number | null = null;
+  private localChangeDueAt: number | null = null;
+  private unsubscribeLocalChanges: (() => void) | null = null;
   private closed = false;
   private accountChanged = false;
   private failures = 0;
@@ -214,16 +220,21 @@ export class SyncEngine {
     if (!this.stopped || this.closed) return;
     this.stopped = false;
     this.accountChanged = false;
+    this.unsubscribeLocalChanges = subscribeLocalChanges(this.db, () => this.onLocalChange());
     this.schedule(0);
   }
 
   /** Aborts HTTP work and waits for the current cycle to settle. */
   async stop(): Promise<void> {
     this.stopped = true;
+    this.unsubscribeLocalChanges?.();
+    this.unsubscribeLocalChanges = null;
+    this.localChangeDueAt = null;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    this.timerDueAt = null;
     this.abort?.abort();
     const running = this.running;
     if (running) {
@@ -239,6 +250,24 @@ export class SyncEngine {
   async close(): Promise<void> {
     await this.stop();
     this.closed = true;
+  }
+
+  /**
+   * Best-effort departure flush. Only accelerates a pending local commit;
+   * callers never await HTTP and an in-flight cycle keeps its single flight.
+   */
+  flushLocalChangeSoon(): void {
+    if (!this.canScheduleLocalChange() || this.localChangeDueAt === null) return;
+    this.localChangeDueAt = this.now();
+    if (this.running) return;
+    // A microtask avoids waiting for a background-throttled browser timer.
+    // Recheck because stop/close or another trigger can run before it does.
+    void Promise.resolve().then(() => {
+      if (!this.canScheduleLocalChange() || this.localChangeDueAt === null || this.running) return;
+      return this.runOnce();
+    }).catch((error: unknown) => {
+      if (!this.stopped && !this.closed) this.applyError(error);
+    });
   }
 
   /**
@@ -265,14 +294,27 @@ export class SyncEngine {
     }
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.timerDueAt = null;
+    // This cycle includes all commits made before it started. Later commits
+    // retain a bounded follow-up, including ones arriving during pull.
+    this.localChangeDueAt = null;
     this.running = this.withLock(() => this.cycle()).finally(() => {
       this.running = null;
       // An immediate retry after a network change also resets the periodic loop.
       if (this.stopped || this.closed || this.accountChanged || this.status.state === 'paused_auth') return;
       const retryAt = this.status.nextRetryAt;
-      this.schedule(retryAt !== null && retryAt > this.now()
+      const delay = retryAt !== null && retryAt > this.now()
         ? retryAt - this.now()
-        : this.backoffDelay(this.status.state));
+        : this.backoffDelay(this.status.state);
+      const localDueAt = this.localChangeDueAt;
+      const localPending = localDueAt !== null &&
+        (this.status.state === 'success' || this.status.state === 'conflict');
+      if (!localPending) this.localChangeDueAt = null;
+      if (localPending && localDueAt <= this.now()) {
+        this.flushLocalChangeSoon();
+        return;
+      }
+      this.schedule(localPending ? Math.min(delay, localDueAt - this.now()) : delay);
     });
     return this.running;
   }
@@ -282,11 +324,32 @@ export class SyncEngine {
     return this.lock(`trippocket-sync:${this.serverUserId}`, task);
   }
 
+  private canScheduleLocalChange(): boolean {
+    if (this.stopped || this.closed || this.accountChanged ||
+        this.status.state === 'paused_auth') return false;
+    // Local writes cannot bypass an offline/server backoff or Retry-After.
+    // The existing timer will drain the durable queue when retries are due.
+    return this.status.state !== 'offline' && this.status.state !== 'error' &&
+      (this.status.nextRetryAt === null || this.status.nextRetryAt <= this.now());
+  }
+
+  private onLocalChange(): void {
+    if (!this.canScheduleLocalChange()) return;
+    this.localChangeDueAt ??= this.now() + LOCAL_CHANGE_DELAY_MS;
+    if (this.running) return;
+    // Coalesce a burst without postponing startup, a poll, or the first save.
+    if (this.timerDueAt === null || this.localChangeDueAt < this.timerDueAt) {
+      this.schedule(Math.max(0, this.localChangeDueAt - this.now()));
+    }
+  }
+
   private schedule(delayMs: number): void {
     if (this.stopped || this.closed) return;
     if (this.timer) clearTimeout(this.timer);
+    this.timerDueAt = this.now() + delayMs;
     this.timer = setTimeout(() => {
       this.timer = null;
+      this.timerDueAt = null;
       const retryAt = this.status.nextRetryAt;
       if (retryAt !== null && retryAt > this.now()) {
         this.schedule(retryAt - this.now());

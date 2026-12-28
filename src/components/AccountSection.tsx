@@ -15,6 +15,7 @@ import type { SessionInfo } from '../providers/auth/types';
 import type { SyncStatus } from '../sync/types';
 import { ProductMetricsSettings } from './ProductMetricsSettings';
 import { BuildStatus } from './BuildStatus';
+import { useUpdateHold } from './WebPilotStatus';
 import { RequestTimeout } from '../lib/requestDeadline';
 import { confirmAction, notify } from './feedback';
 import { Colors, fontSize, fontWeight, radius, spacing } from '../theme';
@@ -76,6 +77,7 @@ export function AccountSection() {
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [sessionsBusy, setSessionsBusy] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  useUpdateHold(sessionsBusy || loggingOut);
 
   const loadSessions = useCallback(async () => {
     if (!account) return;

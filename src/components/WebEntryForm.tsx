@@ -11,6 +11,7 @@ import { useProductActivity } from '../providers/auth/MetricsProvider';
 import type { ProductActivity } from '../services/productActivity';
 import { ProfileButton } from './WalletUI';
 import { DateField } from './DateField';
+import { useUpdateHold } from './WebPilotStatus';
 
 const amountCharacters = /^[0-9.,+*/()\s-]*$/;
 
@@ -94,6 +95,7 @@ export function WebEntryForm(p: Props) {
   const icon = (name: keyof typeof Ionicons.glyphMap, color = colors.textMuted, size = 18) =>
     <Ionicons name={name} color={color} size={size} />;
   const [calculator, setCalculator] = useState(false);
+  useUpdateHold(calendar || calculator || pasteRejected);
   // Keep the draft blocked until the user explicitly picks another source.
   const missingFund = expense && !!p.paymentFundId && !fund;
   const payment = missingFund ? '' : fund ? 'fund:' + fund.id : p.paymentMethod;
