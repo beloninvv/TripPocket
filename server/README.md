@@ -1,11 +1,15 @@
-# TripPocket server (foundation)
+# TripPocket API
 
-This package is a Node.js/TypeScript/Fastify API with PostgreSQL and Better
-Auth Email OTP for the self-hosted TripPocket plan. It implements the
-server-side half of the offline-first sync protocol: an authenticated,
-durable, owner-scoped push/pull endpoint set for the nine app entities. It
-deliberately has **no generic business CRUD routes and no web frontend yet**.
-The mobile app is unchanged by this package.
+This Fastify service handles email sign-in, sessions, product metrics and
+offline sync for the [TripPocket PWA](../docs/pwa.md). The web client is
+built from the repository root and served separately. It sends wallet
+changes through owner-scoped push and pull endpoints. Expo Go keeps its
+own SQLite wallet until the user [imports an export](../README.md#перенос-из-expo-go).
+
+The [deployment guide](../docs/pilot-https.md) covers production.
+[Local integration tests](#commands) require a disposable PostgreSQL database.
+Check the [migration list](#database-model) and [registration policy](#registration)
+before updating an existing installation.
 
 ## What is implemented
 
@@ -26,7 +30,8 @@ The mobile app is unchanged by this package.
 - Session listing, single-session revocation, revoke-others and sign-out.
   Sign-out reports a retryable failure when the database cannot revoke the
   server session; it never claims success in that case.
-- Admin-only CLI for invitations and bounded authentication-state pruning.
+- Admin-only CLI for membership, registration, product reports and bounded
+  authentication-state pruning.
   There is no public admin endpoint.
 - PostgreSQL migrations for Better Auth plus the TripPocket business schema
   (spheres, categories, trips, transactions, templates, rates, funds,
@@ -52,7 +57,7 @@ The mobile app is unchanged by this package.
 
 ## Requirements
 
-- Node.js 22.12 or newer.
+- Use Node.js 24 LTS (24.3 or later in the 24.x line) for both the API and the PWA.
 - PostgreSQL 15 or newer (the schema uses column-list `ON DELETE SET NULL`).
 - Docker (for the local disposable PostgreSQL instance).
 - A Cloudflare Turnstile widget whose action is `trippocket-otp`.
@@ -62,7 +67,7 @@ The mobile app is unchanged by this package.
 
 ```sh
 cd server
-cp .env.example .env
+cp -n .env.example .env
 ```
 
 Fill `.env` with real values. At minimum:
@@ -90,8 +95,8 @@ creates `trippocket_migrator` and `trippocket_app`, the `trippocket`
 development database and the disposable `trippocket_test` integration
 database; on an external PostgreSQL server, create the runtime role and the
 migration role before running `npm run db:migrate`. The migration role owns the
-schema; the runtime role only receives the grants in
-`004_runtime_grants.sql`.
+schema. The initial runtime grants are in `004_runtime_grants.sql`.
+Apply the later migrations too, including the grants for sync and registration.
 
 For local mail, run Mailpit or MailHog and set `SMTP_HOST=127.0.0.1`,
 `SMTP_PORT=1025`, `SMTP_SECURE=false`, `SMTP_REQUIRE_TLS=false`, and leave
@@ -101,7 +106,10 @@ If another local service already uses port `55432`, set
 `TRIPPOCKET_DB_PORT=55433` (or another free port) in `.env`, update the
 `DATABASE_URL`/`MIGRATION_DATABASE_URL` ports, and recreate the container.
 
-To reset the disposable database:
+**Deleting the Compose volume destroys every database on it**, including
+any manual phone wallet sharing this instance. Use the commands below
+only for an isolated, disposable installation. To add a missing test
+database to an existing volume, skip this block and follow the next one.
 
 ```sh
 docker compose down -v
@@ -280,7 +288,7 @@ pending daily uploads remain compatible. The legacy database field
 `consent_id` is an opaque generation, not evidence of consent.
 
 The admin CLI renders an aggregate HTML report via
-`npm run --silent admin -- metrics report`. Redirect it outside all web roots.
+`npm --silent run admin -- metrics report`. Redirect it outside all web roots.
 `npm run admin -- metrics erase <email>` removes the history and persists
 an operator exclusion. Raw events, enrollment and days are excluded from
 wallet dumps. Check the daily prune job for a full batch or backlog.
@@ -558,6 +566,17 @@ and does not replace, the PostgreSQL per-email and global delivery budgets.
   relationships before declaring the restore successful. The readiness check
   alone does not read all wallets.
   See the [migration and recovery procedure](../docs/financial-encryption.md).
+- `008_fund_entry_personal.sql` adds personal shares, returns and home currency
+  conversion fields for fund operations.
+- `009_transaction_payment_method.sql` preserves card and cash labels. Older
+  transactions may have an unknown payment method.
+- `010_fund_archive.sql` adds archiving without deleting entries or changing totals.
+- `011_product_metrics.sql` introduces product metrics. `012_pilot_usage.sql`
+  adds usage events and operator exclusions. Exclusions survive a wallet
+  restore, while event history and the current collection generation do not.
+  See [collection and retention](../docs/personal-pilot.md#статистика-приложения).
+- `013_registration.sql` adds [registration controls](#registration) and
+  first-sign-in notices. The policy and notice queue are omitted from backups.
 - Business tables use composite primary keys and composite foreign keys that
   include `owner_id`, preventing cross-owner links while allowing IDs such as
   `sphere_travel` to repeat per owner.
@@ -664,37 +683,22 @@ The command is idempotent and bounded per run; schedule it often enough that a
 backlog can drain. It never deletes live verification challenges or unexpired
 sessions, and it is not executable by the runtime role.
 
-## Verification performed for this stage
+## Release verification
 
-- `server`: `npm run typecheck` — pass.
-- `server`: `npm run build` — pass.
-- `server`: `npm test` — 64 unit tests in 13 suites pass. New coverage:
-  sync wire validation, strict entity/owner fields, settings allowlist,
-  collision-safe rates keys, decimal/timestamp/int64 handling, flag
-  normalization, canonical fingerprints and the sync admission guard.
-- `server`: `npm run test:integration` against real PostgreSQL 16 — 16 tests
-  pass in the disposable `trippocket_test` database (7 existing auth/RLS tests
-  plus 9 sync protocol tests). The sync tests cover all nine entities,
-  owner isolation, idempotency replay and conflicts, atomic rollback, CAS and
-  tombstones, dependencies, concurrent pushes, paginated commit-ordered pulls,
-  exact numeric/timestamp preservation, auth/CSRF and payload limits.
-- `server`: `006_sync.sql` applied as the sixth migration; readiness now
-  requires it and checks forced RLS on all four sync tables.
-- `repository root`: `npx tsc --noEmit` — pass with `server` excluded from the
-  Expo typecheck.
-- `server`: built server smoke test — `/healthz` and `/readyz` returned `200`
-  with `{"status":"ok"}` against the test database.
-- `server`: admin CLI smoke test — maintenance prune, invite add/list/remove
-  worked.
-- `server`: `npm audit --omit=dev` — 0 vulnerabilities.
-- repository root: `npx tsc --noEmit` — pass with `server` excluded from the
-  Expo typecheck.
+Run the [commands](#commands) on the revision to be released. Unit tests
+cover sign-in, admission limits, sessions, privacy and sync validation.
+Use a disposable database for integration tests covering isolation, RLS,
+idempotency, conflicts, dependency checks and paginated pulls. Then run the
+[client and browser scenarios](../docs/pwa.md#браузерные-проверки) on the
+same disposable instance, one suite at a time. A passing build alone does
+not verify real mail delivery, public TLS or a backup restore.
 
-## Known gaps before production
+See [release checks](../docs/personal-pilot.md#выпуск-и-проверка) for the
+test-to-production order and [release notes](../docs/agent-handoff.md#что-проверено)
+for results tied to a specific build.
 
-- The PWA frontend is implemented in the repository root; see the
-  [current handoff](../docs/agent-handoff.md). This package has no generic
-  business CRUD routes: the sync endpoints are its business-data API.
+## Operational limitations
+
 - `006_sync.sql` does **not** backfill business rows that already existed on
   the server. A device syncing for the first time only sees rows written
   through the sync protocol after this migration. If the deployment already
@@ -721,16 +725,15 @@ sessions, and it is not executable by the runtime role.
   the documented cron/systemd timer and monitor whether batches keep up.
 - OTP send and verify decisions serialize on PostgreSQL advisory locks. This is
   intentional at low volume; revisit if throughput grows.
-- Real SMTP, real Cloudflare Turnstile and public TLS termination remain
-  unverified. Automated auth tests use fakes; local device testing also covers
-  HTTPS and `Secure` cookies. Verify the real integrations in staging.
+- Automated auth tests use a test mailer and simulated challenges. Verify
+  SMTP, Turnstile, HTTPS and `Secure` cookies on the target deployment after
+  changes to the login page, proxy or provider configuration.
 - TLS termination is expected at a reverse proxy. Configure
   `TRUSTED_PROXY_CIDRS` correctly and preserve `Origin`/`Host` headers.
 - No account deletion or automated bounce handling yet. JSON export exists in
   the PWA; encrypted backup/restore is implemented in `deploy/`, documented in
-  [self-hosting](../docs/self-hosting.md).
+  [backup and recovery](../docs/backup-options.md).
 - Session cookie expiry is not slid on every refresh; the cookie currently
-  lasts 30 days from sign-in while the database session may refresh. Revisit
-  before launch.
+  lasts 30 days from sign-in while the database session may refresh.
 - The admin CLI prints invited addresses by design. Keep its shell access
   restricted.

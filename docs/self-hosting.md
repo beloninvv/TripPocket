@@ -4,10 +4,16 @@ For a converted database, follow the [financial encryption runbook](financial-en
 before startup and restore. The base Compose file alone does not provide the
 wrapping key. Keep it separate from the restic repository and its credentials.
 
-This document describes a production-like, single-machine deployment of the
-TripPocket sync server and web build, reachable only through a named Cloudflare
-tunnel. It is written for a Linux host (Ubuntu/Debian is assumed) and an
-operator who is comfortable with SSH, Docker and DNS.
+**Choose the matching deployment guide first.** The current production
+service uses [Tailscale Funnel](pilot-https.md#условия-для-funnel). The
+[private test environment](home-server-stage.md) has its own database, keys
+and certificates. Neither needs a second public route.
+
+This guide covers the alternative single-machine setup with a named
+Cloudflare Tunnel on Linux (Ubuntu or Debian). Its proxy trust settings,
+public TLS path and network diagram apply to that setup. For an existing
+installation, check the selected edge and Compose project before running
+deployment, backup or restore commands.
 
 The package lives in [`deploy/`](../deploy). It does not change the mobile app,
 the server source or the existing development setup.
