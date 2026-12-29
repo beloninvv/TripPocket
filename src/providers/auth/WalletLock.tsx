@@ -10,7 +10,7 @@ import {
   unlockWithDeviceKey, verifyPin, type Enroll,
 } from './devicePin';
 import { deviceKeyAvailable, usableHost } from './deviceKey';
-import { useUpdateHold } from '../../components/WebPilotStatus';
+import { useUpdateHold, WebPilotStatus } from '../../components/WebPilotStatus';
 
 type Lock = { owner: string; enabled: boolean; setEnabled: (enabled: boolean) => void; lock: () => void };
 type Mode = 'unlock' | 'enable' | 'disable' | 'enroll' | 'revoke';
@@ -91,35 +91,33 @@ export function WalletLock({ owner, children }: { owner: string; children: React
   }, [resume, locked]);
 
   const attempt = generation.current;
-  if (locked) {
-    const compact = height < 490;
+  const compact = height < 490;
+  const content = locked ? (
     // The PWA's normal safe-area shell is unmounted while the wallet is locked.
     // CSS env() takes effect during rotation, without waiting for a resize callback.
-    return (
-      <div style={{
-        display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, backgroundColor: colors.background,
-        padding: 'env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)',
-      }}>
-        <ScrollView testID="wallet-locked" contentContainerStyle={[styles.screen, compact && styles.compact]}
-          keyboardShouldPersistTaps="handled">
-          {!compact && <>
-            <View style={[styles.seal, { backgroundColor: colors.primaryMuted }]}>
-              <Ionicons name="lock-closed-outline" size={35} color={colors.primary} />
-            </View>
-            <Text style={[styles.brand, { color: colors.primary }]}>TripPocket</Text>
-          </>}
-          <PinForm key={resume} owner={owner} mode="unlock" onDone={() => {
-            if (generation.current === attempt && !document.hidden) setLocked(false);
-          }} />
-        </ScrollView>
-      </div>
-    );
-  }
-  return (
+    <div style={{
+      display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, backgroundColor: colors.background,
+      padding: 'env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)',
+    }}>
+      <ScrollView testID="wallet-locked" contentContainerStyle={[styles.screen, compact && styles.compact]}
+        keyboardShouldPersistTaps="handled">
+        {!compact && <>
+          <View style={[styles.seal, { backgroundColor: colors.primaryMuted }]}>
+            <Ionicons name="lock-closed-outline" size={35} color={colors.primary} />
+          </View>
+          <Text style={[styles.brand, { color: colors.primary }]}>TripPocket</Text>
+        </>}
+        <PinForm key={resume} owner={owner} mode="unlock" onDone={() => {
+          if (generation.current === attempt && !document.hidden) setLocked(false);
+        }} />
+      </ScrollView>
+    </div>
+  ) : (
     <LocalLock.Provider value={{ owner, enabled, setEnabled, lock: () => setLocked(true) }}>
       {children}
     </LocalLock.Provider>
   );
+  return <WebPilotStatus locked={locked}>{content}</WebPilotStatus>;
 }
 
 export function PinSettings() {
@@ -195,6 +193,7 @@ function PinForm({ owner, mode, onDone, onCancel }: {
   const [error, setError] = useState('');
   const [seconds, setSeconds] = useState(0);
   const [enroll, setEnroll] = useState<Enroll | null>(null);
+  useUpdateHold(busy || !!value || !!first || !!enroll || !!error || seconds > 0);
   const canUnlock = mode === 'unlock' && enrolled(owner);
   const supported = useDeviceSupport(canUnlock);
   const lifecycle = useRef<AbortController | null>(null);

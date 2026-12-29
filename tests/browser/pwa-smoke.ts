@@ -41,6 +41,7 @@ import { checkFutureEntries } from './future-entries';
 import { checkAccountRecovery, interruptFirstSetup } from './account-recovery';
 import { checkFirstUse } from './first-use';
 import { checkAutoUpdate, nextRelease, watchHourlyCheck } from './auto-update';
+import { checkUpdateActions } from './update-actions';
 import { checkLongHistory } from './long-history';
 import { checkSettingConflicts } from './settings-conflicts';
 import { checkUpgrade, upgradeVersions } from './upgrade';
@@ -79,7 +80,9 @@ const history = process.env.PWA_HISTORY === '1';
 const conflicts = process.env.PWA_CONFLICTS === '1';
 const daily = process.env.PWA_DAILY === '1';
 const guide = process.env.PWA_GUIDE === '1';
-const autoUpdate = process.env.PWA_AUTOUPDATE === '1';
+const updateActions = process.env.PWA_AUTOUPDATE === 'actions';
+const autoUpdate = process.env.PWA_AUTOUPDATE === '1' || updateActions;
+assert.ok(!updateActions || !upgradeFrom, 'Use the current build to test update actions');
 const recovery = process.env.PWA_RECOVERY === '1';
 assert.ok(!recovery || (!guide && !daily && !history && !signup && !handoff && !conflicts && !autoUpdate && !upgradeFrom &&
   !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
@@ -209,6 +212,8 @@ function resolveStatic(pathname: string, root: string): string {
 let nextBuild: Awaited<ReturnType<typeof nextRelease>> | undefined;
 let rollout: 'current' | 'wrong-shell' | 'ready' = 'current';
 let delayStartDocument: Promise<void> | null = null;
+let delayUpdateDocument: Promise<void> | undefined;
+const updateRequests: string[] = [];
 let changedAsset: { path: string; offline: boolean } | null = null;
 
 async function serveStatic(
@@ -217,6 +222,10 @@ async function serveStatic(
 ): Promise<void> {
   const url = new URL(req.url ?? '/', STATIC_ORIGIN);
   if (url.pathname === '/' && delayStartDocument) await delayStartDocument;
+  if (updateActions && rollout === 'ready') {
+    updateRequests.push(url.pathname);
+    if (url.pathname === '/index.html') await delayUpdateDocument;
+  }
   if (changedAsset?.path === url.pathname && changedAsset.offline) {
     req.socket.destroy();
     return;
@@ -689,6 +698,21 @@ async function main(): Promise<void> {
     if (autoUpdate) {
       await waitForController(page);
       const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
+      if (updateActions) {
+        await checkUpdateActions(page, installedStart, currentDist, ARTIFACTS, (release, gate) => {
+          nextBuild = release;
+          delayUpdateDocument = gate;
+          rollout = 'ready';
+          updateRequests.length = 0;
+          return updateRequests;
+        });
+        await withTenant(runtime, owner, async client => {
+          const records = await client.query('SELECT count(*) AS n FROM transactions WHERE owner_id=$1', [owner]);
+          assert.equal(Number(records.rows[0].n), 0);
+        });
+        console.log('Update actions passed without adding a purchase.');
+        return;
+      }
       const update = versions ? { current: versions.before, next: versions.after } : nextBuild;
       assert.ok(update);
       await checkAutoUpdate(page, installedStart, update, mode => { servedDist = currentDist; rollout = mode; },
