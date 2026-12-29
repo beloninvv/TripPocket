@@ -16,6 +16,15 @@ export const ENTITY_TABLES: Record<SyncEntity, string> = {
 
 export const SYNC_SCHEMA_VERSION = 1;
 
+const META_COLUMNS = '(key TEXT PRIMARY KEY, value TEXT NOT NULL)';
+
+/** Call inside one transaction, on a proven empty account file only. */
+export async function initializeAccountOwner(db: SyncDatabase, ownerId: string): Promise<void> {
+  await db.execAsync(`CREATE TABLE sync_meta ${META_COLUMNS};`);
+  await setMeta(db, 'server_user_id', ownerId);
+  await setMeta(db, 'bootstrap_origin', 'fresh_seed');
+}
+
 const SETTINGS_LIST = SYNCED_SETTING_KEYS.map((key) => `'${key}'`).join(', ');
 
 type TriggerSpec = {
@@ -102,10 +111,7 @@ function captureTriggers(spec: TriggerSpec): string {
  */
 export async function ensureSyncSchema(db: SyncDatabase): Promise<void> {
   await db.execAsync(`
-    CREATE TABLE IF NOT EXISTS sync_meta (
-      key   TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
+    CREATE TABLE IF NOT EXISTS sync_meta ${META_COLUMNS};
 
     CREATE TABLE IF NOT EXISTS sync_shadow (
       entity     TEXT NOT NULL,

@@ -387,9 +387,9 @@ export async function runMigrations(db: SQLiteDatabase): Promise<void> {
     if (migration.version > current) {
       await db.withTransactionAsync(async () => {
         await migration.up(db);
+        // A killed first launch must not re-run a committed CREATE or ALTER.
+        await db.execAsync(`PRAGMA user_version = ${migration.version}`);
       });
-      // PRAGMA не принимает плейсхолдеры — версия из нашего кода, не из ввода
-      await db.execAsync(`PRAGMA user_version = ${migration.version}`);
     }
   }
 }

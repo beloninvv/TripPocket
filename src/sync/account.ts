@@ -1,7 +1,7 @@
 import { assertSameOwner, bootstrapAccount, isBootstrapComplete } from './bootstrap';
 import { serializedTransaction, flushWrites, type SyncDatabase } from './db';
 import { SyncHttpError, SyncNetworkError, type SyncTransport } from './transport';
-import { ensureSyncSchema, getMeta, setMeta } from './schema';
+import { ensureSyncSchema, getMeta, initializeAccountOwner, setMeta } from './schema';
 import { clearDeviceSettingSyncState } from './store';
 import { settleMatchingSettings } from './settingMatches';
 import { SyncEngine, type SyncEngineOptions } from './engine';
@@ -19,9 +19,10 @@ export class SyncAccountMismatchError extends Error {
   constructor(
     readonly fileName: string,
     readonly storedOwner: string | null,
-    readonly requestedOwner: string
+    readonly requestedOwner: string,
+    readonly canRestore = false
   ) {
-    super('This account database belongs to another server user');
+    super('Cannot verify ownership of this account database');
     this.name = 'SyncAccountMismatchError';
   }
 }
@@ -40,6 +41,8 @@ export type AccountResumePolicy = 'revalidate' | 'trusted_offline';
 export type AccountDependencies = {
   /** Opens (or creates) a SQLite file. Relative names live in the app data dir. */
   openDatabase(fileName: string): Promise<SyncDatabase>;
+  /** The web login gate can offer a separate file for the signed-in account. */
+  allowServerCopy?: boolean;
   /** Runs the existing app migrations on the account file. */
   migrate(db: SyncDatabase): Promise<void>;
   /** Deterministic hash of the server user id, e.g. SHA-256 hex. */
@@ -224,7 +227,23 @@ export type OpenAccountOptions = {
    * online open revalidates the session first.
    */
   resumePolicy?: AccountResumePolicy;
+  /** Explicit choice on the error screen, only after an online owner check. */
+  restoreFromServer?: boolean;
 };
+
+type SwitchOptions = Pick<OpenAccountOptions, 'resumePolicy' | 'restoreFromServer'>;
+
+/** A missing user_version alone is insufficient proof that the file is new. */
+async function inspectAccountFile(db: SyncDatabase) {
+  const schema = await db.getFirstAsync<{ objects: number; meta: number | null }>(
+    `SELECT count(*) AS objects, max(name='sync_meta' AND type='table') AS meta
+     FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' AND name <> 'android_metadata'`, []
+  );
+  if (!schema) throw new Error('Cannot inspect account database');
+  if (schema.meta) return { fresh: false, owner: await getMeta(db, 'server_user_id') };
+  const version = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version', []);
+  return { fresh: schema.objects === 0 && version?.user_version === 0, owner: null };
+}
 
 /**
  * Opens an account-specific database, applies migrations and the sync schema,
@@ -241,8 +260,10 @@ export type OpenAccountOptions = {
 export async function openAccountSync(options: OpenAccountOptions): Promise<AccountSync> {
   const { deps, serverUserId } = options;
   const hash = await deps.hashUserId(serverUserId);
-  const fileName = accountFileName(serverUserId, hash);
+  let fileName = accountFileName(serverUserId, hash);
   const now = deps.now ?? Date.now;
+  const resumePolicy = options.resumePolicy ?? deps.resumePolicy ?? 'revalidate';
+  // Both files share the same lock, including across old and updated tabs.
   const lockName = `trippocket-account:${fileName}`;
 
   const lock = deps.accountLock ? await deps.accountLock.acquire(lockName) : null;
@@ -250,28 +271,47 @@ export async function openAccountSync(options: OpenAccountOptions): Promise<Acco
   let committed = false;
   try {
     db = await deps.openDatabase(fileName);
-    const versionRow = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version', []);
-    const fresh = (versionRow?.user_version ?? 0) === 0;
+    let file = await inspectAccountFile(db);
+    if (!file.fresh && file.owner !== serverUserId) {
+      // Never migrate, clear, rebind or upload a file of unknown ownership.
+      if (!deps.allowServerCopy) throw new SyncAccountMismatchError(fileName, file.owner, serverUserId);
+      const original = file;
+      const originalName = fileName;
+      await db.closeAsync?.();
+      db = null;
+      // Expo's web SQLite VFS limits paths to 64 bytes, including room
+      // for a journal. Keep the full owner hash and shorten the prefix.
+      fileName = originalName.replace(ACCOUNT_FILE_PREFIX, 'trippocket-copy-');
+      db = await deps.openDatabase(fileName);
+      file = await inspectAccountFile(db);
+      if (file.fresh) {
+        const online = resumePolicy === 'revalidate';
+        if (!online || !options.restoreFromServer) {
+          throw new SyncAccountMismatchError(originalName, original.owner, serverUserId, online);
+        }
+        await assertSameOwner(resolveTransport(deps, serverUserId), serverUserId);
+      } else if (file.owner !== serverUserId) {
+        // A second unverified file must never be recycled or replaced either.
+        throw new SyncAccountMismatchError(fileName, file.owner, serverUserId);
+      }
+    }
+
+    // Persist the owner before the first business migration. If the process
+    // stops mid-install, the next launch can safely continue the same seed.
+    const fresh = file.fresh;
+    if (fresh) {
+      await serializedTransaction(db, tx => initializeAccountOwner(tx, serverUserId));
+    }
 
     await deps.migrate(db);
     await ensureSyncSchema(db);
 
     const storedOwner = await getMeta(db, 'server_user_id');
-    if (storedOwner !== null && storedOwner !== serverUserId) {
+    if (storedOwner !== serverUserId) {
       throw new SyncAccountMismatchError(fileName, storedOwner, serverUserId);
     }
-    const existingOrigin = await getMeta(db, 'bootstrap_origin');
-    const origin = fresh ? 'fresh_seed' : 'existing_local';
-    if (storedOwner === null) {
-      if (!fresh) {
-        throw new SyncAccountMismatchError(fileName, null, serverUserId);
-      }
-      await serializedTransaction(db, async (tx) => {
-        await setMeta(tx, 'server_user_id', serverUserId);
-        if (existingOrigin === null) await setMeta(tx, 'bootstrap_origin', origin);
-      });
-    } else if (existingOrigin === null) {
-      await serializedTransaction(db, (tx) => setMeta(tx, 'bootstrap_origin', origin));
+    if (await getMeta(db, 'bootstrap_origin') === null) {
+      await serializedTransaction(db, tx => setMeta(tx, 'bootstrap_origin', 'existing_local'));
     }
 
     // Reconcile legacy settings before either bootstrap or offline resume.
@@ -281,7 +321,6 @@ export async function openAccountSync(options: OpenAccountOptions): Promise<Acco
     });
 
     const transport = resolveTransport(deps, serverUserId);
-    const resumePolicy = options.resumePolicy ?? deps.resumePolicy ?? 'revalidate';
     let resumedOffline = false;
 
     if (await isBootstrapComplete(db)) {
@@ -379,7 +418,7 @@ export class AccountSyncManager {
 
   switchTo(
     serverUserId: string,
-    options: { resumePolicy?: AccountResumePolicy } = {}
+    options: SwitchOptions = {}
   ): Promise<AccountSync> {
     if (this.closed) return Promise.reject(new Error('Account manager is closed'));
     // Every call is queued behind previous switches. Returning the currently
@@ -399,7 +438,7 @@ export class AccountSyncManager {
 
   private async doSwitch(
     serverUserId: string,
-    options: { resumePolicy?: AccountResumePolicy } = {}
+    options: SwitchOptions = {}
   ): Promise<AccountSync> {
     if (this.closed) throw new Error('Account manager is closed');
     if (this.current?.serverUserId === serverUserId) return this.current;
@@ -419,6 +458,7 @@ export class AccountSyncManager {
       deps: this.deps,
       identity: { ownerId: serverUserId, generation },
       resumePolicy: options.resumePolicy,
+      restoreFromServer: options.restoreFromServer,
     });
     this.generation = generation;
     this.current = next;

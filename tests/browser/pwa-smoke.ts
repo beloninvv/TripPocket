@@ -11,6 +11,7 @@
  * PWA_HISTORY=1 imports a synthetic multi-year wallet and exercises its reports.
  * PWA_DAILY=1 checks calculator edits, local dates, swipe cancellation and the saved record.
  * PWA_GUIDE=1 checks the offline examples and the local feedback composer, with fake share and clipboard.
+ * PWA_RECOVERY=1 interrupts first setup and isolates a server copy from unsent local edits.
  * PWA_AUTOUPDATE=1 checks fast delivery and a hands-free upgrade with a draft and a second tab.
  * Pair it with PWA_UPGRADE_FROM for a real previous release that supports auto-update.
  * PWA_CONFLICTS=1 checks device preferences and shared settings in two signed-in profiles.
@@ -36,6 +37,7 @@ import { withTenant } from '../../server/src/db/tenant';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
 import { checkDailyEntry } from './daily-entry';
+import { checkAccountRecovery, interruptFirstSetup } from './account-recovery';
 import { checkFirstUse } from './first-use';
 import { checkAutoUpdate, nextRelease, watchHourlyCheck } from './auto-update';
 import { checkLongHistory } from './long-history';
@@ -75,6 +77,10 @@ const conflicts = process.env.PWA_CONFLICTS === '1';
 const daily = process.env.PWA_DAILY === '1';
 const guide = process.env.PWA_GUIDE === '1';
 const autoUpdate = process.env.PWA_AUTOUPDATE === '1';
+const recovery = process.env.PWA_RECOVERY === '1';
+assert.ok(!recovery || (!guide && !daily && !history && !signup && !handoff && !conflicts && !autoUpdate && !upgradeFrom &&
+  !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
+  'Run server copy recovery in its own disposable profile');
 assert.ok(!guide || (!daily && !history && !signup && !handoff && !conflicts && !autoUpdate && !upgradeFrom &&
   !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
   'Run first-use examples separately from the other browser scenarios');
@@ -640,6 +646,7 @@ async function main(): Promise<void> {
       await page.emulateMedia({ colorScheme });
       await assertViewportTheme(page, colorScheme);
     }
+    if (recovery) await interruptFirstSetup(page, STATIC_ORIGIN);
     await login(page, mailer, emailA);
     await page.getByTestId('metrics-notice').waitFor();
     assert.equal(await homeScreenStart(page), installedStart);
@@ -649,6 +656,16 @@ async function main(): Promise<void> {
     const form = page.locator('.tp-entry');
     await form.getByText('Еда', { exact: true }).waitFor();
     if (handoff) return await checkDeviceTransfer(page, mailer, emailA);
+    if (recovery) {
+      await waitForController(page);
+      const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
+      return await checkAccountRecovery(page, STATIC_ORIGIN, ARTIFACTS,
+        (amount, note) => addTransaction(page, amount, note),
+        () => withTenant(runtime, owner, async client => {
+          const records = await client.query('SELECT amount FROM transactions WHERE owner_id=$1', [owner]);
+          assert.deepEqual(records.rows.map(row => Number(row.amount)), [125]);
+        }));
+    }
     if (guide) {
       await waitForController(page);
       const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);

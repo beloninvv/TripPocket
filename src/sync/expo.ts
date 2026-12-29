@@ -49,6 +49,7 @@ export function createAccountDependencies(
   const isWeb = Platform.OS === 'web';
   return {
     openDatabase: openAccountDatabase,
+    allowServerCopy: isWeb,
     migrate: async (db) => runMigrations(db as unknown as SQLite.SQLiteDatabase),
     hashUserId,
     createTransport: (serverUserId) =>

@@ -23,6 +23,7 @@ import {
   type AccountSyncManager,
 } from '../../sync/account';
 import { AccountIdentityMismatchError, type AccountIdentity } from '../../sync/identity';
+import { SyncAccountChangedError } from '../../sync/errors';
 import { SyncLockBusyError, SyncLockUnsupportedError } from '../../sync/lock';
 import { createAccountSyncManager } from '../../sync/expo';
 import { subscribeLocalChanges } from '../../sync/localChanges';
@@ -68,10 +69,19 @@ type GateState =
       identity: AccountIdentity;
     }
   | { kind: 'locked'; reason: 'busy' | 'unsupported' }
-  | { kind: 'error'; reason: 'network' | 'storage' | 'wrongOwner' | 'generic' }
+  | { kind: 'error'; reason: 'network' | 'storage' | 'wrongOwner' | 'unknownOwner' | 'generic'; restoreOwner?: string }
   | { kind: 'suspended'; reason: 'auth' | 'accountChanged' | 'signedOut' };
 
 type OpeningPhase = 'session' | 'local' | 'restore';
+
+function ownerError(error: SyncAccountMismatchError | AccountIdentityMismatchError): GateState {
+  const file = error instanceof SyncAccountMismatchError ? error : null;
+  return {
+    kind: 'error',
+    reason: file?.storedOwner === null ? 'unknownOwner' : 'wrongOwner',
+    restoreOwner: file?.canRestore ? file.requestedOwner : undefined,
+  };
+}
 
 function redirectToLogin(reason?: string): void {
   if (typeof window === 'undefined') return;
@@ -161,9 +171,9 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
   );
 
   const openAccount = useCallback(
-    async (user: CachedAccount, resumePolicy: 'revalidate' | 'trusted_offline') => {
+    async (user: CachedAccount, resumePolicy: 'revalidate' | 'trusted_offline', restoreFromServer = false) => {
       if (suspended.current) return;
-      const account = await manager.switchTo(user.ownerId, { resumePolicy });
+      const account = await manager.switchTo(user.ownerId, { resumePolicy, restoreFromServer });
       const language = await getSetting('language');
       setLanguage(LANGUAGES.includes(language as Language) ? language as Language : DEFAULT_LANGUAGE);
       if (suspended.current) {
@@ -189,7 +199,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
     [manager]
   );
 
-  const boot = useCallback(async (): Promise<void> => {
+  const boot = useCallback(async (restoreOwner?: string): Promise<void> => {
     if (booting.current) return booting.current;
     suspended.current = false;
     setOpeningPhase('session');
@@ -207,7 +217,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
         me = await fetchMe(cachedOffline ? { timeoutMs: 1500 } : undefined);
       } catch (error) {
         if (isTransientAuthFailure(error)) {
-          const cached = readCachedAccount();
+          const cached = restoreOwner ? null : readCachedAccount();
           if (cached) {
             try {
               setOpeningPhase('local');
@@ -232,7 +242,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
                 openError instanceof AccountIdentityMismatchError
               ) {
                 if (readCachedAccount()?.ownerId === cached.ownerId) clearCachedAccount();
-                setState({ kind: 'error', reason: 'wrongOwner' });
+                setState(ownerError(openError));
                 return;
               }
               setState({ kind: 'error', reason: 'storage' });
@@ -255,6 +265,13 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
         return;
       }
 
+      // Another tab may have changed the session since the offer was displayed.
+      if (restoreOwner && restoreOwner !== me.id) {
+        clearCachedAccount();
+        redirectToLogin('account_changed');
+        return;
+      }
+
       // Do not retain a previous owner's offline access if the new bootstrap fails.
       const previous = readCachedAccount();
       if (previous && previous.ownerId !== me.id) clearCachedAccount();
@@ -262,7 +279,8 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
         setOpeningPhase(previous?.ownerId === me.id ? 'local' : 'restore');
         await openAccount(
           { ownerId: me.id, name: me.name || me.email, email: me.email },
-          'revalidate'
+          'revalidate',
+          restoreOwner === me.id
         );
       } catch (error) {
         if (isUnauthorized(error)) {
@@ -278,12 +296,17 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
           setState({ kind: 'locked', reason: 'unsupported' });
           return;
         }
+        if (error instanceof SyncAccountChangedError) {
+          clearCachedAccount();
+          redirectToLogin('account_changed');
+          return;
+        }
         if (
           error instanceof SyncAccountMismatchError ||
           error instanceof AccountIdentityMismatchError
         ) {
           if (readCachedAccount()?.ownerId === me.id) clearCachedAccount();
-          setState({ kind: 'error', reason: 'wrongOwner' });
+          setState(ownerError(error));
           return;
         }
         if (error instanceof SyncNetworkError) {
@@ -677,33 +700,27 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
       );
     }
 
-    const title =
-      state.reason === 'network'
-        ? t('account.networkTitle')
-        : state.reason === 'wrongOwner'
-          ? t('account.wrongOwnerTitle')
-          : state.reason === 'storage'
-            ? t('account.storageTitle')
-            : t('account.errorTitle');
-    const body =
-      state.reason === 'network'
-        ? t('account.networkBody')
-        : state.reason === 'wrongOwner'
-          ? t('account.wrongOwnerBody')
-          : state.reason === 'storage'
-            ? t('account.storageBody')
-            : t('account.errorBody');
+    const key = state.reason === 'generic' ? 'error' : state.reason;
+    const restoreOwner = state.restoreOwner;
     return (
-      <View style={styles.center}>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.bodyText}>{body}</Text>
-        <Pressable style={styles.button} onPress={() => void boot()}>
-          <Text style={styles.buttonText}>{t('account.retry')}</Text>
-        </Pressable>
-        <Pressable style={styles.linkButton} onPress={() => void signOutAnyway()}>
-          <Text style={styles.linkText}>{t('account.signOutAnyway')}</Text>
-        </Pressable>
-      </View>
+      <SafeAreaView style={styles.openingScreen}>
+        <ScrollView contentContainerStyle={styles.openingContent}>
+          <Text style={styles.title}>{t(`account.${key}Title`)}</Text>
+          <Text style={styles.bodyText}>{t(`account.${key}Body`)}</Text>
+          {restoreOwner && <>
+            <Text style={styles.bodyText}>{t('account.serverCopyHint')}</Text>
+            <Pressable accessibilityRole="button" style={styles.button} onPress={() => void boot(restoreOwner)}>
+              <Text style={styles.buttonText}>{t('account.openServerCopy')}</Text>
+            </Pressable>
+          </>}
+          <Pressable accessibilityRole="button" style={restoreOwner ? styles.linkButton : styles.button} onPress={() => void boot()}>
+            <Text style={restoreOwner ? styles.linkText : styles.buttonText}>{t('account.retry')}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" style={styles.linkButton} onPress={() => void signOutAnyway()}>
+            <Text style={styles.linkText}>{t('account.signOutAnyway')}</Text>
+          </Pressable>
+        </ScrollView>
+      </SafeAreaView>
     );
   })();
 
@@ -760,6 +777,7 @@ const makeStyles = (colors: Colors) =>
     },
     buttonText: {
       color: colors.onPrimary,
+      textAlign: 'center',
       fontSize: fontSize.md,
       fontWeight: fontWeight.semibold,
     },
