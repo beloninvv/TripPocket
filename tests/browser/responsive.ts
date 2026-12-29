@@ -18,6 +18,10 @@ const profiles = [
   { width: 568, height: 320, colorScheme: 'dark', top: 0, bottom: 0, side: 0 },
   { width: 844, height: 390, colorScheme: 'dark', top: 0, bottom: 21, side: 47 },
 ] as const;
+const entryProfiles = [
+  { width: 568, height: 320, colorScheme: 'light', top: 0, bottom: 0, side: 0 },
+  ...profiles,
+] as const;
 
 export async function runResponsiveSuite(page: Page, directory: string, signIn: () => Promise<void>) {
   const session = page.context().browser()?.browserType().name() === 'chromium'
@@ -36,7 +40,8 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   async function check(screen: string, lastAction: Locator, focus: 'top' | 'action' = 'top') {
     await lastAction.waitFor();
     console.log('Checking ' + screen);
-    for (const profile of profiles) {
+    const checkAmount = screen === 'entry' || screen === 'en-entry';
+    for (const profile of checkAmount ? entryProfiles : profiles) {
       const { width, height, colorScheme } = profile;
       const { top, bottom, side } = session ? profile : { top: 0, bottom: 0, side: 0 };
       const label = [screen, width, colorScheme].join('-');
@@ -49,8 +54,8 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
         await document.fonts.ready;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       });
-      if (['login', 'entry', 'en-locked'].includes(screen)) await assertViewportTheme(page, colorScheme);
-      const issues = await lastAction.evaluate((action, { width, height, top, bottom, side }) => {
+      if (checkAmount || ['login', 'en-locked'].includes(screen)) await assertViewportTheme(page, colorScheme);
+      const issues = await lastAction.evaluate((action, { width, height, top, bottom, side, checkAmount }) => {
         let root = action.closest<HTMLElement>('.tp-page,.tp-entry,.tp-edit-entry,.tp-trip-form,.tp-sheet-body,main');
         if (!root) {
           root = action.parentElement!;
@@ -61,6 +66,17 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
         window.scrollTo(0, 0);
         document.body.scrollTop = 0;
         scroller.scrollTop = 0;
+        // Check before Playwright scrolls to the action. The fixed footer shortens the visible area.
+        if (checkAmount) {
+          const input = scroller.querySelector<HTMLInputElement>('.entry-amount input');
+          const clip = scroller.getBoundingClientRect();
+          const box = input?.getBoundingClientRect();
+          if (input?.value !== '1234,56' || !box || !box.width || !box.height) {
+            problems.push('missing entered amount');
+          } else if (box.top < clip.top - 1 || box.bottom > clip.bottom + 1) {
+            problems.push(`amount y=${box.top}…${box.bottom} outside entry-scroll y=${clip.top}…${clip.bottom}`);
+          }
+        }
         if (innerWidth !== width || innerHeight !== height || document.documentElement.scrollWidth > width + 1) {
           problems.push('unexpected page viewport ' + innerWidth + '×' + innerHeight);
         }
@@ -88,7 +104,7 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
           }
         }
         return problems;
-      }, { width, height, top, bottom, side });
+      }, { width, height, top, bottom, side, checkAmount });
       if (focus === 'top') await shot(label);
       await lastAction.evaluate(node => node.scrollIntoView({ block: 'center' }));
       await lastAction.tap({ trial: true });
@@ -136,8 +152,11 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   const entry = page.locator('.tp-entry');
   const chips = entry.locator('.entry-chips');
   await chips.getByText('Еда', { exact: true }).tap();
-  await entry.locator('.entry-amount input').fill('1234,56');
+  const amount = entry.locator('.entry-amount input');
+  await amount.fill('1234,56');
+  await amount.blur();
   await check('entry', entry.locator('.entry-save'));
+  await keyboard('amount', amount, entry.locator('.entry-save'));
   await entry.locator('.entry-calculator').tap();
   await check('calculator', entry.locator('.entry-math button').last());
   await entry.locator('.entry-calculator').tap();
@@ -292,6 +311,8 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await page.getByTestId('backup-cancel').tap();
   await visible('English').tap();
   await tab('Add');
+  await amount.fill('1234,56');
+  await amount.blur();
   await check('en-entry', entry.locator('.entry-line input'));
   await tab('Journal');
   await check('en-journal', record);

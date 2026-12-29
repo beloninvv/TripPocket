@@ -377,4 +377,8 @@ const entryStyles = `
   .tp-entry .entry-amount { margin-top:4px }
   .tp-entry .entry-math { margin:0 0 8px }
 }
+@media (orientation:landscape) and (max-height:360px) {
+  .tp-entry .entry-amount { min-height:64px; margin-top:0 }
+  .tp-entry .entry-amount input { font-size:40px; min-height:44px }
+}
 `;
