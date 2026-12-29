@@ -15,6 +15,14 @@
 
 ## Точка продолжения
 
+Принятой PWA `2243b93c` соответствует [релиз на GitHub](https://github.com/beloninvv/TripPocket/releases/tag/pwa-2243b93c).
+При сверке [PR #2](https://github.com/beloninvv/TripPocket/pull/2) все 75 файлов
+совпали с архивом. Коммит `060b6b5` принят без переустановки, дерево слияния
+`e234a5d` совпало, [проверка main](https://github.com/beloninvv/TripPocket/actions/runs/52567719977) прошла.
+Ветка `main` защищена. Для следующей задачи запустите
+[`bash scripts/ci.sh`](../README.md#полная-проверка-перед-отправкой) из полного
+клона. На Mac с Apple Silicon учитывайте разницу ARM64 и x64 при проверке жестов.
+
 С 29 декабря 2026 года новые выпуски проводим через PR в `main`.
 До установки на домашний тест нужны ревью и успешная проверка
 [`checks`](../.github/workflows/checks.yml) на текущем коммите PR.

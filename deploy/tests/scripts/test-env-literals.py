@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import uuid
 
 root = Path(__file__).resolve().parents[3]
 with tempfile.TemporaryDirectory(prefix='trippocket-render-') as name:
@@ -43,8 +44,9 @@ with tempfile.TemporaryDirectory(prefix='trippocket-render-') as name:
     probe = deploy / 'probe.yaml'
     probe.write_text('services:\n  probe:\n    image: alpine:3.22.2\n    network_mode: none\n'
                      '    env_file:\n      - path: ./secrets/runtime.env\n        format: raw\n')
-    output = subprocess.run(['docker', 'compose', '--env-file', str(deploy / 'compose.env'),
-                             '-f', str(probe), 'config', '--format', 'json'], check=True,
+    compose = ['docker', 'compose', '-p', f'trippocket-render-{uuid.uuid4().hex}',
+               '--env-file', str(deploy / 'compose.env'), '-f', str(probe)]
+    output = subprocess.run(compose + ['config', '--format', 'json'], check=True,
                             capture_output=True, text=True)
     # `compose config` escapes dollars for a re-loadable model. The actual
     # container below, rather than that serialized representation, is the
@@ -55,9 +57,8 @@ with tempfile.TemporaryDirectory(prefix='trippocket-render-') as name:
     for file in ('runtime.env', 'migrator.env', 'backup.env'):
         assert (deploy / 'secrets' / file).stat().st_mode & 0o777 == 0o600
     # Actual container receives precisely the configured bytes too.
-    output = subprocess.run(['docker', 'compose', '--env-file', str(deploy / 'compose.env'),
-                             '-f', str(probe), 'run', '--rm', '--no-deps', 'probe',
-                             'sh', '-c', 'printf %s "$SMTP_PASS"'], check=True,
+    output = subprocess.run(compose + ['run', '--rm', '--no-deps', 'probe',
+                                       'sh', '-c', 'printf %s "$SMTP_PASS"'], check=True,
                             capture_output=True)
     assert output.stdout == expected.encode(), 'Container credential changed'
     (deploy / '.env').write_text((deploy / '.env').read_text() + 'INVALID LINE\n')

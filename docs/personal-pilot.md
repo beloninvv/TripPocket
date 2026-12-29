@@ -295,12 +295,13 @@ HTML-отчёты и создать свежий зашифрованный сн
 - В [одноразовой БД PostgreSQL](pwa.md#браузерные-проверки) последовательно выполнить серверный
   `npm run test:integration`, затем из корня `npm run test:sync:e2e`,
   `npm run test:web:e2e`, `PWA_WEBAUTHN=1 npm run test:web:e2e`
-  и `PWA_BROWSER=webkit npm run test:web:e2e`. Если совместимого WebKit
-  ещё нет, из корня выполнить `node_modules/.bin/playwright-core install webkit`.
-  Режим WebAuthn включает виртуальный аутентификатор Chrome на localhost
+  и `PWA_BROWSER=webkit npm run test:web:e2e`. Для выборочных проверок
+  на Mac установить браузеры из корня проекта командой
+  `node_modules/.bin/playwright-core install chromium webkit`.
+  Режим WebAuthn включает виртуальный аутентификатор Chromium на localhost
   без ключей пользователя.
   Для матрицы размеров задать `PWA_RESPONSIVE=1` отдельно для каждого браузера.
-  Ещё одним отдельным прогоном задать `PWA_SIGNUP=1` в Chrome и WebKit
+  Ещё одним отдельным прогоном задать `PWA_SIGNUP=1` в Chromium и WebKit
   для регистрации с тестовой почтой и проверки однократного уведомления.
   Проверить, что тесты с PostgreSQL действительно выполнились без пропусков.
 - Запустить `bash deploy/tests/scripts/run-all.sh` и

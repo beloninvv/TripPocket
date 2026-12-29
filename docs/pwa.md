@@ -297,6 +297,18 @@ await manager.close();
 
 ## Браузерные проверки
 
+Для [полного прогона CI в Docker](../README.md#полная-проверка-перед-отправкой)
+достаточно `bash scripts/ci.sh`. Устанавливать браузеры на компьютер
+нужно только для выборочных запусков вне контейнера. После `npm ci`
+в корне проекта установите Chromium и WebKit из той же версии Playwright.
+
+```bash
+# macOS
+node_modules/.bin/playwright-core install chromium webkit
+# Linux с системными зависимостями
+node_modules/.bin/playwright-core install --with-deps chromium webkit
+```
+
 **Быстрая проверка в изоляции.** После установки [зависимостей](../README.md#локальная-разработка)
 и сборки PWA выполните `bash scripts/ci-postgres.sh` с локальным Docker.
 Сценарий создаёт одноразовый PostgreSQL 16 в памяти со случайными паролями
@@ -304,10 +316,10 @@ await manager.close();
 SQLite с сервером и основной браузерный сценарий в Chromium. Затем в Chromium
 и WebKit выполняет `PWA_DAILY`, `PWA_HISTORY` и проверку вёрстки.
 При выходе он останавливает свой контейнер с автоудалением.
-Понадобятся свободные порты 8787 и 8788. На macOS используется установленный
-Google Chrome. Для второй части установите WebKit командой
-`node_modules/.bin/playwright-core install webkit`. В Linux сразу установите
-оба браузера через `node_modules/.bin/playwright-core install --with-deps chromium webkit`.
+Понадобятся свободные порты 8787 и 8788. Системный Chrome не используется.
+Chromium отправляет сенсорный жест через CDP и проверяет следующее касание.
+В WebKit перетаскивание имитируется мышью. Поведение Safari на физическом
+iPhone проверяйте отдельно.
 
 **Для отдельных сценариев** подготовьте [тестовый PostgreSQL](../server/README.md#quick-start)
 с отдельными ролями. Укажите `TEST_DATABASE_URL` и `TEST_MIGRATION_DATABASE_URL`
@@ -318,9 +330,7 @@ Google Chrome. Для второй части установите WebKit ком
 в окружении и завершится с ошибкой при пустом наборе или пропуске тестов.
 
 Сначала соберите PWA, затем запустите серверные интеграционные тесты и
-проверку обмена между SQLite и API. Для браузерных тестов нужен Chrome.
-Для сценариев WebKit установите совместимую версию командой
-`node_modules/.bin/playwright-core install webkit`.
+проверку обмена между SQLite и API.
 
 ```bash
 npm run build:web:pilot
@@ -343,10 +353,10 @@ npm run test:sync:e2e
 команды. Пути вида `/path/to/…` замените путями к сохранённым сборкам.
 
 ```bash
-npm run test:web:e2e # Chrome, вход, записи, офлайн, синхронизация и изоляция аккаунтов
+npm run test:web:e2e # Chromium, вход, записи, офлайн, синхронизация и изоляция аккаунтов
 PWA_BROWSER=webkit npm run test:web:e2e # базовая проверка в WebKit
-PWA_WEBAUTHN=1 npm run test:web:e2e # ключ доступа с виртуальным аутентификатором Chrome
-PWA_HANDOFF=1 npm run test:web:e2e # WebKit → чистый Chrome → WebKit, два PIN и офлайн-удаление
+PWA_WEBAUTHN=1 npm run test:web:e2e # ключ доступа с виртуальным аутентификатором Chromium
+PWA_HANDOFF=1 npm run test:web:e2e # WebKit → чистый Chromium → WebKit, два PIN и офлайн-удаление
 PWA_CONFLICTS=1 npm run test:web:e2e # два профиля, локальные настройки, общая валюта и разные сферы
 PWA_CONFLICTS=1 PWA_UPGRADE_FROM=/path/to/1ab78970/dist-web-pilot npm run test:web:e2e # три старых конфликта, запуск офлайн
 PWA_SIGNUP=1 npm run test:web:e2e # регистрация, ограниченный браузер, повторная загрузка, одно уведомление

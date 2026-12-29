@@ -16,7 +16,13 @@ python3 "$SCRIPT_DIR/test-analytics.py"
 "$SCRIPT_DIR/test-analytics-install.sh"
 python3 -B "$SCRIPT_DIR/../../monitor/test_monitor.py"
 python3 -B "$SCRIPT_DIR/../../observability/test_panels.py"
-node "$SCRIPT_DIR/test-kuma.cjs"
+if [ -n "${TRIPPOCKET_CI_WORKER:-}" ]; then
+  . "$SCRIPT_DIR/../../../scripts/ci/postgres.sh"
+  ci_postgres_validate_worker
+  docker exec "$TRIPPOCKET_CI_WORKER" node /work/deploy/tests/scripts/test-kuma.cjs
+else
+  node "$SCRIPT_DIR/test-kuma.cjs"
+fi
 "$SCRIPT_DIR/test-stack.sh"
 "$SCRIPT_DIR/test-protected-stack.sh"
 echo "all deploy checks passed"

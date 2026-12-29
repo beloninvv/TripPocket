@@ -10,13 +10,16 @@ umask 077
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)
+. "$REPO_ROOT/scripts/ci/postgres.sh"
 DEPLOY_DIR="$REPO_ROOT/deploy"
 TEST_BASE="$DEPLOY_DIR/tests/.tmp"
 FIXTURE="$DEPLOY_DIR/tests/fixtures/webdist"
 
 command -v openssl >/dev/null 2>&1 || { echo "openssl is required" >&2; exit 1; }
 
-PROJECT="trippocket-test-$(date -u +%Y%m%d%H%M%S)-$$"
+# Keep the numeric suffix expected by test-edge-release.py.
+suffix=$(python3 -I -c 'import secrets; print(secrets.randbits(64))')
+PROJECT="trippocket-test-$(date -u +%Y%m%d%H%M%S)-$suffix"
 TEST_ROOT="$TEST_BASE/$PROJECT"
 
 port_in_use() {
@@ -200,7 +203,7 @@ COMPOSE_PROJECT_NAME=${PROJECT}
 PUBLIC_ORIGIN=https://trippocket.test
 PUBLIC_HOSTNAME=trippocket.test
 NODE_IMAGE=node:22.23.5-bookworm-slim
-POSTGRES_IMAGE=postgres:16.16-bookworm
+POSTGRES_IMAGE=$CI_POSTGRES_IMAGE
 CADDY_IMAGE=caddy:2.11.9
 CLOUDFLARED_IMAGE=cloudflare/cloudflared:2026.11.0
 RESTIC_IMAGE=restic/restic:0.20.0

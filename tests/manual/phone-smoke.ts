@@ -55,7 +55,7 @@ async function main() {
   console.log('ok: real TLS verification, host/origin policy and private-file denial');
 
   const browser = await chromium.launch({
-    executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    executablePath: chromium.executablePath(),
     headless: true,
     // This fresh test browser accepts only this leaf's public key; the OS trust store stays unchanged.
     args: [`--ignore-certificate-errors-spki-list=${spki}`, '--no-sandbox',

@@ -57,8 +57,9 @@ before updating an existing installation.
 
 ## Requirements
 
-- Use Node.js 24 LTS (24.3 or later in the 24.x line) for local API and PWA
-  development. CI uses 24.24.0. The [API image](Dockerfile) and
+- Use the Node.js version in [`.nvmrc`](../.nvmrc) for local API and PWA
+  development. Run `bash scripts/ci.sh` from the repository root to reproduce
+  [CI in Docker](../README.md#полная-проверка-перед-отправкой). The [API image](Dockerfile) and
   [Compose deployment](../deploy/compose.yaml) default to Node.js 22.23.5.
 - PostgreSQL 15 or newer (the schema uses column-list `ON DELETE SET NULL`).
 - Docker (for the local disposable PostgreSQL instance).
