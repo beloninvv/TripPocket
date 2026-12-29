@@ -233,11 +233,42 @@
     return true;
   }
   async function fetchJson(path, options) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const deadline = Date.now() + 15_000;
+    let controller = new AbortController();
+    let timer;
+    const expired = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error('Request timed out'));
+        controller.abort();
+      }, 15_000);
+    });
+    const send = () => fetch(path, { ...options, signal: controller.signal });
+    // The standalone login page can only retry the public config, before headers.
+    async function getResponse() {
+      if (path !== '/api/auth-config' || options.method !== 'GET' || navigator.onLine === false) {
+        return send();
+      }
+      const timeout = new Error('Connection timed out');
+      let firstTimer;
+      const stalled = new Promise((_, reject) => {
+        firstTimer = setTimeout(() => reject(timeout), 4000);
+      });
+      try {
+        return await Promise.race([send(), stalled]);
+      } catch (error) {
+        if (!(error instanceof TypeError || error === timeout) || controller.signal.aborted ||
+            navigator.onLine === false || Date.now() >= deadline) throw error;
+        controller.abort();
+        controller = new AbortController();
+        return send();
+      } finally {
+        clearTimeout(firstTimer);
+      }
+    }
     try {
-      const response = await fetch(path, { ...options, signal: controller.signal });
-      const data = response.ok && response.status !== 204 ? await response.json() : null;
+      const response = await Promise.race([getResponse(), expired]);
+      const data = response.ok && response.status !== 204
+        ? await Promise.race([response.json(), expired]) : null;
       return { response, data };
     } finally {
       clearTimeout(timer);
@@ -436,6 +467,7 @@
   (async () => {
     try {
       const { response, data } = await fetchJson('/api/auth-config', {
+        method: 'GET',
         credentials: 'same-origin',
         cache: 'no-store',
         headers: { accept: 'application/json' }

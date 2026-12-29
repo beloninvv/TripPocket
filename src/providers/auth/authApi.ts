@@ -1,4 +1,4 @@
-import { withDeadline } from '../../lib/requestDeadline';
+import { fetchWithDeadline } from '../../lib/requestDeadline';
 import type {
   AuthConfig,
   AuthUser,
@@ -101,20 +101,18 @@ async function request(
   let response: Response;
   let text: string;
   try {
-    ({ response, text } = await withDeadline(async (signal) => {
-      const response = await fetch(path, {
-        ...init,
-        signal,
-        credentials: 'same-origin',
-        cache: 'no-store',
-        headers: {
-          accept: 'application/json',
-          ...(init.body ? { 'content-type': 'application/json' } : {}),
-          ...(init.headers ?? {}),
-        },
-      });
-      return { response, text: response.status === 401 ? '' : await response.text() };
-    }, init.signal, timeoutMs));
+    ({ response, text } = await fetchWithDeadline(path, {
+      ...init,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: {
+        accept: 'application/json',
+        ...(init.body ? { 'content-type': 'application/json' } : {}),
+        ...(init.headers ?? {}),
+      },
+    }, async response => ({
+      response, text: response.status === 401 ? '' : await response.text(),
+    }), timeoutMs));
   } catch (error) {
     throw new AuthNetworkError('Auth request failed', error);
   }

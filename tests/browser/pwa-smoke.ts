@@ -596,8 +596,10 @@ async function main(): Promise<void> {
     await page.addInitScript(() => {
       const original = window.fetch.bind(window);
       window.fetch = (input, init) => {
-        if (String(input) === '/api/me' && sessionStorage.getItem('test-hang-me')) {
-          sessionStorage.removeItem('test-hang-me');
+        const stall = sessionStorage.getItem('test-hang-me');
+        if (String(input) === '/api/me' && stall) {
+          if (stall === 'twice') sessionStorage.setItem('test-hang-me', 'once');
+          else sessionStorage.removeItem('test-hang-me');
           performance.mark('test-me-stalled');
           return new Promise<Response>(() => {});
         }
@@ -1245,10 +1247,20 @@ async function main(): Promise<void> {
     await page.getByText('Проверить обновления', { exact: true }).click();
     await page.getByText('Установлена последняя версия.', { exact: true }).waitFor();
 
-    console.log('3b. timing out a hung fetch and recovering on network wake');
+    console.log('3b. recovering from one hung GET without a second manual sync');
     await page.evaluate(() => sessionStorage.setItem('test-hang-me', 'once'));
+    const retried = page.waitForResponse(r => r.url().endsWith('/api/me') && r.ok(), { timeout: 10000 });
+    await page.getByText('Синхронизировать', { exact: true }).click();
+    await retried;
+    await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 8000 });
+    assert.equal(await page.evaluate(() => performance.getEntriesByName('test-me-stalled').length), 1);
+    console.log('3b. timing out two hung reads within one deadline and recovering on network wake');
+    await page.evaluate(() => sessionStorage.setItem('test-hang-me', 'twice'));
+    const hungAt = Date.now();
     await page.getByText('Синхронизировать', { exact: true }).click();
     await page.getByTestId('sync-diagnosis').filter({ hasText: /15 секунд/ }).waitFor({ timeout: 25_000 });
+    assert.ok(Date.now() - hungAt < 19_000, 'retry must share the original 15s deadline');
+    assert.equal(await page.evaluate(() => performance.getEntriesByName('test-me-stalled').length), 3);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 8000 });
 
