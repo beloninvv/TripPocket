@@ -11,7 +11,7 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       EXPO_NO_TELEMETRY: '1'
       ENV_FILE: /dev/null
@@ -48,6 +48,8 @@ jobs:
           python -m pip install openpyxl==3.1.5
           npm audit --audit-level=high
           npm --prefix server audit --audit-level=high
+          npm audit signatures
+          npm --prefix server audit signatures
       - name: Lint and check types
         run: |
           npm run lint
@@ -71,3 +73,7 @@ jobs:
         run: |
           node_modules/.bin/playwright-core install --with-deps chromium
           bash scripts/ci-postgres.sh
+      - name: Verify the PWA through Caddy and restore disposable backups
+        run: |
+          TEST_REAL_WEB_BUNDLE=1 bash deploy/tests/scripts/run-all.sh
+          bash server/scripts/test-protected-restore.sh
