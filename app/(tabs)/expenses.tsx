@@ -225,7 +225,7 @@ export default function JournalScreen() {
                   {income ? '+' : ''}
                   {formatAmount(item.amount, item.currency)}
                 </Text>
-                {item.fund_operation === 'purchase' ? (
+                {item.fund_operation === 'purchase' && item.fund_share !== item.amount ? (
                   <Text style={styles.amountBase}>{item.fund_share == null ? t('fundReport.indicateShare')
                     : t('fundReport.personalShare', { amount: formatAmount(item.fund_share, item.currency) })}</Text>
                 ) : item.amount_home != null && item.currency !== home ? (

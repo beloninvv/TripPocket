@@ -150,7 +150,7 @@ export default function FundScreen() {
           </View>
         ) : null}
 
-        {stats.bySource.length > 0 ? (
+        {stats.bySource.some(item => item.source !== 'me') ? (
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>{t('funds.bySource')}</Text>
             {stats.bySource.map((s) => (
@@ -191,10 +191,10 @@ export default function FundScreen() {
                   </Text>
                   <Text style={styles.itemSub}>
                     {formatDayLabel(e.spent_at, i18n.language, t('common.today'))}
-                    {' · '}
-                    {returned ? t('fundReport.returned') : sourceLabel(e.source)}
+                    {returned && e.note ? ' · ' + t('fundReport.returned')
+                      : e.source !== 'me' && ' · ' + sourceLabel(e.source)}
                   </Text>
-                  {!deposit && !returned && <Text style={styles.itemSub}>{share == null ? t('fundReport.indicateShare') : t('fundReport.personalShare', { amount: money(share) })}</Text>}
+                  {!deposit && !returned && share !== e.amount && <Text style={styles.itemSub}>{share == null ? t('fundReport.indicateShare') : t('fundReport.personalShare', { amount: money(share) })}</Text>}
                 </View>
                 <Text style={[styles.amount, deposit && { color: colors.success }]}>
                   {deposit ? '+' : '−'}

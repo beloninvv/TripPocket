@@ -41,16 +41,14 @@ const deposit: FundEntryRow = {
   amount: 10000, source: 'me', note: null, spent_at: 0, created_at: 0,
 };
 const paint = 2000;
-const part = 800;
 const giveBack = 1000;
 
 function FundExample({ close }: { close: () => void }) {
   const { t } = useTranslation();
   const [step, setStep] = useState(0);
-  const [shared, setShared] = useState(false);
   const entries: FundEntryRow[] = [
     deposit,
-    { ...deposit, id: 'paint', amount: paint, type: 'expense', source: shared ? null : 'me', personal_amount: shared ? part : paint },
+    { ...deposit, id: 'paint', amount: paint, type: 'expense', personal_amount: paint },
     { ...deposit, id: 'return', amount: giveBack, type: 'expense', is_return: 1 },
   ];
   const stats = computeFundStats(fund, entries.slice(0, step));
@@ -75,15 +73,10 @@ function FundExample({ close }: { close: () => void }) {
     </div>
     <div className="example-explain" aria-live="polite">
       <h3>{t(['guide.start', 'guide.deposited', 'guide.purchased', 'guide.returned'][step])}</h3>
-      <p>{t(['guide.startHint', 'guide.depositedHint', shared ? 'guide.sharedHint' : 'guide.purchasedHint', 'guide.returnedHint'][step])}</p>
+      <p>{t(['guide.startHint', 'guide.depositedHint', 'guide.purchasedHint', 'guide.returnedHint'][step])}</p>
     </div>
-    {step === 2 && <div className="example-share" role="group" aria-label={t('payment.shareTitle')}>
-      <button type="button" aria-pressed={!shared} onClick={() => setShared(false)}>{t('payment.all')}</button>
-      <button type="button" aria-pressed={shared} onClick={() => setShared(true)}>{t('guide.myPart', { amount: rub(part) })}</button>
-    </div>}
     <div className="sheet-actions">
       {step > 0 && <button className="sheet-link" type="button" onClick={() => {
-        setShared(false);
         setStep(finished ? 0 : step - 1);
       }}>{t(finished ? 'guide.restart' : 'guide.back')}</button>}
       <button className="sheet-main" type="button" onClick={() => finished ? close() : setStep(step + 1)}>

@@ -52,7 +52,6 @@ type Props = {
   funds: FundRow[];
   paymentFundId: string;
   onPaymentFund: (id: string) => void;
-  personalShare: ReactNode;
   note: string;
   onNote: (value: string) => void;
   spentAt: number | null;
@@ -246,9 +245,8 @@ export function WebEntryForm(p: Props) {
               </select>
             </label>}
           </div>
-          {fund ? <div className="entry-fund-share">
-            <div className="entry-fund-context">{icon('leaf-outline', colors.primary)} {t('payment.major')} <span>→</span> <strong>{fund.name}</strong></div>
-            {p.personalShare}
+          {fund ? <div className="entry-fund-context">
+            {icon('leaf-outline', colors.primary)} {t('payment.major')} <span>→</span> <strong>{fund.name}</strong>
           </div> : <div className="entry-categories" role="group" aria-label={t('add.pickCategory')}>{p.children}</div>}
           <div className="entry-details">
             <label className="entry-line">
@@ -351,14 +349,7 @@ const entryStyles = `
 .tp-entry .entry-math { justify-content:center; gap:6px; margin:8px 0 0 }
 .tp-entry .entry-math button { justify-content:center; height:40px; width:44px; color:var(--sub); font-size:21px; border-radius:14px }
 .tp-entry .entry-math button:active { background:var(--wash) }
-.tp-entry .entry-fund-share { margin:0 0 20px }
-.tp-entry .entry-fund-context { display:flex; align-items:center; gap:8px; padding:0 0 14px; font-size:14px; color:var(--sub); overflow-wrap:anywhere }
-.tp-entry .entry-fund-share [role=button], .tp-entry .entry-fund-share button {
-  min-height:42px; padding:9px 16px; border:1px solid var(--line); border-radius:24px;
-  background:var(--paper); display:flex; align-items:center; justify-content:center;
-}
-.tp-entry .entry-fund-share input { padding:0 12px; min-height:46px; background:var(--paper); border:1px solid var(--line); border-radius:14px; font-size:16px }
-.tp-entry .entry-fund-share input:focus { border-color:var(--accent) }
+.tp-entry .entry-fund-context { display:flex; align-items:center; gap:8px; padding-bottom:20px; font-size:14px; color:var(--sub); overflow-wrap:anywhere }
 .tp-entry .entry-fund-context strong { color:var(--accent); font-weight:500 }
 .tp-entry .entry-categories { margin:0 0 20px; overflow-wrap:anywhere }
 .tp-entry .entry-line { box-sizing:border-box; width:100%; min-height:51px; gap:10px; font-size:16px }

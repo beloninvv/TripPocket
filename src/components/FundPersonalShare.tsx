@@ -12,21 +12,19 @@ type Props = {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
-  editing?: boolean;
 };
 
-export function FundPersonalShare({ amount, currency, value, onChange, disabled, editing }: Props) {
+export function FundPersonalShare({ amount, currency, value, onChange, disabled }: Props) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const share = amount == null ? null : parsePersonalShare(value, amount);
   const invalid = !!value.trim() && share == null;
-  const summary = editing ? 'guide.purchaseTotals' : share === 0 ? 'guide.paidOther' : 'guide.paid';
   return <View style={[styles.card, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
     <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>{t('payment.shareTitle')}</Text>
     <Text accessibilityLiveRegion={Platform.OS === 'web' ? 'polite' : undefined} style={{
       color: colors.textMuted, fontSize: Platform.OS === 'web' ? 14 : 13, lineHeight: Platform.OS === 'web' ? 20 : 19,
     }}>
-      {Platform.OS === 'web' && amount != null && share != null ? t(summary, {
+      {Platform.OS === 'web' && amount != null && share != null ? t('guide.purchaseTotals', {
         amount: formatAmount(amount, currency), share: formatAmount(share, currency),
       }) : t('payment.shareHint')}
     </Text>

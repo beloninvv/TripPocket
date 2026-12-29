@@ -3,6 +3,7 @@ import { getDb } from '../db';
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { FundEntryRow, FundRow } from '../db/types';
 import { uuid } from '../lib/id';
+import { fundAttribution } from '../lib/fund';
 import {
   deleteActiveFundEntry, deleteEmptyFundRow, FundUnavailableError, setFundArchiveState,
   writeFundEntry, type NewFundEntry,
@@ -100,12 +101,15 @@ export async function getFundEntry(id: string): Promise<FundEntryRow | null> {
   return row ?? null;
 }
 
-export async function addFundEntry(data: NewFundEntry): Promise<void> {
-  return writeFundEntry(getDb(), uuid(), data, false);
+type FundDraft = Omit<NewFundEntry, 'source' | 'personalAmount'>;
+
+export async function addFundEntry(data: FundDraft): Promise<void> {
+  return writeFundEntry(getDb(), uuid(), { ...data, ...fundAttribution(data) }, false);
 }
 
-export async function updateFundEntry(id: string, data: NewFundEntry): Promise<void> {
-  return writeFundEntry(getDb(), id, data, true);
+export async function updateFundEntry(original: FundEntryRow, data: FundDraft, legacyShare: number | null): Promise<void> {
+  if (original.fund_id !== data.fundId) throw new FundUnavailableError();
+  return writeFundEntry(getDb(), original.id, { ...data, ...fundAttribution(data, original, legacyShare) }, true);
 }
 
 export async function deleteFundEntry(id: string): Promise<void> {

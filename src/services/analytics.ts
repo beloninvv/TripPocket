@@ -1,7 +1,7 @@
 import type { FundEntryRow, FundRow, FundSource, SphereRow, TripRow } from '../db/types';
 import type { TransactionWithCategory } from '../repositories/transactionsRepo';
 import { dayCount, daysInMonth, startOfDay, startOfMonth } from '../lib/date';
-import { FUND_SOURCES, personalShare } from '../lib/fund';
+import { personalShare } from '../lib/fund';
 
 export type CategoryStat = {
   categoryId: string;
@@ -427,7 +427,9 @@ export function computeFundStats(
     }
   }
 
-  const bySource = [...FUND_SOURCES, null].flatMap((s) => sources.get(s) ?? []);
+  // Preserve the reporting order for sources that occurred in older wallets.
+  const order: (FundSource | null)[] = ['me', 'my_parents', 'partner_parents', null];
+  const bySource = order.flatMap((s) => sources.get(s) ?? []);
 
   return {
     deposited,

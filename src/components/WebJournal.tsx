@@ -232,7 +232,7 @@ export function WebJournal(p: Props) {
                   </span>
                   <span className={'journal-amount' + (isIncome ? ' journal-positive' : '')}>
                     <strong>{transfer ? '↔ ' : isIncome ? '+' : '−'}{formatAmount(tx.amount, tx.currency)}</strong>
-                    {tx.fund_operation === 'purchase' && <small>{tx.fund_share == null
+                    {tx.fund_operation === 'purchase' && tx.fund_share !== tx.amount && <small>{tx.fund_share == null
                       ? t('fundReport.indicateShare') : t('fundReport.personalShare', { amount: formatAmount(tx.fund_share, tx.currency) })}</small>}
                     {!transfer && (tx.fund_operation !== 'purchase' || tx.fund_share != null) && tx.currency !== p.home && <small>{amount === null
                       ? t('expenses.noRate') : '≈ ' + formatAmount(amount, p.home)}</small>}

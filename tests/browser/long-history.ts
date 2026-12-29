@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from 'playwright-core';
+import type { FundEntryRow } from '../../src/db/types';
 import type { BackupV2 } from '../../src/services/backupImport';
 import { addMonths, startOfMonth } from '../../src/lib/date';
 import { formatAmount } from '../../src/lib/currencies';
@@ -64,10 +65,14 @@ function syntheticWallet(now: number): BackupV2 {
       };
     }),
     funds: [{ id: 'goal', user_id: 'local', name: 'Цель', currency: 'RUB',
-      budget: null, goal: null, target_date: null, created_at: time(1, 0) }],
+      budget: 12000, goal: 10000, target_date: null, created_at: time(1, 0) }],
     fundEntries: [
       { id: 'deposit', user_id: 'local', fund_id: 'goal', type: 'deposit', source: 'me',
         amount: 5000, note: null, spent_at: time(0, 0), created_at: time(0, 0) },
+      { id: 'extra', user_id: 'local', fund_id: 'goal', type: 'deposit', source: 'my_parents',
+        amount: 2000, note: 'Старый взнос', spent_at: time(0, 2), created_at: time(0, 2) },
+      { id: 'more', user_id: 'local', fund_id: 'goal', type: 'deposit', source: 'partner_parents',
+        amount: 3000, note: 'Ещё один взнос', spent_at: time(0, 3), created_at: time(0, 3) },
       { id: 'purchase', user_id: 'local', fund_id: 'goal', type: 'expense', source: null,
         amount: 3000, personal_amount: 150, note: null, spent_at: time(0, 1), created_at: time(0, 1) },
     ],
@@ -185,7 +190,13 @@ export async function checkLongHistory(page: Page, approve: (page: Page) => Prom
   await page.getByText('Экспорт данных (JSON)', { exact: true }).click();
   const restored = JSON.parse(await readFile(await (await download).path(), 'utf8')) as BackupV2;
   assert.equal(restored.transactions.length, data.transactions.length);
-  assert.equal(restored.fundEntries?.length, 2);
+  assert.equal(restored.fundEntries?.length, 4);
+  for (const original of data.fundEntries!) {
+    const saved: FundEntryRow | undefined = restored.fundEntries?.find(row => row.id === original.id);
+    assert.ok(saved);
+    assert.equal(saved.source, original.source);
+    assert.equal(saved.personal_amount, original.personal_amount ?? null);
+  }
   for (const original of data.spheres) {
     const found = restored.spheres.find(s => s.id === original.id)!;
     assert.equal(found.daily_limit, original.daily_limit);
@@ -210,6 +221,59 @@ export async function checkLongHistory(page: Page, approve: (page: Page) => Prom
   await page.locator('.report-details').click();
   await daily.getByText('лимит превышен', { exact: true }).waitFor();
   assert.equal(await major.getByText('лимит превышен').count(), 1);
+  await button('К обзору').click();
+  await checkLegacyFund(page);
   assert.equal(startOfMonth(Date.now()), startOfMonth(now), 'Rerun if the test crossed into a new month');
   console.log('Checked 36 months, limits, original backup fields, journal totals, search, pagination, fund share and savings.');
+}
+
+async function checkLegacyFund(page: Page) {
+  const fund = page.locator('.fund-detail');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const save = page.getByText('Сохранить', { exact: true }).filter({ visible: true });
+  const amount = page.locator('input[placeholder="0"]:visible');
+  const rub = (n: number) => formatAmount(n, 'RUB');
+  await page.getByRole('tab', { name: 'Копилки' }).click();
+  await page.locator('.fund-card').click();
+  await fund.locator('.fd-balance').filter({ hasText: rub(7000) }).waitFor();
+  assert.equal(await fund.locator('.fd-goal [role=progressbar]').getAttribute('aria-valuenow'), '50');
+  await fund.locator('.fd-options summary').click();
+  await button('Настроить копилку').click();
+  await page.getByText('Полный бюджет', { exact: true }).waitFor();
+  assert.equal(await page.getByPlaceholder('200000', { exact: true }).inputValue(), '12000');
+  await button('Отмена').click();
+  await fund.locator('.fd-entry').filter({ hasText: 'Старый взнос' }).click();
+  await page.getByText('Старое пополнение · Мои родители').waitFor();
+  assert.equal(await button('Родители невесты').count(), 0);
+  await save.click();
+  await fund.locator('.fd-entry').filter({ hasText: 'Старый взнос' }).filter({ hasText: 'Мои родители' }).waitFor();
+  await fund.locator('.fd-entry').filter({ hasText: 'Моя часть: 150 ₽' }).click();
+  const share = page.getByRole('textbox', { name: 'Моя часть · RUB', exact: true });
+  await share.waitFor();
+  assert.equal(await share.inputValue(), '150');
+  await share.fill('3001');
+  await page.getByText('Укажите сумму от 0 до полной стоимости покупки.').waitFor();
+  await share.fill('200');
+  await save.click();
+  await fund.locator('.fd-entry').filter({ hasText: 'Моя часть: 200 ₽' }).waitFor();
+  // Even a previously shared fund must only offer personal operations now.
+  await fund.locator('.fd-actions').getByText('Отложить').click();
+  await amount.fill('100');
+  await page.getByText('Остаток и ваши накопления вырастут на 100 ₽. Расходов не будет.').waitFor();
+  assert.equal(await button('Мои родители').count(), 0);
+  assert.equal(await button('Родители невесты').count(), 0);
+  await save.click();
+  await fund.locator('.fd-balance').filter({ hasText: rub(7100) }).waitFor();
+  await fund.locator('.fd-actions').getByText('Потратить').click();
+  await amount.fill('50');
+  await page.getByText('В журнале появится расход на 50 ₽. Он уменьшит остаток копилки.').waitFor();
+  assert.equal(await share.count(), 0);
+  await save.click();
+  await fund.locator('.fd-balance').filter({ hasText: rub(7050) }).waitFor();
+  assert.equal(await fund.locator('.fd-goal [role=progressbar]').getAttribute('aria-valuenow'), '51');
+  await fund.locator('.fd-back').click();
+  await page.locator('.fund-card').waitFor();
+  await page.getByRole('tab', { name: 'Обзор' }).click();
+  await page.getByTestId('report-total').filter({ hasText: rub(199262.5) }).waitFor();
+  assert.equal(await page.getByTestId('report-saved').innerText(), rub(5100));
 }

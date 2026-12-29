@@ -244,13 +244,12 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await page.locator('.tp-funds .tp-how').tap();
   await sheet.locator('.sheet-main').tap();
   await sheet.locator('.sheet-main').tap();
-  await sheet.locator('.example-share button').last().tap();
   await check('guide-fund', sheet.locator('.sheet-main'));
   await sheet.locator('.tp-sheet-close').tap();
   await button('Новая копилка').tap();
-  await page.getByPlaceholder('Например, Свадьба').fill('Путешествие вокруг света');
+  await page.getByPlaceholder('Например, ремонт').fill('Путешествие вокруг света');
   await check('fund-form', button('Сохранить'));
-  await keyboard('fund-form', page.getByPlaceholder('Например, Свадьба'), button('Сохранить'));
+  await keyboard('fund-form', page.getByPlaceholder('Например, ремонт'), button('Сохранить'));
   await button('Сохранить').tap();
   await check('funds', page.locator('.fund-card'));
   await page.locator('.fund-card').tap();
@@ -273,7 +272,8 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await tab('Добавить');
   await entry.locator('.entry-payment select').selectOption({ label: 'Путешествие вокруг света · RUB' });
   await entry.locator('.entry-amount input').fill('99999,89');
-  await button('Всё я').tap();
+  assert.equal(await button('Всё я').count(), 0);
+  assert.ok(await entry.locator('.entry-save').isEnabled());
   await check('fund-purchase', entry.locator('.entry-save'));
   await entry.locator('.entry-payment select').selectOption('card');
   await tab('Копилки');

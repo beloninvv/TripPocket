@@ -9,10 +9,10 @@ import { Button } from '../../src/components/Button';
 import { DateField } from '../../src/components/DateField';
 import { ModalHeader } from '../../src/components/ModalHeader';
 import { TextField } from '../../src/components/TextField';
-import type { FundEntryType, FundRow, FundSource } from '../../src/db/types';
+import type { FundEntryRow, FundEntryType, FundRow } from '../../src/db/types';
 import { evalExpression } from '../../src/lib/calc';
 import { formatAmount } from '../../src/lib/currencies';
-import { FUND_SOURCES, parsePersonalShare } from '../../src/lib/fund';
+import { needsShareEditor, parsePersonalShare, personalShare } from '../../src/lib/fund';
 import {
   addFundEntry,
   deleteFundEntry,
@@ -52,9 +52,7 @@ export default function FundEntryScreen() {
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const saveLock = useRef(false);
-  const [source, setSource] = useState<FundSource | null>(
-    !newReturn && params.type === 'expense' ? null : 'me'
-  );
+  const [original, setOriginal] = useState<FundEntryRow | null>(null);
   const [note, setNote] = useState('');
   const [spentAt, setSpentAt] = useState<number | null>(null); // null = «Сейчас»
   const [dateValid, setDateValid] = useState(true);
@@ -75,12 +73,12 @@ export default function FundEntryScreen() {
         if (!value || (entryId && (!entry || entry.fund_id !== fundId))) throw new Error(t('payment.loadFailed'));
         if (value.is_archived) { setUnavailable(true); return; }
         setFund(value);
+        setOriginal(entry);
         if (entry) {
           setType(entry.type);
           setAmount(String(entry.amount));
-          setSource(entry.source);
           setIsReturn(entry.is_return === 1);
-          const share = entry.personal_amount ?? (entry.source === 'me' ? entry.amount : entry.source ? 0 : null);
+          const share = personalShare(entry);
           setPersonalAmount(share == null ? '' : String(share));
           setNote(entry.note ?? '');
           setSpentAt(entry.spent_at);
@@ -90,20 +88,18 @@ export default function FundEntryScreen() {
     return () => { active = false; };
   }, [fundId, entryId]);
 
-  function pickType(next: FundEntryType) {
-    setType(next);
-    setIsReturn(false);
-    setPersonalAmount('');
-    // Для покупки личная доля всегда указывается явно.
-    setSource(next === 'deposit' ? 'me' : null);
+  function pickType(next: FundEntryType | 'return') {
+    setType(next === 'return' ? 'expense' : next);
+    setIsReturn(next === 'return');
   }
 
   const computed = evalExpression(amount);
   const amountValue = computed != null && computed > 0 ? computed : null;
-  const share = amountValue == null ? null : parsePersonalShare(personalAmount, amountValue);
+  const legacyPurchase = type === 'expense' && !isReturn && needsShareEditor(original);
+  const legacyDeposit = type === 'deposit' && original?.type === 'deposit' && original.source !== 'me';
+  const share = legacyPurchase && amountValue != null ? parsePersonalShare(personalAmount, amountValue) : null;
   const canSave = !unavailable && dateValid && amountValue != null && !saving && !loading && !loadFailed && !!fund
-    && (type === 'deposit' || isReturn || share != null);
-  const sources: FundSource[] = FUND_SOURCES;
+    && (!entryId || original?.id === entryId) && (!legacyPurchase || share != null);
 
   async function onSave() {
     if (saveLock.current || !canSave || amountValue == null) return;
@@ -115,14 +111,12 @@ export default function FundEntryScreen() {
         fundId,
         type,
         amount: amountValue,
-        source: type === 'deposit' ? source : isReturn || share === amountValue ? 'me' as const : share === 0 && source !== 'me' ? source : null,
-        personalAmount: type === 'expense' && !isReturn ? share : null,
         isReturn: type === 'expense' && isReturn,
         note: note.trim() || null,
         spentAt: spentAt ?? Date.now(),
       };
       assertWriteIdentity(identity);
-      if (entryId) await updateFundEntry(entryId, data);
+      if (entryId && original) await updateFundEntry(original, data, share);
       else await addFundEntry(data);
       router.back();
     } catch (error) {
@@ -171,7 +165,7 @@ export default function FundEntryScreen() {
     onChangeText={setAmount}
     placeholder="0"
     placeholderTextColor={colors.textFaint}
-    keyboardType="numbers-and-punctuation"
+    keyboardType={Platform.OS === 'web' ? 'decimal-pad' : 'numbers-and-punctuation'}
     accessibilityLabel={Platform.OS === 'web' ? t('common.amount') : undefined}
     style={styles.amountInput}
     autoFocus={!entryId}
@@ -200,7 +194,7 @@ export default function FundEntryScreen() {
               key={tp}
               style={[styles.typeBtn, (tp === 'return' ? isReturn : type === tp && !isReturn) && styles.typeBtnActive]}
               disabled={loading || saving || loadFailed}
-              onPress={() => tp === 'return' ? (setType('expense'), setIsReturn(true), setSource('me')) : pickType(tp)}
+              onPress={() => pickType(tp)}
               accessibilityRole="button"
               accessibilityLabel={t(tp === 'deposit' ? 'funds.deposit' : tp === 'return' ? 'payment.return' : 'payment.purchase')}
               accessibilityState={{ selected: tp === 'return' ? isReturn : type === tp && !isReturn, disabled: loading || saving || loadFailed }}
@@ -219,34 +213,20 @@ export default function FundEntryScreen() {
           {fund && <Text style={styles.amountCurrency}>{fund.currency}</Text>}
         </View> : amountField}
 
-        {type === 'deposit' ? <View style={styles.section}>
-          <Text style={styles.label}>{t('funds.whose')}</Text>
-          <View style={styles.chipRow}>
-            {sources.map((s) => (
-              <Pressable
-                key={s ?? 'common'}
-                style={[styles.chip, source === s && styles.chipActive]}
-                disabled={loading || saving || loadFailed}
-                onPress={() => setSource(s)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: source === s, disabled: loading || saving || loadFailed }}
-              >
-                {Platform.OS === 'web' && <Ionicons name={s === 'me' ? 'person-outline' : 'people-outline'} size={15} color={source === s ? colors.primary : colors.textMuted} />}
-                <Text style={[styles.chipText, source === s && styles.chipTextActive]}>
-                  {t(`funds.source_${s ?? 'common'}`)}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          {Platform.OS === 'web' && !entryId && fund && amountValue != null &&
-            <Text accessibilityLiveRegion="polite" style={{ color: colors.textMuted, fontSize: 14, lineHeight: 21 }}>
-              {t(source === 'me' ? 'guide.depositMine' : 'guide.depositOther', { amount: formatAmount(amountValue, fund.currency) })}
-            </Text>}
-        </View> : isReturn ? <Text style={{ color: colors.textMuted, fontSize: 14, lineHeight: 21 }}>
+        {legacyDeposit ? <Text style={styles.hint}>
+          {t('funds.originalDeposit', { source: t(`funds.source_${original.source ?? 'common'}`) })}
+        </Text> : isReturn ? <Text style={styles.hint}>
           {t(Platform.OS === 'web' && !entryId ? 'guide.returnHint' : 'payment.returnHint')}
-        </Text> : <FundPersonalShare
-          amount={amountValue} currency={fund?.currency ?? ''} value={personalAmount} onChange={setPersonalAmount} editing={!!entryId}
-          disabled={loading || saving || loadFailed} />}
+        </Text> : legacyPurchase ? <FundPersonalShare
+          amount={amountValue} currency={fund?.currency ?? ''} value={personalAmount} onChange={setPersonalAmount}
+          disabled={loading || saving || loadFailed} />
+        : Platform.OS === 'web' && !entryId && fund && amountValue != null && (
+          <Text accessibilityLiveRegion="polite" style={styles.hint}>
+            {t(type === 'deposit' ? 'guide.depositMine' : 'guide.personalPurchase', {
+              amount: formatAmount(amountValue, fund.currency),
+            })}
+          </Text>
+        )}
 
         <TextField
           label={t(type === 'deposit' ? 'common.note' : 'funds.whatFor')}
@@ -322,19 +302,5 @@ const makeStyles = (colors: Colors) => StyleSheet.create({
     paddingVertical: spacing.md,
     ...(Platform.OS === 'web' ? { fontSize: 44, fontWeight: '500', letterSpacing: -2, minHeight: 76, width: '100%' } : {}),
   },
-  section: { gap: Platform.OS === 'web' ? 11 : spacing.sm },
-  label: { fontSize: Platform.OS === 'web' ? 12 : fontSize.sm, color: colors.textMuted },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  chip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    ...(Platform.OS === 'web' ? { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 9, backgroundColor: colors.background } : {}),
-  },
-  chipActive: { backgroundColor: colors.primaryMuted, borderColor: colors.primary },
-  chipText: { fontSize: Platform.OS === 'web' ? 12 : fontSize.sm, color: colors.text, fontWeight: fontWeight.medium },
-  chipTextActive: { color: colors.primary, fontWeight: fontWeight.semibold },
+  hint: { color: colors.textMuted, fontSize: 14, lineHeight: 21 },
 });

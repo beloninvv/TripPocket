@@ -130,21 +130,21 @@ export default function EditFundScreen() {
           autoFocus={!id}
         />
         <TextField
-          label={t(Platform.OS === 'web' ? 'guide.fullGoal' : 'funds.budget')}
-          placeholder="2000000"
-          value={budget}
-          onChangeText={setBudget}
-          error={parsedBudget.invalid ? t('common.optionalAmountError') : undefined}
-          keyboardType="decimal-pad"
-        />
-        <TextField
-          label={t(Platform.OS === 'web' ? 'guide.personalGoal' : 'funds.goal')}
-          placeholder="1500000"
+          label={t('funds.goal')}
+          placeholder="100000"
           value={goal}
           onChangeText={setGoal}
           error={parsedGoal.invalid ? t('common.optionalAmountError') : undefined}
           keyboardType="decimal-pad"
         />
+        {fund?.budget != null && <TextField
+          label={t('funds.budget')}
+          placeholder="200000"
+          value={budget}
+          onChangeText={setBudget}
+          error={parsedBudget.invalid ? t('common.optionalAmountError') : undefined}
+          keyboardType="decimal-pad"
+        />}
         <DateField
           label={t('funds.targetDate')}
           value={targetDate}

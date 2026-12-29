@@ -113,7 +113,7 @@ export function WebFundDetail({ fund, entries, stats, loading, changing, onToggl
               <div><span>{t('funds.contributions')}</span><b>{money(stats.deposited)}</b></div>
               <div><span>{t('funds.spent')}</span><b>{money(stats.spent)}</b></div>
               {stats.returned > 0 && <div><span>{t('fundReport.returned')}</span><b>{money(stats.returned)}</b></div>}
-              {stats.spent > 0 && <div><span>{t('payment.totals')}</span><b>{stats.unresolvedCount ? '—' : money(stats.personalSpent)}</b></div>}
+              {(stats.unresolvedCount > 0 || stats.personalSpent !== stats.spent) && <div><span>{t('payment.totals')}</span><b>{stats.unresolvedCount ? '—' : money(stats.personalSpent)}</b></div>}
             </div>
             {fund.budget != null && <section className="fd-budget">
               <div className="fd-section-head"><h2>{t('funds.collected')}</h2></div>
@@ -125,7 +125,7 @@ export function WebFundDetail({ fund, entries, stats, loading, changing, onToggl
               </div>
               <p className="fd-goal-basis">{t('funds.spentOfBudget', { amount: money(stats.spent) })}</p>
             </section>}
-            {stats.bySource.length > 0 && <section className="fd-sources">
+            {stats.bySource.some(item => item.source !== 'me') && <section className="fd-sources">
               <div className="fd-section-head"><h2>{t('funds.bySource')}</h2></div>
               {stats.bySource.map((item, index) => <div className="fd-source" key={item.source ?? 'common'}>
                 <span className={`fd-source-avatar tone-${index % 3}`} aria-hidden="true"><Ionicons name={item.source === 'me' ? 'person-outline' : 'people-outline'} size={17} color="currentColor" /></span>
@@ -160,8 +160,9 @@ export function WebFundDetail({ fund, entries, stats, loading, changing, onToggl
                   <Ionicons name={returned ? 'swap-horizontal-outline' : deposit ? 'arrow-down' : 'arrow-up'} size={21} color="currentColor" />
                 </span>
                 <span className="fd-entry-copy"><b>{entry.note || t(deposit ? 'funds.deposit' : returned ? 'fundReport.returned' : 'funds.spend')}</b>
-                  <span>{returned ? t('fundReport.returned') : source(entry.source)}</span>
-                  {!deposit && !returned && <span>{share == null ? t('fundReport.indicateShare') : t('fundReport.personalShare', { amount: money(share) })}</span>}
+                  {returned && entry.note ? <span>{t('fundReport.returned')}</span>
+                    : entry.source !== 'me' && <span>{source(entry.source)}</span>}
+                  {!deposit && !returned && share !== entry.amount && <span>{share == null ? t('fundReport.indicateShare') : t('fundReport.personalShare', { amount: money(share) })}</span>}
                 </span>
                 <span className={`fd-entry-amount${deposit ? ' positive' : ''}`}>{deposit ? '+' : '−'}{money(entry.amount)}</span>
               </button>;

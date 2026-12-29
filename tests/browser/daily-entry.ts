@@ -183,21 +183,22 @@ export async function checkDailyEntry(page: Page, artifacts: string) {
 
   await tab('Копилки');
   await button('Новая копилка').tap();
-  await page.getByPlaceholder('Например, Свадьба').fill('На билеты');
+  await page.getByPlaceholder('Например, ремонт').fill('На билеты');
   const confirm = button('Сохранить');
   const dateInput = page.locator('.tp-date-input:visible');
   await invalidDate(dateInput, confirm, '1969-12-30');
   await dateInput.fill('');
   assert.ok(await confirm.isEnabled(), 'an optional date may be cleared');
-  const budget = page.getByPlaceholder('2000000', { exact: true });
-  const goal = page.getByPlaceholder('1500000', { exact: true });
-  await budget.fill('10+()2');
-  await goal.fill('1(2+)');
-  await goal.blur();
-  assert.equal(await goal.getAttribute('aria-invalid'), 'true');
-  assert.ok(await confirm.isDisabled());
-  await budget.fill('2 000,50');
-  assert.ok(await confirm.isDisabled(), 'an invalid goal must not silently become empty');
+  const goal = page.getByPlaceholder('100000', { exact: true });
+  assert.equal(await page.getByText('Полный бюджет', { exact: true }).count(), 0);
+  for (const value of ['10+()2', '1(2+)']) {
+    await goal.fill(value);
+    await goal.blur();
+    assert.equal(await goal.getAttribute('aria-invalid'), 'true');
+    assert.ok(await confirm.isDisabled(), 'an invalid goal must not silently become empty');
+  }
+  await goal.fill('2 000,50');
+  assert.ok(await confirm.isEnabled());
   await goal.fill('1500+10');
   await confirm.tap();
   await page.locator('.fund-card').tap();

@@ -1,5 +1,6 @@
 import { LOCAL_USER_ID } from '../db/migrations';
 import type { FundEntryRow, FundEntryType, FundSource } from '../db/types';
+import { personalShare } from '../lib/fund';
 import { runSerialized, serializedTransaction, type SyncDatabase } from '../sync/db';
 import { prepareUsage } from '../services/productActivity';
 import { notifyLocalChange } from '../sync/localChanges';
@@ -55,8 +56,7 @@ export async function writeFundEntry(db: SyncDatabase, id: string, data: NewFund
       : share != null && share > 0 ? 'fund_expense' : 'fund_other');
   if (!Number.isFinite(data.amount) || data.amount <= 0 ||
       (purchase ? share == null || !Number.isFinite(share) || share < 0 || share > data.amount : share != null) ||
-      (data.isReturn && (data.type !== 'expense' || data.source !== 'me')) ||
-      (data.type === 'deposit' && !data.source)) throw new Error('Invalid fund entry');
+      (data.isReturn && (data.type !== 'expense' || data.source !== 'me'))) throw new Error('Invalid fund entry');
 
   await serializedTransaction(db, async tx => {
     const fund = await tx.getFirstAsync<{ currency: string; home: string }>(
@@ -67,6 +67,11 @@ export async function writeFundEntry(db: SyncDatabase, id: string, data: NewFund
       'SELECT * FROM fund_entries WHERE id=? AND fund_id=? AND user_id=?',
       [id, data.fundId, LOCAL_USER_ID]) : null;
     if (edit && !old) throw new Error('Entry not found');
+    // Historical imports may contain an unattributed deposit. Allow its
+    // owner to edit the note without turning it into personal savings.
+    if (data.type === 'deposit' && !data.source && !(old?.type === 'deposit' && old.source === null)) {
+      throw new Error('Invalid fund entry');
+    }
     if (data.isReturn) {
       const totals = await tx.getFirstAsync<{ own: number; balance: number }>(
         `SELECT sum(CASE WHEN type='deposit' AND source='me' THEN amount WHEN is_return=1 THEN -amount ELSE 0 END) AS own,
@@ -80,8 +85,12 @@ export async function writeFundEntry(db: SyncDatabase, id: string, data: NewFund
     // the same local rate cache as ordinary purchases, including offline.
     const rate = currency === home ? 1 : (old?.home_currency === home ? old.rate_home : null) ??
       (await tx.getFirstAsync<{ rate: number }>('SELECT rate FROM rates WHERE base=? AND currency=?', [home, currency]))?.rate ?? null;
+    // Expo inferred some shares from the source. Keep that representation
+    // when an edit leaves the purchase and its attribution unchanged.
+    const storedShare = purchase && old && old.personal_amount == null && old.source === data.source &&
+      old.amount === data.amount && personalShare(old) === share ? null : share;
     const values = [data.type, data.amount, data.source, data.note, data.spentAt,
-      share, data.isReturn ? 1 : 0, rate, rate == null ? null : home];
+      storedShare, data.isReturn ? 1 : 0, rate, rate == null ? null : home];
     if (edit) {
       await tx.runAsync(
         `UPDATE fund_entries SET type=?, amount=?, source=?, note=?, spent_at=?, personal_amount=?,

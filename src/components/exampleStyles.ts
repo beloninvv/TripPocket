@@ -17,9 +17,6 @@ export const exampleStyles = `
 .example-pair > div:last-child { text-align:right }
 .example-explain h3 { font-size:19px; line-height:1.26; font-weight:620; letter-spacing:-.03em; margin:0 0 6px }
 .example-explain p { font-size:16px; color:var(--sub) }
-.example-share { display:flex; padding:4px; background:var(--wash); border-radius:17px; margin-top:14px }
-.example-share button { border-radius:14px; padding:8px; line-height:1.2; min-height:40px; font-size:15px; font-weight:550; flex:1 1 auto }
-.example-share button[aria-pressed=true] { background:var(--surface); color:var(--accent); box-shadow:var(--depth) }
 .example-trip { background:#30485a; color:white; isolation:isolate }
 .example-trip > svg { position:absolute; inset:0; width:100%; height:100%; z-index:-1 }
 .example-trip-copy { padding:18px; background:linear-gradient(105deg,#0d1b30bd,#0e273333); font-size:15px; font-weight:550 }

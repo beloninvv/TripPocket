@@ -13,8 +13,6 @@ import {
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
-import { FundPersonalShare } from '../../src/components/FundPersonalShare';
-import { parsePersonalShare } from '../../src/lib/fund';
 import { addFundEntry, FundUnavailableError } from '../../src/repositories/fundsRepo';
 import { WebEntryForm } from '../../src/components/WebEntryForm';
 import { useUpdateHold } from '../../src/components/WebPilotStatus';
@@ -65,7 +63,6 @@ export default function AddTransactionScreen() {
   const funds = useMemo(() => allFunds.filter(f => !f.is_archived), [allFunds]);
   const [method, setMethod] = useState<PaymentMethod>('card');
   const [paymentFundId, setPaymentFundId] = useState('');
-  const [personalAmount, setPersonalAmount] = useState('');
 
   const [type, setType] = useState<TransactionType>('expense');
   const paymentFund = Platform.OS === 'web' && type === 'expense' ? funds.find((f) => f.id === paymentFundId) : undefined;
@@ -89,7 +86,7 @@ export default function AddTransactionScreen() {
   const [saving, setSaving] = useState(false);
   const [pickedOptions, setPickedOptions] = useState(false);
   // The other tabs can be in front of this still-mounted draft.
-  useUpdateHold(saving || !!amount || !!note || !!personalAmount || !!paymentFundId ||
+  useUpdateHold(saving || !!amount || !!note || !!paymentFundId ||
     !!webTrip || spentAt !== null || method !== 'card' || pickedOptions);
   const [savedFlash, setSavedFlash] = useState(false);
   const saveLock = useRef(false);
@@ -232,8 +229,7 @@ export default function AddTransactionScreen() {
   const computed = evalExpression(amount);
   const amountValue = computed != null && computed > 0 ? computed : null;
   const showPreview = looksLikeExpression(amount) && amountValue != null;
-  const share = amountValue == null ? null : parsePersonalShare(personalAmount, amountValue);
-  const canSave = amountValue != null && (paymentFund ? share != null : !!categoryId && !paymentFundId) && !saving;
+  const canSave = amountValue != null && (!!paymentFund || (!!categoryId && !paymentFundId)) && !saving;
 
   // Живой пересчёт в домашнюю валюту (учитывает ручной курс)
   const [homePreview, setHomePreview] = useState<number | null>(null);
@@ -262,12 +258,10 @@ export default function AddTransactionScreen() {
       if (paymentFund) {
         assertWriteIdentity(identity);
         await addFundEntry({ fundId: paymentFund.id, type: 'expense', amount: amountValue,
-          personalAmount: share!, source: share === amountValue ? 'me' : null,
           note: note.trim() || null, spentAt: spentAt ?? Date.now() });
         assertWriteIdentity(identity);
         setPaymentFundId('');
         setPickedOptions(false);
-        setPersonalAmount('');
         setAmount('');
         setNote('');
         setSpentAt(null);
@@ -344,7 +338,7 @@ export default function AddTransactionScreen() {
         type={type}
         onType={(next) => {
           if (next !== type) setPickedOptions(true);
-          if (next === 'income') { setLinked(null); setPaymentFundId(''); setPersonalAmount(''); }
+          if (next === 'income') { setLinked(null); setPaymentFundId(''); }
           setType(next);
         }}
         amount={amount}
@@ -373,10 +367,8 @@ export default function AddTransactionScreen() {
         paymentFundId={paymentFundId}
         onPaymentFund={(id) => {
           setPaymentFundId(id);
-          setPersonalAmount('');
           if (id) { setLinked(null); setMethod('card'); }
         }}
-        personalShare={paymentFund ? <FundPersonalShare amount={amountValue} currency={paymentFund.currency} value={personalAmount} onChange={setPersonalAmount} disabled={saving} /> : null}
         note={note}
         onNote={setNote}
         spentAt={spentAt}

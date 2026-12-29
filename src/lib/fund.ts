@@ -1,8 +1,6 @@
-import type { FundEntryRow, FundSource } from '../db/types';
+import type { FundEntryRow, FundEntryType, FundSource } from '../db/types';
 import type { TransactionWithCategory } from '../repositories/transactionsRepo';
 
-/** Варианты «чьи деньги» — порядок кнопок и строк на экранах копилки. */
-export const FUND_SOURCES: FundSource[] = ['me', 'my_parents', 'partner_parents'];
 export const MAJOR_SPHERE_ID = 'sphere_major';
 
 export function personalShare(entry: FundEntryRow): number | null {
@@ -13,6 +11,38 @@ export function personalShare(entry: FundEntryRow): number | null {
   if (entry.source === 'me') return entry.amount;
   if (entry.source === 'my_parents' || entry.source === 'partner_parents') return 0;
   return null;
+}
+
+/** Only older split or unclassified purchases need an explicit share. */
+export function needsShareEditor(entry: FundEntryRow | null): boolean {
+  return !!entry && entry.type === 'expense' && !entry.is_return && personalShare(entry) !== entry.amount;
+}
+
+/**
+ * Both entry points record personal operations. Only editing the same kind
+ * of historical operation can retain non-personal attribution.
+ */
+export function fundAttribution(
+  draft: { type: FundEntryType; amount: number; isReturn?: boolean },
+  original: FundEntryRow | null = null,
+  legacyShare: number | null = null
+): { source: FundSource | null; personalAmount: number | null } {
+  if (draft.type === 'deposit') {
+    return { source: original?.type === 'deposit' ? original.source : 'me', personalAmount: null };
+  }
+  if (draft.isReturn) return { source: 'me', personalAmount: null };
+  const share = needsShareEditor(original) ? legacyShare : draft.amount;
+  if (share == null || !Number.isFinite(share) || share < 0 || share > draft.amount) {
+    throw new Error('Invalid personal share');
+  }
+  if (original && draft.amount === original.amount && share === personalShare(original)) {
+    return { source: original.source, personalAmount: share };
+  }
+  const other = original?.source === 'my_parents' || original?.source === 'partner_parents';
+  return {
+    source: share === draft.amount ? 'me' : share === 0 && other ? original.source : null,
+    personalAmount: share,
+  };
 }
 
 export function parsePersonalShare(input: string, total: number): number | null {
