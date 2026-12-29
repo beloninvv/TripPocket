@@ -60,3 +60,25 @@ test('ignores unstaged private files and allows translation keys and project met
   await put('trippocket-import.json', JSON.stringify({ transactions: [], trips: [] }));
   assert.equal(check().status, 0);
 });
+
+test('only accepts notebooks without saved results, attachments or widget state in the index', async t => {
+  const { put, git, check } = await repo(t);
+  const notebook = (cells, metadata = {}) => JSON.stringify({ nbformat: 4, cells, metadata });
+  const clean = notebook([{ cell_type: 'markdown', source: ['Report'] },
+    { cell_type: 'code', source: ['print(1)'], outputs: [] }]);
+  const name = 'private-report.IPYNB';
+  await put(name, notebook([{ cell_type: 'code', outputs: [{ text: 'sensitive-marker' }] }]));
+  await put('chart.ipynb', notebook([{ cell_type: 'markdown', attachments: { plot: {} } }]));
+  await put('widgets.ipynb', notebook([], { widgets: { state: {} } }));
+  await put('invalid.ipynb', 'partial');
+  await put('legacy.ipynb', JSON.stringify({ worksheets: [{ cells: [] }] }));
+  git('add', '.');
+  await put(name, clean);
+  const result = check();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /index: 5\./);
+  assert.doesNotMatch(result.stdout + result.stderr, /private-report|sensitive-marker/);
+  git('rm', '-q', '--cached', '--', 'chart.ipynb', 'widgets.ipynb', 'invalid.ipynb', 'legacy.ipynb');
+  git('add', '--', name);
+  assert.equal(check().status, 0);
+});

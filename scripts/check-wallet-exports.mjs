@@ -18,7 +18,17 @@ function isWallet(value) {
     [value.categories, value.spheres, value.trips, value.funds, value.settings].some(Array.isArray);
 }
 
-function countExports() {
+// A notebook can embed the entire report even when its source JSON is ignored.
+// Check the v4 output containers here. Source cells still need manual review.
+function isCleanNotebook(value) {
+  return value?.nbformat === 4 && Array.isArray(value.cells) && !value.metadata?.widgets &&
+    value.cells.every(cell => cell && !Object.keys(cell.attachments ?? {}).length &&
+      (cell.cell_type === 'code'
+        ? Array.isArray(cell.outputs) && cell.outputs.length === 0
+        : (cell.cell_type === 'markdown' || cell.cell_type === 'raw') && cell.outputs === undefined));
+}
+
+function countBlockedFiles() {
   let blocked = 0;
   const entries = git('ls-files', '--stage', '-z').split('\0');
   for (const entry of entries) {
@@ -31,22 +41,26 @@ function countExports() {
       blocked++;
       continue;
     }
-    if (!mode.startsWith('100') || !/\.(?:json|txt)$/i.test(name)) continue;
+    if (!mode.startsWith('100') || !/\.(?:json|txt|ipynb)$/i.test(name)) continue;
+    const notebook = /\.ipynb$/i.test(name);
     const body = git('cat-file', 'blob', oid).trim();
-    if (!body.startsWith('{') && !body.startsWith('[')) continue;
+    if (!notebook && !body.startsWith('{') && !body.startsWith('[')) continue;
     let value;
-    try { value = JSON.parse(body); } catch { continue; }
-    if (isWallet(value)) blocked++;
+    try { value = JSON.parse(body); } catch {
+      if (notebook) blocked++;
+      continue;
+    }
+    if (isWallet(value) || (notebook && !isCleanNotebook(value))) blocked++;
   }
   return blocked;
 }
 
 try {
-  const count = countExports();
+  const count = countBlockedFiles();
   if (count) {
-    console.error('Wallet exports in the Git index: ' + count + '. Review git diff --cached --name-only before committing.');
+    console.error('Wallet exports or unsafe notebooks in the Git index: ' + count + '. Review git diff --cached --name-only before committing.');
     process.exitCode = 1;
-  } else console.log('Git index checked. No recognized TripPocket exports.');
+  } else console.log('Git index checked. No recognized TripPocket exports or unsafe notebooks.');
 } catch {
   // Do not surface stdout from cat-file, e.g. on maxBuffer errors.
   console.error('Unable to verify the Git index. Check the repository, conflicts and file sizes.');

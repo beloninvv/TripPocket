@@ -34,6 +34,7 @@ __pycache__/
 .venv/
 venv/
 *.egg-info/
+.ipynb_checkpoints/
 
 # Logs
 *.log
