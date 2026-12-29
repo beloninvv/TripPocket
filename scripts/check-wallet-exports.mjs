@@ -28,10 +28,9 @@ function isCleanNotebook(value) {
         : (cell.cell_type === 'markdown' || cell.cell_type === 'raw') && cell.outputs === undefined));
 }
 
-function countBlockedFiles() {
+function countBlockedFiles(entries, seen) {
   let blocked = 0;
-  const entries = git('ls-files', '--stage', '-z').split('\0');
-  for (const entry of entries) {
+  for (const entry of entries.split('\0')) {
     if (!entry) continue;
     const split = entry.indexOf('\t');
     const [mode, oid, stage] = entry.slice(0, split).split(' ');
@@ -43,6 +42,11 @@ function countBlockedFiles() {
     }
     if (!mode.startsWith('100') || !/\.(?:json|txt|ipynb)$/i.test(name)) continue;
     const notebook = /\.ipynb$/i.test(name);
+    // History often contains unchanged blobs. Check names every time and
+    // revalidate content if a blob has been renamed to a notebook.
+    const key = (notebook ? 'notebook:' : 'data:') + oid;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const body = git('cat-file', 'blob', oid).trim();
     if (!notebook && !body.startsWith('{') && !body.startsWith('[')) continue;
     let value;
@@ -55,14 +59,41 @@ function countBlockedFiles() {
   return blocked;
 }
 
+function checkHistory() {
+  if (git('rev-parse', '--is-shallow-repository').trim() !== 'false') {
+    throw new Error('Full checkout required');
+  }
+  const commits = git('rev-list', 'HEAD').trim().split('\n');
+  const seen = new Set();
+  for (const commit of commits) {
+    // Match ls-files --stage without checking out a commit or touching the index.
+    const entries = git('ls-tree', '-r', '-z', '--format=%(objectmode) %(objectname) 0%x09%(path)', commit);
+    if (countBlockedFiles(entries, seen)) {
+      console.error('Wallet exports or unsafe notebooks in Git history. Stop publication and review locally.');
+      process.exitCode = 1;
+      return;
+    }
+  }
+  console.log('Git history checked: ' + commits.length + ' reachable commits.');
+}
+
+function checkIndex() {
+  const count = countBlockedFiles(git('ls-files', '--stage', '-z'), new Set());
+  if (!count) {
+    console.log('Git index checked. No recognized TripPocket exports or unsafe notebooks.');
+    return;
+  }
+  console.error('Wallet exports or unsafe notebooks in the Git index: ' + count + '. Review git diff --cached --name-only before committing.');
+  process.exitCode = 1;
+}
+
 try {
-  const count = countBlockedFiles();
-  if (count) {
-    console.error('Wallet exports or unsafe notebooks in the Git index: ' + count + '. Review git diff --cached --name-only before committing.');
-    process.exitCode = 1;
-  } else console.log('Git index checked. No recognized TripPocket exports or unsafe notebooks.');
+  const args = process.argv.slice(2);
+  if (!args.length) checkIndex();
+  else if (args.length === 1 && args[0] === '--history') checkHistory();
+  else throw new Error('Unknown option');
 } catch {
   // Do not surface stdout from cat-file, e.g. on maxBuffer errors.
-  console.error('Unable to verify the Git index. Check the repository, conflicts and file sizes.');
+  console.error('Unable to verify Git data. Check command options, full history, conflicts and file sizes.');
   process.exitCode = 2;
 }

@@ -21,20 +21,14 @@ import { insertSphere } from '../helpers/fixtures';
 import { NodeSyncDatabase } from '../helpers/nodeDatabase';
 
 /**
- * Optional real end-to-end test: the production client sync core writes to
+ * The production client sync core writes to
  * real SQLite, calls `createFetchTransport` with the production fetch shape,
  * and the transport drives a real Fastify app against a disposable PostgreSQL
- * database. It is skipped unless the same guarded test URLs as the server
- * integration suite are configured.
+ * database. This suite is explicitly selected, so missing configuration fails.
  */
 
 const migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
 const runtimeUrl = process.env.TEST_DATABASE_URL;
-
-const skip =
-  migrationUrl?.trim() && runtimeUrl?.trim()
-    ? false
-    : 'Set TEST_MIGRATION_DATABASE_URL and TEST_DATABASE_URL to run the real client/server E2E';
 
 class FakeMailer implements Mailer {
   messages: OtpMessage[] = [];
@@ -78,7 +72,7 @@ function cookiesFrom(headers: Record<string, unknown>): string {
   return values.map((value) => String(value).split(';')[0]).join('; ');
 }
 
-describe('real client/server sync E2E', { skip }, () => {
+describe('real client/server sync E2E', () => {
   let admin: ReturnType<typeof createPool>;
   let runtime: ReturnType<typeof createPool>;
   let app: Awaited<ReturnType<typeof buildApp>>['app'];
@@ -118,7 +112,7 @@ describe('real client/server sync E2E', { skip }, () => {
       NODE_ENV: 'test',
       AUTH_TEST_MODE: 'true',
       PUBLIC_ORIGIN: 'http://localhost:8787',
-      DATABASE_URL: runtimeUrl,
+      DATABASE_URL: targets.runtimeUrl,
       BETTER_AUTH_SECRET: 'client-e2e-secret-with-enough-entropy-1234567890',
       OTP_MIN_RESPONSE_MS: '0',
       OTP_COOLDOWN_SECONDS: '0',

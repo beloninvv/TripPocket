@@ -26,15 +26,36 @@ function expectUnsafe(runtimeUrl: string | undefined, migrationUrl: string | und
 describe('integration database safety guard', () => {
   it('accepts an explicitly named test database', () => {
     const targets = assertDisposableTestDatabase(runtime, migration);
-    assert.equal(targets.database, 'trippocket_test');
+    assert.deepEqual(targets, { runtimeUrl: runtime, migrationUrl: migration, database: 'trippocket_test' });
   });
 
-  it('accepts suffixed test databases', () => {
+  for (const suffix of ['_phone', '_passkey', '_ci', '_other', '%5Fphone']) {
+    it(`refuses trippocket_test${suffix} even when both roles agree`, () => {
+      const replace = (url: string) => url.replace('trippocket_test', 'trippocket_test' + suffix);
+      expectUnsafe(replace(runtime), replace(migration));
+      expectUnsafe(replace(runtime), migration);
+      expectUnsafe(runtime, replace(migration));
+    });
+  }
+
+  it('rejects connection parameter overrides on either URL', () => {
+    for (const override of [
+      'host=other', 'port=55434', '%68ost=other', 'database=trippocket_test_phone',
+      'dbname=trippocket_test_passkey', 'options=secret', 'connectionString=secret',
+    ]) {
+      const message = expectUnsafe(runtime + '&' + override, migration);
+      assert.doesNotMatch(message, /secret/);
+      expectUnsafe(runtime, migration + '&' + override);
+    }
+  });
+
+  it('pins an omitted port to 5432 for both roles even if PGPORT is set', () => {
     const targets = assertDisposableTestDatabase(
-      runtime.replace('/trippocket_test?', '/trippocket_test_ci?'),
-      migration.replace('/trippocket_test?', '/trippocket_test_ci?')
+      runtime.replace(':55433', ''),
+      migration.replace(':55433', ':5432').replace('postgres:', 'postgresql:')
     );
-    assert.equal(targets.database, 'trippocket_test_ci');
+    assert.equal(new URL(targets.runtimeUrl).port, '5432');
+    assert.equal(new URL(targets.migrationUrl).port, '5432');
   });
 
   it('refuses the development database even when the host is local', () => {
@@ -47,6 +68,7 @@ describe('integration database safety guard', () => {
   });
 
   it('refuses mismatched targets', () => {
+    expectUnsafe(runtime, migration.replace('127.0.0.1', 'localhost'));
     expectUnsafe(
       runtime,
       migration.replace('127.0.0.1:55433', '127.0.0.1:55432')
@@ -61,6 +83,16 @@ describe('integration database safety guard', () => {
     expectUnsafe(undefined, migration);
     expectUnsafe(runtime, undefined);
     expectUnsafe('not-a-url', 'not-a-url');
+    for (const url of [
+      'postgres:///trippocket_test',
+      'postgres://%2Ftmp/trippocket_test',
+      'postgres://localhost:0/trippocket_test',
+      'postgres://localhost/trippocket_test%ZZ',
+      'postgres://localhost/trippocket_test/',
+      'postgres://localhost/trippocket_test#other',
+    ]) {
+      expectUnsafe(url, url);
+    }
     expectUnsafe(
       'mysql://app:secret@127.0.0.1/trippocket_test',
       'mysql://app:secret@127.0.0.1/trippocket_test'

@@ -44,7 +44,6 @@ import { ThemeProvider, webDark, webLight } from '../../theme/ThemeProvider';
 import {
   AuthHttpError,
   AuthNetworkError,
-  AuthUnavailableError,
   listSessions,
   revokeOtherSessions,
   revokeSession,

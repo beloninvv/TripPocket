@@ -61,7 +61,9 @@ async function approveBackup(page: Page) {
   await confirm.click();
 }
 
-process.loadEnvFile(path.join(process.cwd(), 'server/.env'));
+if (!process.env.TEST_DATABASE_URL?.trim() || !process.env.TEST_MIGRATION_DATABASE_URL?.trim()) {
+  process.loadEnvFile(path.join(process.cwd(), 'server/.env'));
+}
 
 const STATIC_PORT = 8787;
 const API_PORT = 8788;
@@ -104,7 +106,9 @@ assert.ok(!handoff || (!process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIV
   'Run the synthetic device transfer separately from import and responsive tests');
 assert.ok(!useDeviceKey || !useWebKit, 'The virtual WebAuthn fixture requires Chrome');
 const ARTIFACTS = path.join(process.cwd(), 'artifacts', useDeviceKey ? 'pwa-passkey' : useWebKit ? 'pwa-webkit' : 'pwa-smoke');
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = process.platform === 'darwin'
+  ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  : chromium.executablePath();
 // Exercise the exact production CSP, not a more permissive test-only policy.
 let securityPolicies: { login: string; app: string };
 
@@ -121,7 +125,7 @@ function toTestUrl(value: string | undefined): string | undefined {
 
 function assertTestUrl(raw: string): string {
   const url = new URL(raw);
-  if (!url.pathname.startsWith('/trippocket_test')) {
+  if (url.pathname !== '/trippocket_test') {
     throw new Error('Refusing to run browser E2E against a non-test database');
   }
   if (!['127.0.0.1', 'localhost'].includes(url.hostname)) {
@@ -788,8 +792,9 @@ async function main(): Promise<void> {
     assert.equal(await form.getByLabel('Сфера', { exact: true }).count(), 0);
     await form.getByPlaceholder('Откуда доход?').waitFor();
     await form.getByText('Расход', { exact: true }).click();
-    await form.getByLabel('Валюта', { exact: true }).selectOption('EUR');
-    await form.getByLabel('Валюта', { exact: true }).selectOption('RUB');
+    const currencyPicker = form.getByRole('combobox', { name: 'Валюта', exact: true });
+    await currencyPicker.selectOption('EUR');
+    await currencyPicker.selectOption('RUB');
     const method = form.getByLabel('Откуда платим', { exact: true });
     assert.equal(await method.inputValue(), 'card');
     await form.getByText('Еда', { exact: true }).click();
@@ -1030,14 +1035,23 @@ async function main(): Promise<void> {
     await report.locator('.report-item').filter({ hasText: 'Свадьба' }).first().waitFor();
     await tab(page, 'Добавить').click();
     const source = page.locator('.entry-payment select');
+    const fundCurrency = form.locator('.entry-amount label');
     await source.selectOption({ label: 'Свадьба · RUB' });
-    await page.locator('.entry-amount input').fill('60');
+    await form.locator('.entry-fund-context').getByText('Свадьба', { exact: true }).waitFor();
+    assert.ok(await amountInput.isVisible(), 'The amount must remain visible after selecting a fund');
+    assert.ok(await fundCurrency.isVisible(), 'The fund currency must be visible before entering an amount');
+    assert.equal((await fundCurrency.innerText()).trim(), '₽');
+    assert.equal(await currencyPicker.count(), 0, 'Fund purchases have a fixed currency');
+    await amountInput.fill('60');
     await assertPersonalOnly();
     await page.getByPlaceholder('На что потратил?').fill('Оплата из формы');
     await page.screenshot({ path: path.join(ARTIFACTS, 'fund-from-add.png'), animations: 'disabled' });
     await page.locator('.entry-save').click();
     await page.locator('.entry-saved').waitFor();
     assert.equal(await source.inputValue(), 'card');
+    assert.ok(await amountInput.isVisible(), 'The next amount must be visible after saving a fund purchase');
+    assert.ok(await currencyPicker.isVisible(), 'Saving a fund purchase must restore the card currency control');
+    assert.ok(await currencyPicker.isEnabled());
     await tab(page, 'Журнал').click();
     const fromAdd = journal.locator('.journal-record').filter({ hasText: 'Оплата из формы' });
     await fromAdd.filter({ hasText: '60 ₽' }).waitFor();
@@ -1652,7 +1666,7 @@ async function main(): Promise<void> {
       await page.screenshot({ path: path.join(ARTIFACTS, 'report-320.png') });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForFunction(() => document.querySelectorAll('[role=tab]')[0]?.getBoundingClientRect().top > 750);
-      await page.waitForFunction(() => document.querySelector('.report')?.clientHeight! > 750);
+      await page.waitForFunction(() => (document.querySelector('.report')?.clientHeight ?? 0) > 750);
       await monthTab.click();
       await total.filter({ hasText: new RegExp(String(monthSum).split('').join('\\s*')) }).waitFor();
       await page.screenshot({ path: path.join(ARTIFACTS, 'report-light.png'), animations: 'disabled' });

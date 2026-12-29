@@ -1,0 +1,79 @@
+name: TripPocket checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      ENV_FILE: /dev/null
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Check wallet exports, notebooks and secrets before installing dependencies
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          node scripts/check-wallet-exports.mjs
+          node scripts/check-wallet-exports.mjs --history
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$BASE_SHA^{commit}"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --log-opts="$BASE_SHA..HEAD" .
+      - name: Install locked dependencies and the spreadsheet reader
+        run: |
+          npm ci
+          npm --prefix server ci
+          python -m pip install openpyxl==3.1.5
+          npm audit --audit-level=high
+          npm --prefix server audit --audit-level=high
+          npm audit signatures
+          npm --prefix server audit signatures
+      - name: Lint and check types
+        run: |
+          npm run lint
+          npm run typecheck
+          npm run typecheck:phone
+          npm --prefix server run typecheck
+      - name: Test clients, server, imports and release safeguards
+        run: |
+          npm run test:sync
+          npm run test:converter
+          npm --prefix server test
+          npm run test:security
+          node --test tests/release/*.test.mjs
+      - name: Build and check release artifacts
+        run: |
+          npm --prefix server run build
+          npm run build:web:pilot
+          "$RUNNER_TEMP/gitleaks" dir --redact=100 server/dist
+          "$RUNNER_TEMP/gitleaks" dir --redact=100 dist-web-pilot
+      - name: Run integration, sync and browser tests with disposable PostgreSQL
+        run: |
+          node_modules/.bin/playwright-core install --with-deps chromium
+          bash scripts/ci-postgres.sh
+      - name: Verify the PWA through Caddy and restore disposable backups
+        run: |
+          TEST_REAL_WEB_BUNDLE=1 bash deploy/tests/scripts/run-all.sh
+          bash server/scripts/test-protected-restore.sh

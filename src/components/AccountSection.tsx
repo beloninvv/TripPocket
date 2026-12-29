@@ -176,7 +176,7 @@ export function AccountSection() {
       await account!.revokeSession(session.id);
       await loadSessions();
       notify(t('account.revoked'));
-    } catch (error) {
+    } catch {
       notify(t('account.revokeFailed'));
     }
   }
@@ -193,7 +193,7 @@ export function AccountSection() {
       const count = await account!.revokeOtherSessions();
       await loadSessions();
       notify(t('account.revokedOthers', { count }));
-    } catch (error) {
+    } catch {
       notify(t('account.revokeFailed'));
     }
   }

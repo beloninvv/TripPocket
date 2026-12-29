@@ -57,7 +57,9 @@ before updating an existing installation.
 
 ## Requirements
 
-- Use Node.js 24 LTS (24.3 or later in the 24.x line) for both the API and the PWA.
+- Use Node.js 24 LTS (24.3 or later in the 24.x line) for local API and PWA
+  development. CI uses 24.24.0. The [API image](Dockerfile) and
+  [Compose deployment](../deploy/compose.yaml) default to Node.js 22.23.5.
 - PostgreSQL 15 or newer (the schema uses column-list `ON DELETE SET NULL`).
 - Docker (for the local disposable PostgreSQL instance).
 - A Cloudflare Turnstile widget whose action is `trippocket-otp`.
@@ -126,10 +128,11 @@ docker compose exec postgres psql -U postgres -d trippocket_test -c \
   "REVOKE ALL ON DATABASE trippocket_test FROM PUBLIC; GRANT CONNECT ON DATABASE trippocket_test TO trippocket_migrator, trippocket_app;"
 ```
 
-Integration tests refuse to run unless both connection URLs name the same
-`trippocket_test*` database. `npm run test:integration` derives the URLs from
-`DATABASE_URL`/`MIGRATION_DATABASE_URL`; it never falls back to the
-development database.
+Integration tests only accept the exact database name `trippocket_test`.
+When the test URLs are absent, `npm run test:integration` derives them from
+`DATABASE_URL` and `MIGRATION_DATABASE_URL` with that database name.
+The persistent `trippocket_test_phone` and `trippocket_test_passkey` databases
+are reserved for the manual phone harness on loopback.
 
 ## Environment
 
@@ -647,18 +650,25 @@ npm start                  # run dist/index.js
 
 `npm run test:integration` requires the disposable `trippocket_test`
 database. It derives `TEST_DATABASE_URL` and
-`TEST_MIGRATION_DATABASE_URL` from `.env`, or uses them when set. The test file
-validates both URLs before opening a connection, running migrations or
-truncating: each must name `trippocket_test` or `trippocket_test_*`, and both
-must target the same host/port/database. It then truncates only that database
+`TEST_MIGRATION_DATABASE_URL` from `.env`, or uses them when set. The runner
+checks both URLs before launch. Each file checks them again before connecting,
+migrating or truncating. Both must name exactly `trippocket_test` on the same host and
+port (default 5432). Only `sslmode` is allowed as a query parameter.
+It then truncates only that database
 and exercises invitation checks, rate-limit races, RLS, composite foreign keys,
 the complete OTP flow, concurrent code replay, CSRF, timing floors, early
 admission blocking, sign-out failure handling, session revocation, foreign-owner
 revocation denial and retention pruning.
 
-The runner executes the integration files **one at a time**. Both suites migrate
-and truncate the same disposable database, so cross-file parallelism would race;
-serializing is the smallest safe change and does not affect production code.
+The runner executes the integration files **one at a time** because the suites
+migrate and truncate the same disposable database. At least one file must match.
+Every file must report a complete summary with at least one passing test.
+Failures, skips and todos (including entire suites) stop the run.
+To test the runner without PostgreSQL, run
+`node --test tests/release/integration-runner.test.mjs` from the repository root.
+
+Run the client sync and browser suites separately after the integration command
+finishes.
 The sync suite additionally covers all nine entity roundtrips, owner isolation
 with identical default IDs, forged ownership and cross-owner links, durable
 idempotency and lost-response replay, atomic rollback, stale-version conflicts,

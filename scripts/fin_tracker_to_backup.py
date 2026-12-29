@@ -8,14 +8,15 @@
 
 Три листа книг (Повседневные/Крупные/Квартира) становятся сферами,
 лист «Доходы» — доходными транзакциями, «Справочники» — категориями.
-Если передан --app-backup (JSON-экспорт из приложения), его поездки,
-транзакции, категории и ручные курсы вливаются в результат — так история
-из экселя объединяется с уже накопленными данными приложения.
+Для --app-backup нужны рублёвый кошелёк, Node.js и зависимости клиента.
+До записи результата пробуем восстановить объединённый кошелёк в памяти.
 """
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 import time
 import unicodedata
@@ -85,6 +86,101 @@ def num(value) -> float | None:
         except ValueError:
             return None
     return None
+
+
+def unique_fields(pairs: list[tuple]) -> dict:
+    # Не даём второму полю funds: [] незаметно заменить первое при разборе JSON.
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        sys.exit("В JSON повторяется имя поля.")
+    return result
+
+
+def merge_app(backup: dict, app: dict) -> None:
+    if not isinstance(app, dict) or ("expenses" in app) == ("transactions" in app):
+        sys.exit("Ожидается экспорт приложения v1 или v2.")
+    legacy = "expenses" in app
+    version = 1 if legacy else 2
+    if app.get("version", version) != version:
+        sys.exit("Версия экспорта не соответствует журналу.")
+
+    journal = "expenses" if legacy else "transactions"
+    for key in (journal, "trips", "rates", "spheres", "categories", "settings"):
+        if not isinstance(app.get(key, []), list):
+            sys.exit(f"Раздел {key} должен быть списком.")
+
+    # amount_home переносится без пересчёта. В старых файлах без указания
+    # валюты кошелька приложение использует RUB. Валюта поездки независима.
+    home_settings = [s.get("value") for s in app.get("settings", []) if s["key"] == "base_currency"]
+    if len(home_settings) > 1:
+        sys.exit(f"Настройка base_currency повторяется. Нужна одна валюта кошелька ({HOME}).")
+    if app.get("homeCurrency", HOME) != HOME or any(value != HOME for value in home_settings):
+        sys.exit(f"Для объединения с Fin_tracker нужна валюта кошелька {HOME}. "
+                 "Проверьте homeCurrency и base_currency в настройках выгрузки.")
+
+    backup["trips"] = app.get("trips", [])
+    backup["rates"] = app.get("rates", [])
+    # Отсутствие пары сохраняет копилки при импорте, пустая пара очищает их.
+    if "funds" in app or "fundEntries" in app:
+        for key in ("funds", "fundEntries"):
+            if not isinstance(app.get(key), list):
+                sys.exit("Копилки требуют двух списков: funds и fundEntries.")
+            backup[key] = app[key]
+
+    builtins = {s["id"] for s in backup["spheres"]}
+    seen = set()
+    for sphere in app.get("spheres", []):
+        sid = sphere["id"]
+        if sid in seen:
+            sys.exit("Повторяется идентификатор сферы.")
+        seen.add(sid)
+        if sid in builtins:
+            if sphere.get("is_default") != 1:
+                sys.exit("Идентификатор пользовательской сферы занят встроенной.")
+            continue
+        backup["spheres"].append(sphere)
+
+    have_cat = {c["id"] for c in backup["categories"]}
+    for c in app.get("categories", []):
+        if c["id"] not in have_cat:
+            c.setdefault("kind", "expense")
+            c.setdefault("sphere_id", None)
+            backup["categories"].append(c)
+    have_tx = {t["id"] for t in backup["transactions"]}
+    for t in app[journal]:
+        if t["id"] in have_tx:
+            continue
+        t.setdefault("type", "expense")
+        t.setdefault("amount_home", None)
+        t.setdefault("rate_home", None)
+        t.setdefault("sphere_id", None)
+        t.setdefault("trip_id", None)
+        t.setdefault("one_time", 0)
+        if legacy and t.get("created_at") is None:
+            t["created_at"] = t["spent_at"]
+        backup["transactions"].append(t)
+    sphere_ids = builtins | seen
+    for s in app.get("settings", []):
+        if s["key"] == "last_sphere" and s["value"] and s["value"] not in sphere_ids:
+            sys.exit("В настройках указана неизвестная сфера.")
+        if s["key"] in ("active_trip_id", "theme", "last_currency", "last_sphere"):
+            backup["settings"].append(s)
+
+
+def check_merge(content: str) -> None:
+    # Используем проверку приложения, не дублируя в Python правила копилок.
+    # JSON передаётся только через stdin, без временных выгрузок и вывода строк кошелька.
+    try:
+        result = subprocess.run(
+            ["node", "--import", "tsx", "scripts/backup-check.ts", "--stdin"],
+            cwd=Path(__file__).resolve().parents[1],
+            input=content, encoding="utf-8", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        sys.exit("Для проверки --app-backup нужны Node.js 24 и npm ci в корне проекта.")
+    if result.returncode:
+        sys.exit("Не удалось восстановить результат. Проверьте копилки, справочники и ссылки в экспорте, "
+                 "а также установку Node.js 24 и зависимостей клиента.")
 
 
 def main() -> None:
@@ -204,42 +300,28 @@ def main() -> None:
         "rates": [],
     }
 
-    # Объединение с экспортом приложения (поездки, их траты, ручные курсы…)
+    try:
+        if args.app_backup:
+            with Path(args.app_backup).expanduser().open(encoding="utf-8") as file:
+                app = json.load(file, object_pairs_hook=unique_fields)
+            merge_app(backup, app)
+        content = json.dumps(backup, ensure_ascii=False, indent=1, allow_nan=False)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        sys.exit("Проверьте формат исходных данных.")
     if args.app_backup:
-        app = json.loads(Path(args.app_backup).expanduser().read_text())
-        backup["trips"] = app.get("trips", [])
-        backup["rates"] = app.get("rates", [])
-        backup["funds"] = app.get("funds", [])
-        backup["fundEntries"] = app.get("fundEntries", [])
-        have_tx = {t["id"] for t in transactions}
-        app_txs = app.get("transactions", app.get("expenses", []))
-        have_cat = {c["id"] for c in backup["categories"]}
-        for c in app.get("categories", []):
-            if c["id"] not in have_cat:
-                c.setdefault("kind", "expense")
-                c.setdefault("sphere_id", None)
-                backup["categories"].append(c)
-        for t in app_txs:
-            if t["id"] in have_tx:
-                continue
-            t.setdefault("type", "expense")
-            t.setdefault("amount_home", None)
-            t.setdefault("rate_home", None)
-            t.setdefault("sphere_id", None)
-            t.setdefault("trip_id", t.pop("trip_id", None))
-            t.setdefault("one_time", 0)
-            backup["transactions"].append(t)
-        for s in app.get("settings", []):
-            if s["key"] in ("active_trip_id", "theme", "last_currency", "last_sphere"):
-                backup["settings"].append(s)
+        check_merge(content)
 
     out = Path(args.out).expanduser()
-    out.write_text(json.dumps(backup, ensure_ascii=False, indent=1))
+    try:
+        with open(out, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
+            file.write(content)
+    except FileExistsError:
+        sys.exit("Файл результата уже существует. Укажите новый путь через -o.")
 
     expenses = sum(1 for t in transactions if t["type"] == "expense")
     incomes = len(transactions) - expenses
     print(f"Готово: {out}")
-    print(f"  расходов: {expenses}, доходов: {incomes}, категорий: {len(categories)}")
+    print(f"  расходов: {expenses}, доходов: {incomes}, категорий: {len(backup['categories'])}")
     print(f"  всего транзакций в бэкапе: {len(backup['transactions'])}")
 
 
