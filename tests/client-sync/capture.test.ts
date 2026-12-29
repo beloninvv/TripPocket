@@ -122,7 +122,6 @@ describe('trigger based capture', () => {
   it('captures side effects and direct SQL mutations atomically', async () => {
     const dir = await tempDir();
     const db = await createLocalDb(dbPath(dir));
-    const clock = makeClock();
     await db.runAsync(
       `INSERT INTO transactions (id, user_id, type, amount, currency, amount_home, rate_home,
          amount_base, rate_used, category_id, sphere_id, trip_id, note, one_time, spent_at, created_at)

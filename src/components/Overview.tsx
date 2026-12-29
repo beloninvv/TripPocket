@@ -32,7 +32,7 @@ import { useTheme } from '../theme/ThemeProvider';
 type Mode = 'wallet' | 'trip';
 
 export default function OverviewScreen() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { trip } = useActiveTrip();

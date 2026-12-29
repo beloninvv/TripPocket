@@ -38,7 +38,7 @@ describe('client decimal serialization', () => {
   it('converts server strings to the local REAL model and compares exactly', () => {
     assert.equal(decimalToNumber('1.2300'), 1.23);
     assert.equal(sameNumericValue(1.23, '1.2300'), true);
-    assert.equal(sameNumericValue(1.2300000000000001, '1.23'), false);
+    assert.equal(sameNumericValue(1.23 + Number.EPSILON, '1.23'), false);
     assert.equal(sameNumericValue(null, '1.23'), false);
   });
 

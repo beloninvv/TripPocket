@@ -34,6 +34,7 @@
   "devDependencies": {
     "@types/node": "^24.19.4",
     "@types/react": "~19.3.0",
+    "oxlint": "1.100.0",
     "playwright-core": "^1.65.2",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3"
@@ -44,11 +45,13 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "build:web:pilot": "node scripts/build-web-pilot.mjs",
-    "typecheck": "tsc --noEmit && tsc -p tests/client-sync/tsconfig.json",
+    "lint": "oxlint --deny-warnings app src public scripts tests server/src server/scripts server/tests deploy metro.config.js",
+    "typecheck": "tsc --noEmit && tsc -p tests/client-sync/tsconfig.json && tsc -p tests/tsconfig.json",
     "backup:check": "tsx scripts/backup-check.ts",
     "check:privacy": "node scripts/check-wallet-exports.mjs",
     "test:security": "node scripts/check-security.mjs",
     "test:sync": "node --import tsx --test tests/client-sync/*.test.ts",
+    "test:converter": "node --import tsx --test tests/converter/*.test.ts",
     "test:sync:e2e": "node --import tsx --test tests/client-sync/e2e/*.test.ts",
     "test:web:e2e": "tsx tests/browser/pwa-smoke.ts",
     "phone:test": "tsx tests/manual/phone-server.ts",

@@ -477,7 +477,7 @@ describe('review fix: account switching and identity', () => {
     const dir = await tempDir();
     const server = new FakeSyncServer();
     const deps = makeDeps(dir, server, {
-      hooks: { me: (call) => ({ user: { id: 'ignored' } }) },
+      hooks: { me: () => ({ user: { id: 'ignored' } }) },
     });
     // Read the owner from the transport binding so two concurrent switches do
     // not depend on one mutable session value.
@@ -581,7 +581,7 @@ type FakeLockHandle = { name: string };
 
 /** Minimal Web Locks implementation with strict ifAvailable semantics. */
 class FakeLockManager implements NavigatorLockManagerLike {
-  private held = new Map<string, () => void>();
+  private held = new Set<string>();
 
   async request(
     name: string,
@@ -589,20 +589,12 @@ class FakeLockManager implements NavigatorLockManagerLike {
     callback: (lock: FakeLockHandle | null) => Promise<void>
   ): Promise<unknown> {
     if (this.held.has(name)) return callback(null);
-    let release!: () => void;
-    const wait = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.held.set(name, () => {
-      this.held.delete(name);
-      release();
-    });
+    this.held.add(name);
     try {
       return await callback({ name });
     } finally {
       // A callback that throws still terminates the request.
       this.held.delete(name);
-      release();
     }
   }
 }

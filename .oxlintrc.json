@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    "no-unused-vars": ["error", {
+      "ignoreRestSiblings": true,
+      "varsIgnorePattern": "^_",
+      "argsIgnorePattern": "^_",
+      "caughtErrorsIgnorePattern": "^_$"
+    }]
+  },
+  "overrides": [
+    {
+      "files": ["**/*.tsx", "**/*.ts"],
+      "plugins": ["react", "typescript"],
+      "rules": { "react-hooks/rules-of-hooks": "error" }
+    },
+    {
+      "files": ["src/sync/batch.ts", "src/sync/validate.ts", "server/src/sync/entities.ts"],
+      "rules": { "no-control-regex": "off" }
+    }
+  ]
+}

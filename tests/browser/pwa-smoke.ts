@@ -1652,7 +1652,7 @@ async function main(): Promise<void> {
       await page.screenshot({ path: path.join(ARTIFACTS, 'report-320.png') });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForFunction(() => document.querySelectorAll('[role=tab]')[0]?.getBoundingClientRect().top > 750);
-      await page.waitForFunction(() => document.querySelector('.report')?.clientHeight! > 750);
+      await page.waitForFunction(() => (document.querySelector('.report')?.clientHeight ?? 0) > 750);
       await monthTab.click();
       await total.filter({ hasText: new RegExp(String(monthSum).split('').join('\\s*')) }).waitFor();
       await page.screenshot({ path: path.join(ARTIFACTS, 'report-light.png'), animations: 'disabled' });
