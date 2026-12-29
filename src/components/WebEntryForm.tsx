@@ -191,11 +191,14 @@ export function WebEntryForm(p: Props) {
                     ? `clamp(16px, calc((100cqw - 84px) / ${p.amount.length} / .58), ${p.amount.length > 10 ? 28 : 38}px)`
                     : undefined }} />
               <label>
-                {p.currency === 'RUB' ? '₽' : p.currency} {!fund && icon('chevron-down', colors.primary, 15)}
-                {!fund && <select aria-label={t('common.currency')} value={p.currency} onChange={(e) => p.onCurrency(e.target.value)}>
+                {p.currency === 'RUB' ? '₽' : p.currency}
+                {/* Removing these nodes can collapse the amount inside the size container in Chromium. */}
+                <span hidden={!!fund} aria-hidden="true">{icon('chevron-down', colors.primary, 15)}</span>
+                <select hidden={!!fund} disabled={!!fund} aria-label={t('common.currency')}
+                  value={p.currency} onChange={(e) => p.onCurrency(e.target.value)}>
                   {!getCurrency(p.currency) && <option value={p.currency}>{p.currency}</option>}
                   {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} {c.symbol}</option>)}
-                </select>}
+                </select>
               </label>
             </div>
             {amountError && <div id="entry-amount-error" className="entry-preview" role="alert" style={{ color: colors.danger }}>

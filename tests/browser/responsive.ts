@@ -37,11 +37,10 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
     captures++;
   };
 
-  async function check(screen: string, lastAction: Locator, focus: 'top' | 'action' = 'top') {
+  async function check(screen: string, lastAction: Locator, focus: 'top' | 'action' = 'top', expectedAmount?: string) {
     await lastAction.waitFor();
     console.log('Checking ' + screen);
-    const checkAmount = screen === 'entry' || screen === 'en-entry';
-    for (const profile of checkAmount ? entryProfiles : profiles) {
+    for (const profile of expectedAmount ? entryProfiles : profiles) {
       const { width, height, colorScheme } = profile;
       const { top, bottom, side } = session ? profile : { top: 0, bottom: 0, side: 0 };
       const label = [screen, width, colorScheme].join('-');
@@ -54,8 +53,8 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
         await document.fonts.ready;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       });
-      if (checkAmount || ['login', 'en-locked'].includes(screen)) await assertViewportTheme(page, colorScheme);
-      const issues = await lastAction.evaluate((action, { width, height, top, bottom, side, checkAmount }) => {
+      if (expectedAmount || ['login', 'en-locked'].includes(screen)) await assertViewportTheme(page, colorScheme);
+      const issues = await lastAction.evaluate((action, { width, height, top, bottom, side, expectedAmount }) => {
         let root = action.closest<HTMLElement>('.tp-page,.tp-entry,.tp-edit-entry,.tp-trip-form,.tp-sheet-body,main');
         if (!root) {
           root = action.parentElement!;
@@ -67,11 +66,11 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
         document.body.scrollTop = 0;
         scroller.scrollTop = 0;
         // Check before Playwright scrolls to the action. The fixed footer shortens the visible area.
-        if (checkAmount) {
+        if (expectedAmount) {
           const input = scroller.querySelector<HTMLInputElement>('.entry-amount input');
           const clip = scroller.getBoundingClientRect();
           const box = input?.getBoundingClientRect();
-          if (input?.value !== '1234,56' || !box || !box.width || !box.height) {
+          if (input?.value !== expectedAmount || !box || !box.width || !box.height) {
             problems.push('missing entered amount');
           } else if (box.top < clip.top - 1 || box.bottom > clip.bottom + 1) {
             problems.push(`amount y=${box.top}…${box.bottom} outside entry-scroll y=${clip.top}…${clip.bottom}`);
@@ -104,7 +103,7 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
           }
         }
         return problems;
-      }, { width, height, top, bottom, side, checkAmount });
+      }, { width, height, top, bottom, side, expectedAmount });
       if (focus === 'top') await shot(label);
       await lastAction.evaluate(node => node.scrollIntoView({ block: 'center' }));
       await lastAction.tap({ trial: true });
@@ -153,9 +152,10 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   const chips = entry.locator('.entry-chips');
   await chips.getByText('Еда', { exact: true }).tap();
   const amount = entry.locator('.entry-amount input');
-  await amount.fill('1234,56');
+  const entryAmount = '1234,56';
+  await amount.fill(entryAmount);
   await amount.blur();
-  await check('entry', entry.locator('.entry-save'));
+  await check('entry', entry.locator('.entry-save'), 'top', entryAmount);
   await keyboard('amount', amount, entry.locator('.entry-save'));
   await entry.locator('.entry-calculator').tap();
   await check('calculator', entry.locator('.entry-math button').last());
@@ -289,12 +289,20 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await page.locator('.fd-actions').waitFor();
   await page.locator('.fd-back').tap();
   await tab('Добавить');
+  const currency = entry.getByRole('combobox', { name: 'Валюта', exact: true });
+  await currency.selectOption('EUR');
   await entry.locator('.entry-payment select').selectOption({ label: 'Путешествие вокруг света · RUB' });
-  await entry.locator('.entry-amount input').fill('99999,89');
+  const fundAmount = '99999,89';
+  await amount.fill(fundAmount);
+  assert.equal((await entry.locator('.entry-amount label').innerText()).trim(), '₽');
   assert.equal(await button('Всё я').count(), 0);
   assert.ok(await entry.locator('.entry-save').isEnabled());
-  await check('fund-purchase', entry.locator('.entry-save'));
+  await check('fund-purchase', entry.locator('.entry-save'), 'top', fundAmount);
   await entry.locator('.entry-payment select').selectOption('card');
+  assert.equal(await currency.inputValue(), 'EUR');
+  assert.ok(await amount.isVisible());
+  assert.equal(await amount.inputValue(), fundAmount);
+  await currency.selectOption('RUB');
   await tab('Копилки');
   await page.locator('.tp-funds .tp-profile').tap();
   await visible('Синхронизировать').tap();
@@ -311,9 +319,9 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await page.getByTestId('backup-cancel').tap();
   await visible('English').tap();
   await tab('Add');
-  await amount.fill('1234,56');
+  await amount.fill(entryAmount);
   await amount.blur();
-  await check('en-entry', entry.locator('.entry-line input'));
+  await check('en-entry', entry.locator('.entry-line input'), 'top', entryAmount);
   await tab('Journal');
   await check('en-journal', record);
   await tab('Overview');
