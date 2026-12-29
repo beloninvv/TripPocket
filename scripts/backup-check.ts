@@ -1,9 +1,16 @@
 /** Offline-only migration rehearsal. Errors and stdout intentionally omit wallet contents. */
 import { readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { rehearseBackup } from './backup-rehearsal';
 
 async function main(args: string[]) {
+  // The Excel converter validates its result before creating a file. Keep this
+  // path read-only and silent, including the wallet statistics.
+  if (args.length === 1 && args[0] === '--stdin') {
+    await rehearseBackup(await text(process.stdin));
+    return;
+  }
   const [file, ...flags] = args;
   const usage = 'npm run backup:check -- file.json [--decisions private.json] [--output new-file.json]';
   if (!file || file.startsWith('--') || flags.length % 2 !== 0) throw new Error(usage);
