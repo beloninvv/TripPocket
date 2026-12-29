@@ -1,9 +1,11 @@
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useRef } from 'react';
 import { Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
 import { useTheme } from '../../src/theme/ThemeProvider';
+import { JournalTarget, type SavedEntry } from '../../src/hooks/journalTarget';
 
 const routes = [
   ['index', 'add', 'add-circle-outline'],
@@ -17,7 +19,8 @@ const routes = [
 export default function TabsLayout() {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  return (
+  const journalTarget = useRef<SavedEntry | null>(null);
+  return <JournalTarget.Provider value={journalTarget}>
     <Tabs
       tabBar={Platform.OS === 'web' ? ({ state, descriptors, emitter, navigateToTab }) => (
         <div className="tp-dock-wrap">
@@ -58,5 +61,5 @@ export default function TabsLayout() {
         }} />
       ))}
     </Tabs>
-  );
+  </JournalTarget.Provider>;
 }

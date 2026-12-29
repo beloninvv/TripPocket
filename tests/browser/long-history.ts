@@ -4,6 +4,7 @@ import type { Locator, Page } from 'playwright-core';
 import type { FundEntryRow } from '../../src/db/types';
 import type { BackupV2 } from '../../src/services/backupImport';
 import { addMonths, startOfMonth } from '../../src/lib/date';
+import { localDateInput } from '../../src/lib/localDateInput';
 import { formatAmount } from '../../src/lib/currencies';
 import { checkChartDrag, checkJournalSwipe } from './gestures';
 import { checkSpendingRing } from './spending-ring';
@@ -185,6 +186,8 @@ export async function checkLongHistory(page: Page, approve: (page: Page) => Prom
   await records.nth(perMonth + 1).waitFor();
   assert.equal(await records.count(), perMonth + 2);
   assert.equal(await page.locator(summary).innerText(), current);
+  await page.locator('#journal-search input').fill('искомая');
+  await records.nth(1).waitFor({ state: 'detached' });
   await button('Настройки').click();
   const download = page.waitForEvent('download');
   await page.getByText('Экспорт данных (JSON)', { exact: true }).click();
@@ -207,10 +210,22 @@ export async function checkLongHistory(page: Page, approve: (page: Page) => Prom
   await entry.locator('.entry-amount input').fill('12,50');
   await entry.getByPlaceholder('На что потратил?').fill('Новая покупка');
   await entry.getByRole('button', { name: 'Продукты', exact: true }).click();
+  // Place the saved purchase below two pages of more recent entries.
+  await entry.locator('.entry-date').click();
+  await entry.locator('.tp-date-input').fill(localDateInput(startOfMonth(now) + 60_000, true));
+  await entry.locator('.entry-date-done').click();
   const saveMs = await measure(page, entry.locator('.entry-save'), '.entry-saved');
   console.log('New offline expense saved (ms):', saveMs);
-  await tab('Журнал').click();
+  await entry.locator('.entry-saved').click();
   await page.locator(summary).filter({ hasText: formatAmount(199162.5, 'RUB') }).waitFor();
+  const saved = list.locator('.journal-record:focus').filter({ hasText: 'Новая покупка' });
+  await saved.waitFor();
+  assert.ok(await records.count() > 2 * 80);
+  assert.ok(await saved.evaluate(el => {
+    const bounds = el.getBoundingClientRect();
+    const journal = el.closest('.tp-journal')!.getBoundingClientRect();
+    return bounds.top >= journal.top && bounds.bottom <= journal.bottom;
+  }), 'saved row must be visible inside the scrolled journal');
   if (!await page.locator('#journal-search input').isVisible()) await button('Поиск по журналу').click();
   await page.locator('#journal-search input').fill('Новая покупка');
   await list.getByText('Новая покупка', { exact: true }).waitFor();

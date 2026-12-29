@@ -65,6 +65,16 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
         window.scrollTo(0, 0);
         document.body.scrollTop = 0;
         scroller.scrollTop = 0;
+        const calendar = root.querySelector('.entry-calendar');
+        if (calendar) {
+          const tabs = calendar.querySelector('.entry-days')!.getBoundingClientRect();
+          const frame = calendar.querySelector('.tp-date-frame')!.getBoundingClientRect();
+          const input = calendar.querySelector('.tp-date-input')!.getBoundingClientRect();
+          if (Math.abs(tabs.left - frame.left) > 1 || Math.abs(tabs.right - frame.right) > 1 ||
+              input.left < frame.left || input.right > frame.right || !input.width || !input.height) {
+            problems.push('date field outside the calendar insets');
+          }
+        }
         // Check before Playwright scrolls to the action. The fixed footer shortens the visible area.
         if (expectedAmount) {
           const input = scroller.querySelector<HTMLInputElement>('.entry-amount input');
@@ -162,6 +172,9 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await entry.locator('.entry-calculator').tap();
   await entry.getByText('Доход', { exact: true }).tap();
   await check('income', entry.getByPlaceholder('Откуда доход?'));
+  await entry.locator('.entry-date').tap();
+  await check('income-calendar', entry.locator('.entry-date-done'));
+  await entry.locator('.entry-date-done').tap();
   await entry.getByText('Расход', { exact: true }).tap();
   await entry.locator('.entry-date').tap();
   await check('calendar', entry.locator('.entry-date-done'));

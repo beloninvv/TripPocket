@@ -58,6 +58,62 @@ class PanelsTest(unittest.TestCase):
                 path.write_text('broken')
                 self.assertEqual(collect.read_checks(self.now), {})
 
+    def test_only_public_address_labels_and_safe_measurements_reach_metrics(self):
+        data = dict(checked=self.now, checks={'pilot_caddy': False}, funnel_routes={
+            '1.1.1.1': 0.42, '8.8.8.8': 'failed', '2606:4700:4700::1111': 'unreachable',
+            '127.0.0.1': 3, '1.0.0.1': False, '9.9.9.9': 150, '224.0.0.1': 3,
+            '8.8.4.4': 'extra', '2606:4700:4700::1111%extra': 4, 'bad"\nsecret': 1})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'status'
+            path.write_text(json.dumps(data))
+            with patch.object(collect, 'STATUS', path):
+                routes = {}
+                collect.read_checks(self.now, routes=routes)
+                self.assertEqual(routes, {'1.1.1.1': 0.42, '8.8.8.8': 'failed',
+                                          '2606:4700:4700::1111': 'unreachable'})
+                stale = {}
+                collect.read_checks(self.now + 901, routes=stale)
+                self.assertFalse(stale)
+        sample = dict(self.sample, funnel_routes=routes)
+        code, output = serve.render(sample, '/metrics', self.now)
+        self.assertEqual(code, 200)
+        self.assertIn('home_pilot_funnel_route_status{address="1.1.1.1"} 1\n', output)
+        self.assertIn('home_pilot_funnel_route_status{address="8.8.8.8"} 0\n', output)
+        self.assertIn('home_pilot_funnel_route_status{address="2606:4700:4700::1111"} -1\n', output)
+        self.assertIn('home_pilot_funnel_route_duration_seconds{address="1.1.1.1"} 0.42\n', output)
+        self.assertEqual(output.count('home_pilot_funnel_route_duration_seconds'), 1)
+        self.assertNotIn('secret', output)
+        self.assertNotIn('1.1.1.1', serve.render(sample, '/pilot-status', self.now)[1])
+
+    def test_bad_optional_route_sample_does_not_break_other_metrics(self):
+        for report in (None, [], {'bad"\nlabel': 1}, {'10.0.0.1': 1},
+                       {'ff02::1': 'failed'}, {'8.8.8.8': True}, {'1.1.1.1': -1},
+                       {f'8.8.8.{x}': 1 for x in range(13)}):
+            with self.subTest(report=report):
+                sample = dict(self.sample, funnel_routes=report)
+                code, output = serve.render(sample, '/metrics', self.now)
+                self.assertEqual(code, 200)
+                self.assertIn('home_monitor_fresh 1', output)
+                self.assertNotIn('funnel_route', output)
+
+    def test_dashboard_distinguishes_unroutable_addresses_and_does_not_invent_latency(self):
+        board = json.loads((Path(__file__).parent / 'dashboards/home.json').read_text())
+        charts = {panel['id']: panel for panel in board['panels']}
+        self.assertEqual(len(charts), len(board['panels']))
+        status, latency = charts[22], charts[23]
+        for panel in (status, latency):
+            self.assertEqual(panel['targets'][0]['legendFormat'], '{{address}}')
+        query = status['targets'][0]
+        self.assertTrue(query['instant'])
+        self.assertIn('home_pilot_funnel_route_status', query['expr'])
+        self.assertIn('time() - timestamp(up{job="home"}) < 105', query['expr'])
+        self.assertIn('up{job="home"} == 1', query['expr'])
+        labels = status['fieldConfig']['defaults']['mappings'][0]['options']
+        self.assertEqual(labels['-1']['text'], 'НЕТ МАРШРУТА')
+        self.assertEqual(labels['0']['text'], 'СБОЙ')
+        self.assertEqual(latency['targets'][0]['expr'], '1000 * home_pilot_funnel_route_duration_seconds')
+        self.assertFalse(latency['fieldConfig']['defaults']['custom']['spanNulls'])
+
     def test_statuses(self):
         self.sample['metrics']['backup_timestamp_seconds'] = self.now - 36*3600 - 1
         self.assertEqual(serve.render(self.sample, '/backup', self.now)[0], 503)

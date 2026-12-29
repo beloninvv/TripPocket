@@ -3,7 +3,7 @@
   "uid": "home-server",
   "timezone": "Europe/Moscow",
   "schemaVersion": 39,
-  "version": 4,
+  "version": 5,
   "refresh": "30s",
   "time": {
     "from": "now-1h",
@@ -1186,6 +1186,148 @@
           "range": true
         }
       ]
+    },
+    {
+      "title": "Funnel · доступность по адресам",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "id": 22,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "home-prom"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "Нет данных",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "СБОЙ",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                },
+                "-1": {
+                  "text": "НЕТ МАРШРУТА",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "horizontal"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "home-prom"
+          },
+          "refId": "A",
+          "legendFormat": "{{address}}",
+          "expr": "home_pilot_funnel_route_status and on() (up{job=\"home\"} == 1) and on() (time() - timestamp(up{job=\"home\"}) < 105)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "description": "Отдельная проверка каждого публичного адреса с Ubuntu. «Нет маршрута» означает, что Ubuntu не может подключиться к этой сети. Основную проверку входа показывает «Вход · HTTPS»."
+    },
+    {
+      "title": "Funnel · время ответа по адресам",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "id": 23,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "home-prom"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "Нет данных",
+          "decimals": 1,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 15,
+            "lineWidth": 2,
+            "drawStyle": "line",
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "home-prom"
+          },
+          "refId": "A",
+          "legendFormat": "{{address}}",
+          "expr": "1000 * home_pilot_funnel_route_duration_seconds",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "description": "Время успешных HTTPS-запросов к /healthz с Ubuntu. Пропуски означают, что для адреса нет успешного замера."
     }
   ]
 }

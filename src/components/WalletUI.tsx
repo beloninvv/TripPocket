@@ -1,12 +1,21 @@
+import { useEffect } from 'react';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { addMonths, startOfMonth } from '../lib/date';
 import { useTheme } from '../theme/ThemeProvider';
 
-export function MonthNav({ month, onChange }: { month: number; onChange: (month: number) => void }) {
+export function MonthNav({ month, lastDate, onChange }: {
+  month: number; lastDate: number | null | undefined; onChange: (month: number) => void;
+}) {
   const { t, i18n } = useTranslation();
   const current = startOfMonth(Date.now());
+  const last = lastDate != null && lastDate > current ? startOfMonth(lastDate) : current;
+  // An empty wallet has a null boundary. While a new range is loading,
+  // undefined must not send a jump to a future entry back to this month.
+  useEffect(() => {
+    if (lastDate !== undefined && month > last) onChange(last);
+  }, [lastDate, month, last, onChange]);
   const label = new Date(month).toLocaleDateString(i18n.language, { month: 'short', year: 'numeric' });
   return (
     <div className="tp-month">
@@ -16,7 +25,7 @@ export function MonthNav({ month, onChange }: { month: number; onChange: (month:
       <button aria-label={t('walletUI.current')} onClick={() => onChange(current)}>
         {label.replace(/\s*г\.$/, '')}
       </button>
-      <button aria-label={t('walletUI.next')} disabled={month >= current} onClick={() => onChange(addMonths(month, 1))}>
+      <button aria-label={t('walletUI.next')} disabled={lastDate === undefined || month >= last} onClick={() => onChange(addMonths(month, 1))}>
         <Ionicons name="chevron-forward" size={16} color="currentColor" />
       </button>
     </div>

@@ -71,7 +71,7 @@ jobs:
           "$RUNNER_TEMP/gitleaks" dir --redact=100 dist-web-pilot
       - name: Run integration, sync and browser tests with disposable PostgreSQL
         run: |
-          node_modules/.bin/playwright-core install --with-deps chromium
+          node_modules/.bin/playwright-core install --with-deps chromium webkit
           bash scripts/ci-postgres.sh
       - name: Verify the PWA through Caddy and restore disposable backups
         run: |

@@ -34,12 +34,15 @@ import { parseEnv } from '../../server/src/config/env';
 import { runMigrations as runServerMigrations } from '../../server/src/db/migrate';
 import { createPool } from '../../server/src/db/pool';
 import { withTenant } from '../../server/src/db/tenant';
+import { actions, tabs } from '../../server/src/metrics/events';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
 import { checkDailyEntry } from './daily-entry';
+import { checkFutureEntries } from './future-entries';
 import { checkAccountRecovery, interruptFirstSetup } from './account-recovery';
 import { checkFirstUse } from './first-use';
 import { checkAutoUpdate, nextRelease, watchHourlyCheck } from './auto-update';
+import { checkUpdateActions } from './update-actions';
 import { checkLongHistory } from './long-history';
 import { checkSettingConflicts } from './settings-conflicts';
 import { checkUpgrade, upgradeVersions } from './upgrade';
@@ -78,7 +81,9 @@ const history = process.env.PWA_HISTORY === '1';
 const conflicts = process.env.PWA_CONFLICTS === '1';
 const daily = process.env.PWA_DAILY === '1';
 const guide = process.env.PWA_GUIDE === '1';
-const autoUpdate = process.env.PWA_AUTOUPDATE === '1';
+const updateActions = process.env.PWA_AUTOUPDATE === 'actions';
+const autoUpdate = process.env.PWA_AUTOUPDATE === '1' || updateActions;
+assert.ok(!updateActions || !upgradeFrom, 'Use the current build to test update actions');
 const recovery = process.env.PWA_RECOVERY === '1';
 assert.ok(!recovery || (!guide && !daily && !history && !signup && !handoff && !conflicts && !autoUpdate && !upgradeFrom &&
   !useDeviceKey && !process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
@@ -208,6 +213,8 @@ function resolveStatic(pathname: string, root: string): string {
 let nextBuild: Awaited<ReturnType<typeof nextRelease>> | undefined;
 let rollout: 'current' | 'wrong-shell' | 'ready' = 'current';
 let delayStartDocument: Promise<void> | null = null;
+let delayUpdateDocument: Promise<void> | undefined;
+const updateRequests: string[] = [];
 let changedAsset: { path: string; offline: boolean } | null = null;
 
 async function serveStatic(
@@ -216,6 +223,10 @@ async function serveStatic(
 ): Promise<void> {
   const url = new URL(req.url ?? '/', STATIC_ORIGIN);
   if (url.pathname === '/' && delayStartDocument) await delayStartDocument;
+  if (updateActions && rollout === 'ready') {
+    updateRequests.push(url.pathname);
+    if (url.pathname === '/index.html') await delayUpdateDocument;
+  }
   if (changedAsset?.path === url.pathname && changedAsset.offline) {
     req.socket.destroy();
     return;
@@ -595,8 +606,10 @@ async function main(): Promise<void> {
     await page.addInitScript(() => {
       const original = window.fetch.bind(window);
       window.fetch = (input, init) => {
-        if (String(input) === '/api/me' && sessionStorage.getItem('test-hang-me')) {
-          sessionStorage.removeItem('test-hang-me');
+        const stall = sessionStorage.getItem('test-hang-me');
+        if (String(input) === '/api/me' && stall) {
+          if (stall === 'twice') sessionStorage.setItem('test-hang-me', 'once');
+          else sessionStorage.removeItem('test-hang-me');
           performance.mark('test-me-stalled');
           return new Promise<Response>(() => {});
         }
@@ -686,6 +699,21 @@ async function main(): Promise<void> {
     if (autoUpdate) {
       await waitForController(page);
       const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
+      if (updateActions) {
+        await checkUpdateActions(page, installedStart, currentDist, ARTIFACTS, (release, gate) => {
+          nextBuild = release;
+          delayUpdateDocument = gate;
+          rollout = 'ready';
+          updateRequests.length = 0;
+          return updateRequests;
+        });
+        await withTenant(runtime, owner, async client => {
+          const records = await client.query('SELECT count(*) AS n FROM transactions WHERE owner_id=$1', [owner]);
+          assert.equal(Number(records.rows[0].n), 0);
+        });
+        console.log('Update actions passed without adding a purchase.');
+        return;
+      }
       const update = versions ? { current: versions.before, next: versions.after } : nextBuild;
       assert.ok(update);
       await checkAutoUpdate(page, installedStart, update, mode => { servedDist = currentDist; rollout = mode; },
@@ -734,6 +762,17 @@ async function main(): Promise<void> {
         assert.equal(Number(deposits.rows[0].spent_at), expected.depositedAt);
       });
       console.log('Daily entry passed: one purchase, trip, fund and deposit synced with exact amounts and local times');
+      const { salaryAt, purchaseAt } = await checkFutureEntries(page, ARTIFACTS);
+      await withTenant(runtime, owner, async client => {
+        const { rows } = await client.query(
+          'SELECT type, amount, spent_at FROM transactions WHERE owner_id=$1 ORDER BY spent_at', [owner]);
+        assert.equal(rows.length, 3);
+        assert.deepEqual(rows.slice(1).map(row => [row.type, Number(row.amount), Number(row.spent_at)]),
+          [['income', 7811, salaryAt], ['expense', 246, purchaseAt]]);
+        const remaining = await client.query('SELECT type FROM fund_entries WHERE owner_id=$1', [owner]);
+        assert.deepEqual(remaining.rows, [{ type: 'deposit' }]);
+      });
+      console.log('Future entries passed: January totals, year rollover and exactly one synced row per entry');
       return;
     }
     if (conflicts) {
@@ -1201,18 +1240,29 @@ async function main(): Promise<void> {
     const eventCounts = async () => Object.fromEntries((await admin.query<{ kind: string; n: number }>(
       'SELECT kind, count(*)::int AS n FROM product_metrics_events WHERE owner_id=$1 GROUP BY kind', [me.user.id]
     )).rows.map(row => [row.kind, row.n]));
+    // Deleting Ordinary major, Delete me and the trip does not undo their creation events.
+    const beforeImport: Record<typeof actions[number], number> = {
+      income: 0, expense: 3, trip_expense: 1, fund_expense: 2,
+      fund_other: 0, fund_deposit: 1, fund_return: 1, create_fund: 1, create_trip: 1,
+    };
+    const actionCounts = (counts: Record<string, number>) =>
+      Object.fromEntries(actions.map(kind => [kind, counts[kind] ?? 0]));
+    const waitForActions = async (expected: typeof beforeImport, message: string) => {
+      // Metrics drain independently of wallet sync. The first profile visit predates the purchases.
+      let counts = await eventCounts();
+      for (let n = 0; n < 60 && actions.some(kind => (counts[kind] ?? 0) < expected[kind]); n++) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        counts = await eventCounts();
+      }
+      assert.deepEqual(actionCounts(counts), expected, message);
+      return counts;
+    };
     await page.getByTestId('metrics-state').filter({ hasText: 'Включена' }).waitFor();
-    for (let n = 0; n < 60 && !(await eventCounts()).profile; n++) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    const counts = await eventCounts();
-    for (const kind of ['tab_add', 'tab_journal', 'tab_trips', 'tab_funds', 'tab_overview', 'profile',
-      'expense', 'create_fund', 'create_trip', 'fund_expense', 'fund_deposit']) {
+    const counts = await waitForActions(beforeImport, 'each manual action counted exactly once before import');
+    for (const kind of tabs) {
       assert.ok(counts[kind]! > 0, 'missing pilot action ' + kind);
     }
     assert.equal((await activity())[0]?.days.length, 1);
-    const manualCount = (values: Record<string, number>) =>
-      ['income', 'expense', 'trip_expense', 'fund_expense'].reduce((n, k) => n + (values[k] ?? 0), 0);
     await page.getByTestId('metrics-details').click();
     await page.getByTestId('metrics-privacy').filter({ hasText: '90 дней' }).waitFor();
     assert.equal(await page.getByTestId('metrics-action').count(), 0);
@@ -1233,10 +1283,20 @@ async function main(): Promise<void> {
     await page.getByText('Проверить обновления', { exact: true }).click();
     await page.getByText('Установлена последняя версия.', { exact: true }).waitFor();
 
-    console.log('3b. timing out a hung fetch and recovering on network wake');
+    console.log('3b. recovering from one hung GET without a second manual sync');
     await page.evaluate(() => sessionStorage.setItem('test-hang-me', 'once'));
+    const retried = page.waitForResponse(r => r.url().endsWith('/api/me') && r.ok(), { timeout: 10000 });
+    await page.getByText('Синхронизировать', { exact: true }).click();
+    await retried;
+    await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 8000 });
+    assert.equal(await page.evaluate(() => performance.getEntriesByName('test-me-stalled').length), 1);
+    console.log('3b. timing out two hung reads within one deadline and recovering on network wake');
+    await page.evaluate(() => sessionStorage.setItem('test-hang-me', 'twice'));
+    const hungAt = Date.now();
     await page.getByText('Синхронизировать', { exact: true }).click();
     await page.getByTestId('sync-diagnosis').filter({ hasText: /15 секунд/ }).waitFor({ timeout: 25_000 });
+    assert.ok(Date.now() - hungAt < 19_000, 'retry must share the original 15s deadline');
+    assert.equal(await page.evaluate(() => performance.getEntriesByName('test-me-stalled').length), 3);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 8000 });
 
@@ -1472,7 +1532,7 @@ async function main(): Promise<void> {
     else await enterPin('0123');
     await tab(page, 'Добавить').waitFor();
     console.log('4. writing offline, reloading offline, then pushing online');
-    assert.equal(manualCount(await eventCounts()), manualCount(counts), 'import and edits do not count as activity');
+    assert.deepEqual(actionCounts(await eventCounts()), beforeImport, 'import and edits do not count as activity');
     await context.setOffline(true);
     await addTransaction(page, '77', 'Offline smoke');
     // A half-open network can leave the initial request pending even when
@@ -1538,11 +1598,8 @@ async function main(): Promise<void> {
     await page.getByText('Системная', { exact: true }).click();
     await assertViewportTheme(page, 'light');
     await page.getByTestId('metrics-state').filter({ hasText: 'Включена' }).waitFor();
-    for (let n = 0; n < 60 && manualCount(await eventCounts()) === manualCount(counts); n++) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    const afterOffline = await eventCounts();
-    assert.equal(manualCount(afterOffline), manualCount(counts) + 1, 'offline expense counted exactly once');
+    const afterOffline = { ...beforeImport, expense: beforeImport.expense + 1 };
+    await waitForActions(afterOffline, 'offline expense counted exactly once');
     assert.deepEqual((await activity()).map(a => a.days.length).sort(), [0, 1]);
     const rowsA2 = await withTenant(runtime, me.user.id, (client) =>
       client.query<{ amount: string }>(
@@ -1747,8 +1804,18 @@ async function main(): Promise<void> {
       console.log('ok: imported backup round-trips without changing business rows and reaches PostgreSQL');
     }
 
+    // Trips was last visited before the first counts check. Its new visit follows
+    // any import events in the FIFO queue, and the API replies only after commit.
+    await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/metrics/events') && r.status() === 204 &&
+        r.request().postDataJSON().events.some((event: { kind: string }) => event.kind === 'tab_trips'),
+        { timeout: 6000 }),
+      tab(page, 'Поездки').click(),
+    ]);
+    assert.deepEqual(actionCounts(await eventCounts()), afterOffline, 'history import must not add actions');
+
     console.log('7b. an available service worker update waits for the current wallet');
-    if (!page.url().endsWith('/settings')) await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
     nextBuild = await nextRelease(currentDist);
     rollout = 'ready';
     await page.getByText('Проверить обновления', { exact: true }).click();

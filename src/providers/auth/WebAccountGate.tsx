@@ -35,6 +35,7 @@ import type {
 } from '../../sync/types';
 import { MetricsNavigation, MetricsProvider } from './MetricsProvider';
 import { WalletLock } from './WalletLock';
+import { checkWebUpdate } from '../../components/WebPilotStatus';
 import { browserWorkers } from '../../lib/browserWorkers';
 import { getSetting } from '../../repositories/settingsRepo';
 import { installAccountWriteGuard } from '../../services/accountGuard';
@@ -546,6 +547,7 @@ export function WebAccountGate({ children }: { children: ReactNode }) {
       clearTimeout(closeTimer.current);
       closeTimer.current = null;
     }
+    checkWebUpdate();
     void boot();
     return () => {
       // Defer the close so React StrictMode's immediate re-run keeps the same

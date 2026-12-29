@@ -1,5 +1,5 @@
 import type { FundEntryRow } from '../db/types';
-import { MAJOR_SPHERE_ID, personalShare } from '../lib/fund';
+import { fundJournalId, MAJOR_SPHERE_ID, personalShare } from '../lib/fund';
 import type { SyncDatabase } from '../sync/db';
 import type { TransactionFilter, TransactionWithCategory } from './transactionsRepo';
 
@@ -36,7 +36,7 @@ export async function readFundLedger(db: SyncDatabase, filter: TransactionFilter
     const rate = e.currency === e.home ? 1 : e.home_currency === e.home ? e.rate_home ?? null : null;
     const amount = filter.journal ? e.amount : own!;
     rows.push({
-      id: 'fund-entry:' + e.id, user_id: e.user_id, fund_id: e.fund_id, fund_entry_id: e.id,
+      id: fundJournalId(e.id), user_id: e.user_id, fund_id: e.fund_id, fund_entry_id: e.id,
       fund_operation: operation, fund_total: e.amount, fund_share: own,
       fund_archived: e.is_archived === 1,
       type: 'expense', currency: e.currency, amount,

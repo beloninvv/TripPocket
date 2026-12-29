@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Funnel ownership, rollback and health checks without a real tailnet or DNS."""
+import errno
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -183,6 +185,71 @@ class FunnelTests(unittest.TestCase):
         with patch.object(pilot.time, 'monotonic', side_effect=[100.0, 100.234]):
             self.assertEqual(pilot.funnel_health(HOST),
                              {'tls_expiry_seconds': 1893456000, 'https_duration_seconds': 0.234})
+
+    def test_route_check_uses_public_ips_and_original_tls_name(self):
+        self.publish()
+        self.http.reset_mock()
+        with patch.object(pilot.socket, 'create_connection') as connect, \
+                patch.object(pilot.time, 'monotonic', side_effect=[100.0, 100.234]):
+            self.assertEqual(pilot.funnel_routes(HOST), {'1.1.1.1': 0.234})
+            self.http.assert_called_once_with(HOST, timeout=8)
+            self.http.return_value.request.assert_called_once_with('GET', '/healthz')
+            self.http.return_value._create_connection((HOST, 443), 8, None)
+            connect.assert_called_once_with(('1.1.1.1', 443), 8, None)
+            self.http.return_value.close.assert_called_once()
+
+    def test_route_deadline_preserves_other_results(self):
+        slow = threading.Event()
+        done = threading.Event()
+        def delayed(host, address):
+            if address == '1.1.1.1':
+                slow.wait(2)
+                done.set()
+            return 0.1
+        with patch.object(pilot, 'funnel_addresses', return_value=['1.1.1.1', '8.8.8.8']), \
+                patch.object(pilot, 'probe_route', side_effect=delayed):
+            try:
+                report = pilot.funnel_routes(HOST, timeout=0.25)
+                self.assertEqual(report, {'1.1.1.1': 'failed', '8.8.8.8': 0.1})
+            finally:
+                slow.set()
+            self.assertTrue(done.wait(1))
+            self.assertEqual(report['1.1.1.1'], 'failed')
+
+    def test_routes_bound_and_validate_all_answers_before_connecting(self):
+        self.publish()
+        self.http.reset_mock()
+        for extra in (['127.0.0.1'], ['100.64.1.1'], ['224.0.0.22'], ['fe80::1%lo'],
+                      [f'8.8.8.{i}' for i in range(1, 14)]):
+            answers = [(2, 1, 6, '', (addr, 443)) for addr in ['1.1.1.1'] + extra]
+            with patch.object(pilot.socket, 'getaddrinfo', return_value=answers), self.assertRaises(SystemExit):
+                pilot.funnel_routes(HOST)
+        self.route = {}
+        with self.assertRaises(SystemExit):
+            pilot.funnel_routes(HOST)
+        self.http.assert_not_called()
+
+    def test_distinct_routes_are_independent_and_do_not_mask_failures(self):
+        self.publish()
+        answers = [(2, 1, 6, '', (addr, 443)) for addr in ['1.1.1.1', '8.8.8.8', '1.1.1.1']]
+        answers.append((10, 1, 6, '', ('2606:4700:4700::1111', 443, 0, 0)))
+        with patch.object(pilot.socket, 'getaddrinfo', return_value=answers), \
+                patch.object(pilot, 'probe_route', side_effect=lambda host, addr: {
+                    '1.1.1.1': 0.28, '8.8.8.8': 'failed', '2606:4700:4700::1111': 'unreachable'
+                }[addr]) as probe:
+            self.assertEqual(pilot.funnel_routes(HOST), {
+                '1.1.1.1': 0.28, '8.8.8.8': 'failed', '2606:4700:4700::1111': 'unreachable'})
+            self.assertEqual(probe.call_count, 3)
+        self.http.return_value.request.side_effect = TimeoutError()
+        self.assertEqual(pilot.funnel_routes(HOST), {'1.1.1.1': 'failed'})
+        self.http.return_value.request.side_effect = OSError(errno.ENETUNREACH, 'no path')
+        self.assertEqual(pilot.funnel_routes(HOST), {'1.1.1.1': 'unreachable'})
+        self.http.return_value.request.side_effect = None
+        self.reply.getheader.return_value = None
+        self.assertEqual(pilot.funnel_routes(HOST), {'1.1.1.1': 'failed'})
+        self.reply.getheader.return_value = 'max-age=300'
+        self.reply.read.return_value = b'{"status":"down"}'
+        self.assertEqual(pilot.funnel_routes(HOST), {'1.1.1.1': 'failed'})
 
     def test_transient_connect_failure_then_success(self):
         self.http.side_effect = [OSError('connect'), self.http.return_value]

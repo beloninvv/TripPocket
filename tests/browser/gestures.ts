@@ -14,8 +14,12 @@ export async function drag(page: Page, target: Locator, from: number, to: number
     try {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x(0), y }] });
       for (let i = 1; i <= 6; i++) {
+        const progress = cancel ? i / 6 : 1 - (1 - i / 6) ** 2;
+        // Hold the finger still beyond Chromium's 100 ms velocity history, then
+        // move the final 1/36 of the way. A fling can swallow the following tap on Linux.
+        if (!cancel && i === 6) await page.waitForTimeout(120);
         await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchMove', touchPoints: [{ x: x(i / 6), y: y + dy * i / 6 }],
+          type: 'touchMove', touchPoints: [{ x: x(progress), y: y + dy * progress }],
         });
       }
       await cdp.send('Input.dispatchTouchEvent', { type: cancel ? 'touchCancel' : 'touchEnd', touchPoints: [] });

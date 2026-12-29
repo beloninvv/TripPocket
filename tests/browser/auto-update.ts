@@ -8,12 +8,12 @@ const digest = (body: Buffer | string) => createHash('sha256').update(body);
 
 /** Simulate a later release of this exact bundle on the disposable HTTP server.
  * Keep the real worker, cache policy, shell integrity, assets, and app code. */
-export async function nextRelease(dir: string) {
+export async function nextRelease(dir: string, label = '') {
   const shell = await readFile(path.join(dir, 'index.html'), 'utf8');
   const worker = await readFile(path.join(dir, 'service-worker.js'), 'utf8');
   const current = shell.match(/name="trippocket-build" content="([a-f0-9]{20})"/)?.[1];
   assert.ok(current && worker.includes(current));
-  const next = digest(shell).digest('hex').slice(0, 20);
+  const next = digest(shell + label).digest('hex').slice(0, 20);
   assert.notEqual(current, next);
   const html = shell.replace(current, next);
   const integrity = digest(shell).digest('base64');

@@ -107,17 +107,27 @@ export async function checkDailyEntry(page: Page, artifacts: string) {
   console.log('Daily: keyboard and calendar passed, purchase saved offline');
 
   await tab('Журнал');
-  const row = page.locator('.journal-row').filter({ hasText: 'Кофе на вокзале' });
+  const row = page.locator('.tp-journal:visible .journal-row').filter({
+    has: page.getByText('Кофе на вокзале', { exact: true }),
+  });
   const item = row.locator('.journal-record');
   const action = row.locator('.journal-delete');
   await item.waitFor();
-  await drag(page, item, .8, .42);
+  // At a 390px viewport, 18% of the row is ~63px, between the 38px threshold and 84px limit.
+  await drag(page, item, .8, .62);
   await row.locator('.journal-delete:enabled').waitFor();
+  // The delete button is stationary. Wait for the record covering it to finish sliding.
+  await item.evaluate(async record => {
+    await Promise.all(record.getAnimations().map(animation => animation.finished));
+  });
   const dismissed = page.waitForEvent('dialog').then(async dialog => {
     await dialog.dismiss();
     assert.equal(dialog.type(), 'confirm');
+    assert.equal(dialog.message(), 'Удалить эту запись?');
   });
   await Promise.all([dismissed, action.tap()]);
+  await action.waitFor({ state: 'hidden' });
+  await item.waitFor();
   assert.equal(await row.count(), 1);
   assert.ok(await action.isDisabled());
   await item.press('ArrowLeft');

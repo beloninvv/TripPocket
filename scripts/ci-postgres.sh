@@ -44,4 +44,9 @@ unset POSTGRES_PASSWORD TRIPPOCKET_APP_PASSWORD TRIPPOCKET_MIGRATOR_PASSWORD
 npm --prefix server run test:integration
 npm run test:sync:e2e
 npm run test:web:e2e
-PWA_RESPONSIVE=1 npm run test:web:e2e
+for browser in chrome webkit; do
+  echo "Checking entry, history and mobile layouts in $browser"
+  PWA_BROWSER=$browser PWA_DAILY=1 npm run test:web:e2e
+  PWA_BROWSER=$browser PWA_HISTORY=1 npm run test:web:e2e
+  PWA_BROWSER=$browser PWA_RESPONSIVE=1 npm run test:web:e2e
+done

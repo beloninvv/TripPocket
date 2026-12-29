@@ -1,10 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useMemo, useRef, useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { FundEntryRow, SphereRow, TripRow } from '../db/types';
-import { useActiveTrip, useSpheres, useTransactions, useWalletReport } from '../hooks/data';
+import { useActiveTrip, useSpheres, useTransactions, useWalletDay, useWalletReport } from '../hooks/data';
 import { entryRoute, MAJOR_SPHERE_ID } from '../lib/fund';
 import { categoryLabel } from '../lib/category';
 import { formatAmount } from '../lib/currencies';
@@ -95,19 +95,9 @@ function WalletReport({ toTop, detailed, filters, sphere, spheres, setSphereId, 
 }) {
   const { t, i18n } = useTranslation();
   const router = useRouter();
-  const [today, setToday] = useState(() => startOfDay(Date.now()));
+  const today = useWalletDay();
   const [period, setPeriod] = useState<Period>('month');
   const [month, setPickedMonth] = useState<number | null>(null);
-  useFocusEffect(useCallback(() => {
-    const refresh = () => setToday(startOfDay(Date.now()));
-    refresh();
-    document.addEventListener('visibilitychange', refresh);
-    const timer = setInterval(refresh, 60_000);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, []));
   const calendar = period === 'month';
   const currentMonth = startOfMonth(today);
   const selected = month ?? currentMonth;
@@ -174,7 +164,7 @@ function WalletReport({ toTop, detailed, filters, sphere, spheres, setSphereId, 
       <section className="report-chart-card" aria-label={t('payment.totals')}>
         <div className="report-line report-range">
           <span>{t('payment.totals')}</span>
-          {calendar ? <MonthNav month={selected} onChange={setMonth} /> :
+          {calendar ? <MonthNav month={selected} lastDate={wallet.lastDate} onChange={setMonth} /> :
             <span>{date(data.from)}{period !== 1 && ' — ' + date(today)}</span>}
         </div>
         <div className="report-amount" data-testid="report-total">{cash(data.total)}</div>
@@ -196,7 +186,7 @@ function WalletReport({ toTop, detailed, filters, sphere, spheres, setSphereId, 
       </button>
     </> : <div className="report-detail-content">
       <div className="report-line report-range">
-        {calendar ? <MonthNav month={selected} onChange={setMonth} /> :
+        {calendar ? <MonthNav month={selected} lastDate={wallet.lastDate} onChange={setMonth} /> :
           <span>{date(data.from)}{period !== 1 && ' — ' + date(today)}</span>}
         {filtered && <span>{filterLabel}</span>}
       </div>
@@ -222,7 +212,7 @@ function WalletReport({ toTop, detailed, filters, sphere, spheres, setSphereId, 
         <DayChart calendar={calendar} key={rangeKey}
           days={data.series} rows={data.current} currency={home} />
       </section>}
-      {calendar && !incompleteComparison && <SpendingInsights key={JSON.stringify([selected, skipMajor])} month={selected} today={today} rows={reportRows}
+      {calendar && selected <= currentMonth && !incompleteComparison && <SpendingInsights key={JSON.stringify([selected, skipMajor])} month={selected} today={today} rows={reportRows}
         unresolved={includesFunds ? unresolved : []} home={home} filter={{ sphere: sphere?.id ?? null, skipTrips }} />}
       {!incompleteComparison && data.changes.length > 0 && <section className="report-section">
         <h2>{t('report.changes')}</h2>

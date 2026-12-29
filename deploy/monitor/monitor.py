@@ -166,12 +166,25 @@ def checks(state, now, force=False):
         results['backup'] = True
     # An explicit opt-in survives a missing deployment or a deleted timer.
     state.pop('public_probe', None)
+    state.pop('funnel_routes', None)
     if PILOT.is_file():
         metrics = {}
         for name in ('postgres', 'api', 'caddy'):
             check('pilot_' + name, lambda: healthy(name, pilot=True, measurements=metrics))
         if results['pilot_caddy'] and metrics:
             state['public_probe'] = metrics
+        # Keep the actual hostname probe authoritative, even if a different
+        # relay works. Optional diagnostics must never turn a failed check green.
+        if PILOT_FUNNEL.is_file():
+            try:
+                report = json.loads(run('/usr/bin/python3', '-I', '-B',
+                                        '/opt/trippocket/deploy/scripts/pilot.py', 'funnel-routes',
+                                        cwd='/', timeout=18))
+                if isinstance(report, dict) and 0 < len(report) <= 12:
+                    state['funnel_routes'] = report
+            except (OSError, ValueError, subprocess.SubprocessError):
+                # The missing series in Grafana distinguishes this from a failed relay.
+                pass
         check('pilot_timers', lambda: pilot_timers(now))
         check('pilot_backup', lambda: pilot_backup(now))
         check('pilot_ops', lambda: pilot_ops(now))

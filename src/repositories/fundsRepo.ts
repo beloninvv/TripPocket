@@ -103,8 +103,10 @@ export async function getFundEntry(id: string): Promise<FundEntryRow | null> {
 
 type FundDraft = Omit<NewFundEntry, 'source' | 'personalAmount'>;
 
-export async function addFundEntry(data: FundDraft): Promise<void> {
-  return writeFundEntry(getDb(), uuid(), { ...data, ...fundAttribution(data) }, false);
+export async function addFundEntry(data: FundDraft): Promise<string> {
+  const id = uuid();
+  await writeFundEntry(getDb(), id, { ...data, ...fundAttribution(data) }, false);
+  return id;
 }
 
 export async function updateFundEntry(original: FundEntryRow, data: FundDraft, legacyShare: number | null): Promise<void> {

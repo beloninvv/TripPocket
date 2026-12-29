@@ -1,4 +1,4 @@
-import { withDeadline } from '../lib/requestDeadline';
+import { fetchWithDeadline } from '../lib/requestDeadline';
 import { SyncAccountChangedError, SyncProtocolError } from './errors';
 import type { WireOperation } from './types';
 
@@ -123,13 +123,12 @@ export function createFetchTransport(options: FetchTransportOptions): SyncTransp
     let response: Response;
     let parsed: Awaited<ReturnType<typeof readJson>>;
     try {
-      ({ response, parsed } = await withDeadline(async (requestSignal) => {
-        const response = await fetchImpl(`${basePath}${path}`, {
-          ...init, credentials, cache: 'no-store', signal: requestSignal,
-        });
+      ({ response, parsed } = await fetchWithDeadline(`${basePath}${path}`, {
+        ...init, credentials, cache: 'no-store', signal,
+      }, async response => {
         if (response.status === 401) throw new SyncAuthError();
         return { response, parsed: await readJson(response) };
-      }, signal, options.timeoutMs));
+      }, options.timeoutMs, fetchImpl));
     } catch (error) {
       if (error instanceof SyncAuthError || error instanceof SyncNetworkError) throw error;
       if (error instanceof Error && error.name === 'AbortError') throw error;

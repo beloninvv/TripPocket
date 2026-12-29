@@ -6,7 +6,6 @@ import { StatusBar } from 'expo-status-bar';
 
 import '../src/i18n';
 import { WalletStyles } from '../src/components/WalletUI';
-import { WebPilotStatus } from '../src/components/WebPilotStatus';
 import { ToastHost } from '../src/components/ToastHost';
 import { DatabaseProvider } from '../src/providers/DatabaseProvider';
 import { WebAccountGate } from '../src/providers/auth/WebAccountGate';
@@ -15,7 +14,7 @@ import { ThemeProvider, useTheme } from '../src/theme/ThemeProvider';
 function ThemedApp() {
   const { colors, isDark } = useTheme();
   return (
-    <WebPilotStatus>
+    <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       {Platform.OS === 'web' && <WalletStyles />}
       <ToastHost />
@@ -38,7 +37,7 @@ function ThemedApp() {
         <Stack.Screen name="rates" options={{ presentation: 'modal' }} />
         <Stack.Screen name="conflicts" options={{ presentation: 'modal' }} />
       </Stack>
-    </WebPilotStatus>
+    </>
   );
 }
 

@@ -1,4 +1,5 @@
 import { readFundLedger, type FundOperation } from './fundLedger';
+import { lastJournalDate } from './ledgerBounds';
 import { getDb } from '../db';
 import type { TransactionRow, TransactionType } from '../db/types';
 import { uuid } from '../lib/id';
@@ -45,7 +46,7 @@ export type TransactionFilter = {
   to?: number;
 };
 
-export async function loadTransactions(filter?: TransactionFilter) {
+export async function loadTransactions(filter?: TransactionFilter, includeLastDate = false) {
   const where: string[] = ['1=1'];
   const params: (string | number)[] = [];
   if (filter?.type) { where.push('tx.type = ?'); params.push(filter.type); }
@@ -57,17 +58,18 @@ export async function loadTransactions(filter?: TransactionFilter) {
   if (filter?.to != null) { where.push('tx.spent_at <= ?'); params.push(filter.to); }
 
   const db = getDb();
-  const [transactions, { rows, unresolved }] = await Promise.all([
+  const [transactions, { rows, unresolved }, lastDate] = await Promise.all([
     db.getAllAsync<TransactionWithCategory>(
       `${SELECT_FULL} WHERE ${where.join(' AND ')} ORDER BY tx.spent_at DESC`, params
     ),
     readFundLedger(db, filter),
+    includeLastDate ? lastJournalDate(db) : null,
   ]);
   if (rows.length) {
     transactions.push(...rows);
     transactions.sort((a, b) => b.spent_at - a.spent_at || b.created_at - a.created_at);
   }
-  return { transactions, unresolved };
+  return { transactions, unresolved, lastDate };
 }
 
 export async function listTransactions(filter?: TransactionFilter) {

@@ -1,6 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useAccount } from '../providers/auth/context';
+import { startOfDay } from '../lib/date';
 
 import { listCategories } from '../repositories/categoriesRepo';
 import { listSpheres } from '../repositories/spheresRepo';
@@ -136,24 +138,41 @@ export function useOwnDeposits(home: string) {
   return data;
 }
 
+/** A PWA tab can stay mounted over midnight, even across a change of year. */
+export function useWalletDay() {
+  const [today, setToday] = useState(() => startOfDay(Date.now()));
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'web') return;
+    const refresh = () => setToday(startOfDay(Date.now()));
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    const timer = setInterval(refresh, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      clearInterval(timer);
+    };
+  }, []));
+  return Platform.OS === 'web' ? today : startOfDay(Date.now());
+}
+
 /** Publish amounts, deposits and their currency together, for the same range. */
 export function useWalletReport(range?: { from: number; to: number }) {
   const revision = useAccount()?.status?.cursor;
   const loader = useCallback(async () => {
-    const [home, ledger] = await Promise.all([getHome(), loadTransactions(range)]);
+    const [home, ledger] = await Promise.all([getHome(), loadTransactions(range, true)]);
     const deposits = await listOwnDeposits(home, range);
     return { ...ledger, home, deposits };
   }, [range?.from, range?.to]);
-  const { data, current } = useFocusLoader(loader, null, { revision });
-  return current ? data : null;
+  const { data, current, loading } = useFocusLoader(loader, null, { revision });
+  return current && data ? { ...data, lastDate: loading ? undefined : data.lastDate } : null;
 }
 
-const emptyLedger = { transactions: [] as TransactionWithCategory[], unresolved: [] as FundEntryRow[] };
+const emptyLedger = { transactions: [] as TransactionWithCategory[], unresolved: [] as FundEntryRow[], lastDate: null };
 
 export function useTransactions(filter?: TransactionFilter, enabled = true) {
   const revision = useAccount()?.status?.cursor;
   const loader = useCallback(
-    () => loadTransactions(filter),
+    () => loadTransactions(filter, Platform.OS === 'web' && !!filter?.journal),
     [
       filter?.journal,
       filter?.type,
