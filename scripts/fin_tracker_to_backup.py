@@ -8,8 +8,8 @@
 
 Три листа книг (Повседневные/Крупные/Квартира) становятся сферами,
 лист «Доходы» — доходными транзакциями, «Справочники» — категориями.
-Для --app-backup нужны Node.js и зависимости клиента: до записи результата
-пробуем восстановить объединённый кошелёк в памяти.
+Для --app-backup нужны рублёвый кошелёк, Node.js и зависимости клиента.
+До записи результата пробуем восстановить объединённый кошелёк в памяти.
 """
 
 import argparse
@@ -108,6 +108,15 @@ def merge_app(backup: dict, app: dict) -> None:
     for key in (journal, "trips", "rates", "spheres", "categories", "settings"):
         if not isinstance(app.get(key, []), list):
             sys.exit(f"Раздел {key} должен быть списком.")
+
+    # amount_home переносится без пересчёта. В старых файлах без указания
+    # валюты кошелька приложение использует RUB. Валюта поездки независима.
+    home_settings = [s.get("value") for s in app.get("settings", []) if s["key"] == "base_currency"]
+    if len(home_settings) > 1:
+        sys.exit(f"Настройка base_currency повторяется. Нужна одна валюта кошелька ({HOME}).")
+    if app.get("homeCurrency", HOME) != HOME or any(value != HOME for value in home_settings):
+        sys.exit(f"Для объединения с Fin_tracker нужна валюта кошелька {HOME}. "
+                 "Проверьте homeCurrency и base_currency в настройках выгрузки.")
 
     backup["trips"] = app.get("trips", [])
     backup["rates"] = app.get("rates", [])

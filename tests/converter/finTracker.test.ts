@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { parseBackup } from '../../src/services/backupImport';
-import { reviewAndImport } from '../../src/services/backupReview';
+import { reviewAndImport, summarizeBackup } from '../../src/services/backupReview';
 import { readWalletSnapshot } from '../../src/services/walletSnapshot';
 import {
   createLocalDb, insertCategory, insertFund, insertFundEntry, insertSphere, insertTemplate,
@@ -24,6 +24,10 @@ const category = { id: 'training', user_id: 'local', name: 'Тренировка
 const expense = { id: 'payment', user_id: 'local', type: 'expense', amount: 25, currency: 'EUR',
   amount_home: 2500, rate_home: 100, amount_base: null, rate_used: null, category_id: category.id,
   sphere_id: sphere.id, trip_id: null, note: null, one_time: 0, spent_at: time, created_at: time };
+const trip = { id: 'trip', user_id: 'local', name: 'Поездка', base_currency: 'USD',
+  budget: null, start_date: null, end_date: null, created_at: time };
+const rub = { key: 'base_currency', value: 'RUB' };
+const eur = { key: 'base_currency', value: 'EUR' };
 const fund = { id: 'new', user_id: 'local', name: 'Цель', currency: 'RUB',
   budget: null, goal: 500, target_date: null, created_at: time, is_archived: 1 };
 const entry = { id: 'purchase', user_id: 'local', fund_id: fund.id, type: 'expense', amount: 20,
@@ -122,8 +126,6 @@ describe('Fin_tracker CLI and confirmed SQLite import', () => {
   }
 
   it('keeps v1 trip amounts and accepts an omitted creation date', async () => {
-    const trip = { id: 'trip', user_id: 'local', name: 'Поездка', base_currency: 'USD',
-      budget: null, start_date: null, end_date: null, created_at: time };
     const { after } = await restore({ version: 1, trips: [trip],
       categories: [{ id: 'legacy', name: 'Метро', icon: null }],
       expenses: [{ id: 'fare', category_id: 'legacy', trip_id: trip.id, currency: 'EUR',
@@ -134,7 +136,54 @@ describe('Fin_tracker CLI and confirmed SQLite import', () => {
     assert.equal(fare.amount_base, 11);
     assert.equal(fare.rate_used, 1.1);
     assert.equal(fare.amount_home, null);
+    const summary = summarizeBackup(after);
+    assert.equal(summary.currency, 'RUB');
+    assert.equal(summary.missingRates, 1);
+    assert.equal(summary.months.reduce((sum, m) => sum + m.expense, 0), 1234.5);
   });
+
+  for (const [label, source] of Object.entries({
+    'matching EUR declarations': { ...app, homeCurrency: 'EUR', settings: [eur],
+      spheres: [sphere], categories: [category],
+      transactions: [{ ...expense, amount: 10, amount_home: 10, rate_home: 1 }] },
+    'EUR in homeCurrency only': { ...app, homeCurrency: 'EUR' },
+    'EUR in settings only': { ...app, settings: [eur] },
+    'EUR in v1 settings': { version: 1, trips: [], expenses: [], settings: [eur] },
+    'EUR header and RUB setting': { ...app, homeCurrency: 'EUR', settings: [rub] },
+    'RUB header and EUR setting': { ...app, homeCurrency: 'RUB', settings: [eur] },
+    'repeated base currency': { ...app, settings: [rub, rub] },
+    'conflicting settings': { ...app, settings: [rub, eur] },
+    'empty declaration': { ...app, homeCurrency: '' },
+    'missing setting value': { ...app, settings: [{ key: 'base_currency' }] },
+  })) {
+    it(`rejects incompatible home currency before writing output (${label})`, () => {
+      const output = join(dir, `currency-${sequence++}.json`);
+      const result = run(source, output);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /RUB/);
+      assert.equal(existsSync(output), false);
+      assert.equal(readFileSync(input, 'utf8'), JSON.stringify(source));
+    });
+  }
+
+  for (const declaration of [{ homeCurrency: 'RUB' }, { settings: [rub] },
+    { homeCurrency: 'RUB', settings: [rub] }]) {
+    it(`keeps RUB totals separate from EUR purchases and USD trips (${Object.keys(declaration)})`, async () => {
+      const payment = { ...expense, trip_id: trip.id, amount_base: 27.5, rate_used: 1.1 };
+      const { data, after } = await restore({ ...app, ...declaration, trips: [trip],
+        categories: [category], spheres: [sphere], transactions: [payment] });
+      for (const wallet of [data, after]) {
+        const summary = summarizeBackup(wallet);
+        assert.equal(summary.currency, 'RUB');
+        assert.equal(summary.missingRates, 0);
+        assert.equal(summary.months.reduce((sum, m) => sum + m.expense, 0), 1234.5 + 2500);
+        assert.equal(wallet.trips[0].base_currency, 'USD');
+        const tx = wallet.transactions.find(t => t.id === payment.id)!;
+        assert.deepEqual([tx.currency, tx.amount, tx.amount_home, tx.rate_home, tx.amount_base, tx.rate_used],
+          ['EUR', 25, 2500, 100, 27.5, 1.1]);
+      }
+    });
+  }
 
   it('respects explicit empty lists', async () => {
     const { after } = await restore({ ...app, funds: [], fundEntries: [] });
