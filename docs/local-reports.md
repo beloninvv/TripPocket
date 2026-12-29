@@ -37,7 +37,7 @@ source "$REPORT_DIR/venv/bin/activate"
 категорией или суммой могут быть пропущены. Сверьте число операций и итоги.
 
 ```bash
-python -m pip install openpyxl
+python -m pip install openpyxl==3.1.5
 python scripts/fin_tracker_to_backup.py "$HOME/Downloads/Fin_tracker.xlsx" -o "$REPORT_DIR/trippocket-import.json"
 npm run backup:check -- "$REPORT_DIR/trippocket-import.json"
 ```
@@ -81,7 +81,7 @@ npm run backup:check -- "$REPORT_DIR/merged.json"
 предпросмотр в приложении и наличие отдельной копии текущего кошелька.
 
 Для проверки конвертера из корня проекта после установки `openpyxl`
-и зависимостей клиента выполните `node --import tsx --test tests/converter/*.test.ts`.
+и зависимостей клиента выполните `npm run test:converter`.
 Тесты создают синтетические файлы во временной папке и подтверждают импорт
 в SQLite в памяти.
 
