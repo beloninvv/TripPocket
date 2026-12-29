@@ -1049,6 +1049,8 @@ async function main(): Promise<void> {
     await page.locator('.entry-save').click();
     await page.locator('.entry-saved').waitFor();
     assert.equal(await source.inputValue(), 'card');
+    assert.ok(await amountInput.isVisible(), 'The next amount must be visible after saving a fund purchase');
+    assert.ok(await currencyPicker.isVisible(), 'Saving a fund purchase must restore the card currency control');
     assert.ok(await currencyPicker.isEnabled());
     await tab(page, 'Журнал').click();
     const fromAdd = journal.locator('.journal-record').filter({ hasText: 'Оплата из формы' });

@@ -188,17 +188,14 @@ export function WebEntryForm(p: Props) {
                 }}
                 style={{ width: Math.max(1.05, p.amount.length * 0.57 + 0.35) + 'em',
                   fontSize: p.amount.length > 6
-                    ? `clamp(16px, calc((100cqw - 84px) / ${p.amount.length} / .58), ${p.amount.length > 10 ? 28 : 38}px)`
+                    ? `clamp(16px, calc(var(--amount-width) / ${p.amount.length} / .58), ${p.amount.length > 10 ? 28 : 38}px)`
                     : undefined }} />
               <label>
-                {p.currency === 'RUB' ? '₽' : p.currency}
-                {/* Removing these nodes can collapse the amount inside the size container in Chromium. */}
-                <span hidden={!!fund} aria-hidden="true">{icon('chevron-down', colors.primary, 15)}</span>
-                <select hidden={!!fund} disabled={!!fund} aria-label={t('common.currency')}
-                  value={p.currency} onChange={(e) => p.onCurrency(e.target.value)}>
+                {p.currency === 'RUB' ? '₽' : p.currency} {!fund && icon('chevron-down', colors.primary, 15)}
+                {!fund && <select aria-label={t('common.currency')} value={p.currency} onChange={(e) => p.onCurrency(e.target.value)}>
                   {!getCurrency(p.currency) && <option value={p.currency}>{p.currency}</option>}
                   {CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} {c.symbol}</option>)}
-                </select>
+                </select>}
               </label>
             </div>
             {amountError && <div id="entry-amount-error" className="entry-preview" role="alert" style={{ color: colors.danger }}>
@@ -294,6 +291,9 @@ const entryStyles = `
   box-sizing:border-box; border:0; margin:0 auto; padding:0 clamp(16px,5vw,26px);
   width:100%; min-width:0; max-width:540px;
 }
+/* Chromium can collapse the amount controls if the row itself is the query container
+   when switching between a card and a fund. Measure from the stable form instead. */
+.tp-entry .entry-scroll > fieldset { container-type:inline-size; --card-inset:10px }
 .tp-entry :where(button, input, select) {
   font:inherit; letter-spacing:inherit; padding:0; color:inherit; background:none; border:0; min-width:0;
 }
@@ -319,7 +319,7 @@ const entryStyles = `
 .tp-entry .entry-date-done { width:100%; color:var(--accent); font-weight:600 }
 .tp-entry .entry-card {
   background:linear-gradient(145deg,color-mix(in srgb,var(--surface) 72%,transparent),color-mix(in srgb,var(--surface) 28%,transparent));
-  padding:10px; border-radius:26px; box-shadow:inset 0 0 0 1px var(--hair),var(--depth)
+  padding:var(--card-inset); border-radius:26px; box-shadow:inset 0 0 0 1px var(--hair),var(--depth)
 }
 .tp-entry .entry-tabs { border-radius:24px; padding:4px; background:color-mix(in srgb,var(--ink) 7%,transparent) }
 .tp-entry .entry-tabs button { font-size:16px; flex:1; min-height:37px; justify-content:center; color:var(--sub); font-weight:520; border-radius:24px }
@@ -344,8 +344,11 @@ const entryStyles = `
 .tp-entry .entry-chips button { max-width:100%; overflow-wrap:anywhere; padding-block:6px }
 .tp-entry .entry-chips button[aria-pressed=true] { background:var(--accent); color:var(--on-accent); box-shadow:none }
 .tp-entry .entry-details { background:var(--surface); padding:0 15px; border-radius:22px; box-shadow:var(--depth); margin-bottom:12px }
-.tp-entry .entry-amount { container-type:inline-size; cursor:text; justify-content:center; min-height:94px }
-.tp-entry .entry-amount input { font-size:clamp(48px,14vw,60px); text-align:center; font-weight:500; letter-spacing:-.055em; max-width:calc(100% - 84px) }
+.tp-entry .entry-amount { cursor:text; justify-content:center; min-height:94px }
+.tp-entry .entry-amount input {
+  --currency-space:84px; --amount-width:calc(100cqw - 2 * var(--card-inset) - var(--currency-space));
+  font-size:clamp(48px,14vw,60px); text-align:center; font-weight:500; letter-spacing:-.055em; max-width:calc(100% - var(--currency-space))
+}
 .tp-entry .entry-amount input::placeholder { color:var(--ink); opacity:1 }
 .tp-entry .entry-amount label { color:var(--accent); font-size:21px; font-weight:500; min-height:44px }
 .tp-entry .entry-preview { margin:-6px 0 12px; font-size:15px; text-align:center; color:var(--sub); overflow-wrap:anywhere }
