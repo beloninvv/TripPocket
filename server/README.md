@@ -650,9 +650,9 @@ npm start                  # run dist/index.js
 
 `npm run test:integration` requires the disposable `trippocket_test`
 database. It derives `TEST_DATABASE_URL` and
-`TEST_MIGRATION_DATABASE_URL` from `.env`, or uses them when set. The test file
-validates both URLs before opening a connection, running migrations or
-truncating. Both must name exactly `trippocket_test` on the same host and
+`TEST_MIGRATION_DATABASE_URL` from `.env`, or uses them when set. The runner
+checks both URLs before launch. Each file checks them again before connecting,
+migrating or truncating. Both must name exactly `trippocket_test` on the same host and
 port (default 5432). Only `sslmode` is allowed as a query parameter.
 It then truncates only that database
 and exercises invitation checks, rate-limit races, RLS, composite foreign keys,
@@ -661,8 +661,14 @@ admission blocking, sign-out failure handling, session revocation, foreign-owner
 revocation denial and retention pruning.
 
 The runner executes the integration files **one at a time** because the suites
-migrate and truncate the same disposable database. Run the client sync and
-browser suites separately after this command finishes.
+migrate and truncate the same disposable database. At least one file must match.
+Every file must report a complete summary with at least one passing test.
+Failures, skips and todos (including entire suites) stop the run.
+To test the runner without PostgreSQL, run
+`node --test tests/release/integration-runner.test.mjs` from the repository root.
+
+Run the client sync and browser suites separately after the integration command
+finishes.
 The sync suite additionally covers all nine entity roundtrips, owner isolation
 with identical default IDs, forged ownership and cross-owner links, durable
 idempotency and lost-response replay, atomic rollback, stale-version conflicts,

@@ -1,9 +1,12 @@
 import { readdirSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { finished } from 'node:stream/promises';
+import { run } from 'node:test';
+import { spec } from 'node:test/reporters';
 import { config as loadDotenv } from 'dotenv';
+import { tsImport } from 'tsx/esm/api';
 
 // Integration tests migrate and TRUNCATE their target. They only ever run
-// against trippocket_test. Each test file checks the exact target before connecting.
+// against trippocket_test. Check before launch and again in each test file.
 loadDotenv({ path: process.env.ENV_FILE ?? '.env', quiet: true });
 
 function toTestUrl(value) {
@@ -42,37 +45,45 @@ if (runtimeUrl === process.env.DATABASE_URL || migrationUrl === process.env.MIGR
   process.exit(2);
 }
 
+const { assertDisposableTestDatabase, UnsafeTestDatabaseError } =
+  await tsImport('../tests/helpers/test-database.ts', import.meta.url);
+try {
+  const targets = assertDisposableTestDatabase(runtimeUrl, migrationUrl);
+  process.env.TEST_DATABASE_URL = targets.runtimeUrl;
+  process.env.TEST_MIGRATION_DATABASE_URL = targets.migrationUrl;
+} catch (error) {
+  if (!(error instanceof UnsafeTestDatabaseError)) throw error;
+  console.error(error.message);
+  process.exit(2);
+}
+
 const testFiles = readdirSync('tests/integration')
   .filter((name) => name.endsWith('.test.ts'))
   .sort()
   .map((name) => `tests/integration/${name}`);
+if (!testFiles.length) throw new Error('No integration tests found');
 
-const env = {
-  ...process.env,
-  TEST_DATABASE_URL: runtimeUrl,
-  TEST_MIGRATION_DATABASE_URL: migrationUrl,
-};
-
-// The suites migrate and truncate the same database, so run them serially.
+// Each file migrates and truncates the same database. Finish one before starting the next.
 for (const file of testFiles) {
-  const code = await new Promise((resolve) => {
-    const child = spawn(
-      process.execPath,
-      ['node_modules/tsx/dist/cli.mjs', '--test', file],
-      { stdio: 'inherit', env }
-    );
-    child.on('error', () => resolve(1));
-    child.on('exit', (exitCode, signal) => {
-      if (signal) {
-        process.kill(process.pid, signal);
-        resolve(1);
-        return;
-      }
-      resolve(exitCode ?? 1);
-    });
+  const runner = run({ files: [file], execArgv: ['--import', import.meta.resolve('tsx')] });
+  let complete = false;
+  let successful = false;
+  let ignoredSuite = false;
+  // Node does not include skipped suites in its skipped test count.
+  runner.on('test:complete', ({ details, skip, todo }) => {
+    if (details?.type === 'suite' && (skip !== undefined || todo !== undefined)) ignoredSuite = true;
   });
-
-  if (code !== 0) process.exit(code);
+  runner.on('test:summary', ({ file: source, counts, success }) => {
+    // An empty file can pass as a single test in the aggregate summary.
+    if (source) complete = success && counts.passed > 0 && counts.passed === counts.tests;
+    else successful = success;
+  });
+  const report = runner.compose(spec);
+  report.pipe(process.stdout, { end: false });
+  await finished(report, { cleanup: true });
+  if (!complete || !successful || ignoredSuite) {
+    console.error(`Incomplete integration run in ${file}. Every file must run tests without failures, skips or todos.`);
+    process.exitCode = 1;
+    break;
+  }
 }
-
-process.exit(0);
