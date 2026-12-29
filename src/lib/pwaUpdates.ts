@@ -4,6 +4,7 @@ import { withDeadline } from './requestDeadline';
 
 const HOUR = 60 * 60_000;
 const QUIET = 12_000;
+const CHECK_VALIDITY = 30_000;
 const LAST_RELOAD = 'trippocket:last-auto-update';
 const TABS = new Set(['/', '/expenses', '/analytics', '/funds', '/trips', '/settings']);
 const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable=false])';
@@ -17,7 +18,7 @@ function checkRegistration(reg: ServiceWorkerRegistration, manual = false) {
   const at = performance.now();
   if (reg.installing || (!manual && previous && at - previous.at < 3000)) return Promise.resolve();
   const work = withDeadline(async () => { await reg.update(); }).then(() => {
-    if (checks.get(reg)?.work === work) checks.set(reg, { at });
+    if (checks.get(reg)?.work === work) checks.set(reg, { at: performance.now() });
   }).catch(error => {
     if (checks.get(reg)?.work === work) checks.delete(reg);
     throw error;
@@ -91,7 +92,7 @@ export function watchUpdates(
   };
   const checked = () => {
     const latest = registration && checks.get(registration);
-    return !!latest && !latest.work;
+    return !!latest && !latest.work && performance.now() - latest.at < CHECK_VALIDITY;
   };
   const reportState = (fallback: UpdateState = 'idle') => {
     if (disposed) return;
@@ -112,7 +113,8 @@ export function watchUpdates(
     active = undefined;
     clearTimeout(attempt.timer);
     attempt.port?.close();
-    if ((attempt.manual || reason === 'reopen' || reason === 'incomplete') && !disposed) {
+    if (!disposed && (attempt.manual || reason === 'reopen' || reason === 'incomplete' ||
+        candidate() !== attempt.worker)) {
       if (reason && candidate() === attempt.worker) report(reason);
       else reportState();
     }
@@ -121,7 +123,6 @@ export function watchUpdates(
 
   function blocked(attempt: Attempt): Blocker | undefined {
     if (!visible()) return 'offline';
-    if (!checked()) return 'unverified';
     if (active !== attempt || candidate() !== attempt.worker || holds.size || pointers.size ||
         (locked && (!pristine || attempt.manual)) ||
         (!pristine && !attempt.manual && performance.now() - lastAction < QUIET) ||
@@ -134,12 +135,12 @@ export function watchUpdates(
     } catch { return 'reopen'; }
   }
 
-  async function safe(attempt: Attempt) {
+  async function safe(attempt: Attempt, phase: 'preflight' | 'apply' = 'apply') {
     const before = blocked(attempt);
     if (before) { finish(attempt, before); return false; }
     await flushWrites();
     const status = await readStatus().catch(() => null);
-    const reason = blocked(attempt);
+    const reason = blocked(attempt) ?? (phase === 'apply' && !checked() ? 'unverified' : undefined);
     if (reason || !synchronized(status)) {
       // The first sync starts alongside the lock screen. Never wait for it in
       // the UI, but give a running first cycle a chance to finish promptly.
@@ -173,10 +174,14 @@ export function watchUpdates(
     // update() started before login, without ever delaying PIN or input.
     if (visible() && !checked()) {
       try {
-        const pending = checks.get(registration)?.work;
-        if (pending) await pending;
-        else if (manual) await checkRegistration(registration, true);
-        else return finish(attempt, 'unverified');
+        const previous = checks.get(registration);
+        if (previous?.work) await previous.work;
+        else if (previous || manual) {
+          // A draft or a busy wallet can last minutes. Do not poll the server
+          // while blocked. The normal guards below run again after the wait.
+          if (!await safe(attempt, 'preflight') || active !== attempt) return;
+          if (!checked()) await checkRegistration(registration);
+        } else return finish(attempt, 'unverified');
       } catch { return finish(attempt, 'unverified'); }
       if (active !== attempt) return;
       if (candidate() !== worker) return finish(attempt, undefined, 0);

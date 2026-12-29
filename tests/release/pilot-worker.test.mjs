@@ -224,18 +224,16 @@ test('bounded installation drains pending writes on storage failure before delet
   assert.equal(requests.length, 5);
 });
 
-test('rollback preserves a same-name active cache but can retry an interrupted installation', async () => {
+test('an interrupted install can be retried without replacing valid active files on failure', async () => {
   for (const version of [current, old]) {
-    const active = { postMessage({ type }, [port]) {
-      assert.equal(type, 'OFFLINE_STATUS');
-      port.postMessage({ version, ready: true });
-      port.close();
-    } };
-    const { actions, stores, install } = browser({ active });
+    const { actions, stores, install } = browser({
+      active: incumbent(version),
+      network: url => version === current && url !== shell ? offline() : response(url),
+    });
     const target = new Map([[entry, response(entry)]]);
     stores.set(current, target);
     if (version === current) {
-      await assert.rejects(install(), /active cache/);
+      await assert.rejects(install(), /offline/);
       assert.deepEqual(actions, []);
       assert.equal(stores.get(current), target);
     } else {
@@ -307,10 +305,10 @@ const oldFont = '/assets/node_modules/@expo/icons/MaterialIcons.1234567890abcdef
 const oldWasm = '/assets/node_modules/expo-sqlite/web/wa-sqlite.0123456789abcdef0123456789abcdef.wasm';
 const waiting = 'trippocket-pilot-0123456789abcdef0123';
 
-function incumbent(version, integrity) {
+function incumbent(version, integrity, ready = true) {
   return { postMessage(data, [port]) {
     assert.equal(data.type, 'OFFLINE_STATUS');
-    port.postMessage({ version, ready: true, integrity });
+    port.postMessage({ version, ready, integrity });
     port.close();
   } };
 }
@@ -384,12 +382,56 @@ test('A active, B waiting, A offered again supersedes B without mutating A', asy
   assert.deepEqual(await status(fire), { ready: true, version: current });
 });
 
+test('same-name rollback fills only missing A files and preserves the predecessor and waiting B', async () => {
+  const missing = [shell, wasm, entry];
+  const target = new Map(paths.filter(url => !missing.includes(url)).map(url => [url, response(url)]));
+  const healthy = new Map(target);
+  const pending = new Map([[wasm, response(wasm)], [entry, response(entry, { body: 'B' })]]);
+  const key = 'trippocket-predecessor-' + current.slice(-20);
+  const marker = new Response(JSON.stringify({ version: old, ready: true }));
+  const stores = new Map([[current, target], [waiting, pending], [key, new Map([['/.previous-build', marker]])]]);
+  const { install, fire, actions, requests } = browser({ stores, active: incumbent(current, undefined, false) });
+  await install();
+  assert.deepEqual(requests.map(r => new URL(r.url).pathname), [shell, entry]);
+  assert.deepEqual(actions.sort(), missing.map(url => 'put ' + url).sort());
+  assert.equal(stores.get(current), target);
+  assert.equal(stores.get(key).get('/.previous-build'), marker);
+  assert.equal(stores.get(waiting), pending);
+  for (const [url, original] of healthy) assert.equal(target.get(url), original);
+  for (const url of missing) assert.equal(await target.get(url).clone().text(), bodies.get(url));
+  await fire('activate');
+  assert.equal(stores.has(waiting), false);
+  assert.deepEqual(await status(fire), { ready: true, version: current });
+});
+
+test('same-name rollback cannot substitute wrong bytes, a different policy or a partial cache', async () => {
+  for (const failure of ['digest', 'policy', 'eviction']) {
+    const target = new Map(paths.filter(url => url !== wasm).map(url => [url, response(url)]));
+    const stores = new Map([[current, target], [waiting, new Map()]]);
+    const { install, actions } = browser({
+      stores, active: incumbent(current, undefined, false),
+      network(url) {
+        if (url === wasm && failure === 'digest') return response(url, { body: 'not A' });
+        if (url === wasm && failure === 'policy') return response(url, { headers: { 'content-security-policy': 'stale' } });
+        return response(url);
+      },
+      put() { if (failure === 'eviction') target.delete(entry); },
+    });
+    await assert.rejects(install(), /Invalid|Incompatible|Incomplete/);
+    assert.ok(!actions.some(action => action.startsWith('delete ')));
+    assert.ok(stores.has(waiting) && stores.get(current) === target);
+    if (failure !== 'eviction') assert.ok(!target.has(wasm));
+  }
+});
+
 test('same-name rollback fails closed for corrupt bytes, changed policy or an unreachable active worker', async () => {
-  for (const fault of ['body', 'policy', 'unavailable']) {
+  for (const fault of ['body', 'policy', 'unavailable', 'missing status', 'partial damage']) {
     const target = new Map(paths.map(url => [url, response(url)]));
-    if (fault === 'body') target.set(wasm, response(wasm, { body: 'wrong' }));
+    if (fault === 'partial damage') target.delete(entry);
+    if (fault === 'body' || fault === 'partial damage') target.set(wasm, response(wasm, { body: 'wrong' }));
     if (fault === 'policy') target.set(shell, response(shell, { headers: { 'content-security-policy': 'wrong' } }));
-    const active = fault === 'unavailable' ? { postMessage() { throw new Error('unavailable'); } } : incumbent(current);
+    const ready = fault === 'missing status' ? null : fault !== 'partial damage';
+    const active = fault === 'unavailable' ? { postMessage() { throw new Error('unavailable'); } } : incumbent(current, undefined, ready);
     const { install, actions, stores } = browser({ active });
     stores.set(current, target);
     await assert.rejects(install(), /active cache/);
@@ -519,6 +561,56 @@ test('a running B can still load its own chunks and restore SQLite while new nav
   assert.equal(await (await get(fire, wasm)).clone().text(), bodies.get(wasm));
   assert.equal(requests.at(-1).integrity, digest(bodies.get(wasm)));
   assert.ok(stores.get(current).has(wasm));
+});
+
+for (const mode of ['active', 'waiting']) {
+  test(mode + ' repair restores matching assets from another pilot cache while offline', async () => {
+    const target = new Map(paths.filter(url => url !== wasm).map(url => [url, response(url)]));
+    const prior = new Map([[wasm, response(wasm)]]);
+    const replies = [];
+    const source = { type: 'window', url: origin + '/', id: 'page', postMessage: value => replies.push({ ...value }) };
+    const { fire, actions, requests } = browser({
+      stores: new Map([[old, prior], [current, target]]), network: offline, windows: () => [source],
+    });
+    if (mode === 'active') {
+      assert.deepEqual(await status(fire, source), { ready: false, version: current });
+      assert.deepEqual(replies, [{ type: 'OFFLINE_REPAIRED', version: current }]);
+    } else {
+      await fire('message', { source, data: { type: 'REQUEST_UPDATE' }, ports: [{
+        postMessage: value => replies.push(value), close() {},
+      }] });
+      assert.deepEqual(replies, ['UPDATE_INCOMPLETE']);
+    }
+    assert.equal(requests.length, 0);
+    assert.deepEqual(actions, ['put ' + wasm]);
+    assert.deepEqual(await status(fire), { ready: true, version: current });
+    assert.equal(await target.get(wasm).clone().text(), bodies.get(wasm));
+    assert.equal(await prior.get(wasm).clone().text(), bodies.get(wasm));
+  });
+}
+
+test('repair requires fresh verified HTML and downloads misses, including untrusted cache entries', async () => {
+  const missing = [shell, wasm, entry, font];
+  const target = new Map(paths.filter(url => !missing.includes(url)).map(url => [url, response(url)]));
+  const prior = new Map([
+    [shell, response(shell)],
+    [wasm, response(wasm, { headers: { 'content-security-policy': 'stale' } })],
+    [entry, response(entry, { body: 'stale' })],
+  ]);
+  const stores = new Map([[current, target], [old, prior], ['trippocket-pilot-user', new Map([[font, response(font)]])]]);
+  const messages = [];
+  const source = { type: 'window', postMessage: value => messages.push({ ...value }) };
+  let wrongShell = true;
+  const { fire, requests } = browser({ stores, network: url =>
+    response(url, url === shell && wrongShell ? { body: 'old document' } : {}) });
+  await status(fire, source);
+  assert.deepEqual(messages, []);
+  assert.ok(!target.has(shell));
+  wrongShell = false;
+  await status(fire, source);
+  assert.deepEqual(requests.map(r => new URL(r.url).pathname).sort(), [shell, ...missing].sort());
+  assert.deepEqual(messages, [{ type: 'OFFLINE_REPAIRED', version: current }]);
+  for (const url of missing) assert.equal(await target.get(url).clone().text(), bodies.get(url));
 });
 
 test('manual waiting update reports missing files before repair, requires another confirmed attempt', async () => {

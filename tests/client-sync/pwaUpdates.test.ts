@@ -641,3 +641,97 @@ it('a repair notice racing the incomplete reply still needs a fresh matching sta
   await b.advance(12_000);
   assert.equal(b.reloads(), 0);
 });
+
+for (const mode of ['PIN', 'idle', 'manual'] as const) {
+  it(`revalidates a long-waiting build before ${mode} activation and respects rollback`, async t => {
+    const b = await setup(t, mode === 'PIN');
+    const update = offer(t, b);
+    if (mode === 'PIN') b.status(async () => ({ ...clean, state: 'running' }));
+    else b.holds.add(Symbol());
+    let checks = 0;
+    b.registration.update = async () => {
+      checks++;
+      b.registration.waiting = null; // The server rolled back to the current document.
+    };
+    for (let i = 0; i < 5; i++) await b.advance(60_000);
+    assert.equal(checks, 0, 'no registration polling while editing or syncing');
+    b.holds.clear();
+    b.status(async () => clean);
+    if (mode === 'manual') b.watcher.updateNow();
+    else await b.advance(12_000);
+    await exchange();
+    assert.deepEqual(update.replies, [], 'must not approve a withdrawn build');
+    assert.equal(checks, 1);
+    assert.equal(b.state(), 'idle');
+    assert.equal(b.reloads(), 0);
+  });
+}
+
+it('rechecks the wallet after refreshing a stale candidate and shares the fresh result', async t => {
+  const b = await setup(t);
+  await b.advance(60_000);
+  const update = offer(t, b);
+  let checks = 0;
+  let queued = false;
+  b.status(async () => ({ ...clean, pendingCount: queued ? 1 : 0 }));
+  b.registration.update = async () => { checks++; queued = true; };
+  b.watcher.updateNow();
+  await exchange();
+  assert.equal(b.state(), 'sync');
+  assert.deepEqual(update.replies, []);
+  queued = false;
+  b.watcher.updateNow();
+  await exchange();
+  assert.deepEqual(update.replies, ['APPLY_UPDATE']);
+  await update.activate();
+  assert.equal(b.reloads(), 1);
+  assert.equal(checks, 1, 'no extra network check at confirmation, retry or reload');
+});
+
+it('keeps the wallet open if the stale candidate cannot be verified', async t => {
+  const b = await setup(t);
+  await b.advance(60_000);
+  const update = offer(t, b);
+  b.registration.update = async () => { throw new Error('server unavailable'); };
+  b.watcher.updateNow();
+  await exchange();
+  assert.equal(b.state(), 'unverified');
+  assert.deepEqual(update.replies, []);
+  assert.equal(b.reloads(), 0);
+});
+
+it('measures the 30 second validity window from completion of a slow update check', async t => {
+  const b = await setup(t);
+  await b.advance(4000);
+  let release!: () => void;
+  let checks = 0;
+  b.registration.update = () => new Promise(resolve => { checks++; release = resolve; });
+  const checking = checkInstalledUpdate(b.container);
+  await settle();
+  await b.advance(10_000);
+  release();
+  await checking;
+  await b.advance(29_999);
+  const update = offer(t, b);
+  b.watcher.updateNow();
+  await exchange();
+  assert.equal(checks, 1);
+  assert.deepEqual(update.replies, ['APPLY_UPDATE']);
+});
+
+it('cancels the manual retry if input starts during revalidation at the 30 second boundary', async t => {
+  const b = await setup(t);
+  await b.advance(30_000);
+  const update = offer(t, b);
+  let release!: () => void;
+  b.registration.update = () => new Promise(resolve => { release = resolve; });
+  b.watcher.updateNow();
+  await exchange();
+  assert.deepEqual(update.replies, []);
+  b.win.dispatchEvent(new Event('input'));
+  release();
+  await exchange();
+  assert.equal(b.state(), 'editing');
+  assert.deepEqual(update.replies, []);
+  assert.equal(b.reloads(), 0);
+});

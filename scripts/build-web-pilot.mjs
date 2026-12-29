@@ -273,21 +273,44 @@ async function complete(name = CACHE, files = FILES) {
   const available = await Promise.all(files.map(url => cache.match(url)));
   return available.every(Boolean);
 }
+async function fillMissing(cache, shell, verifyExisting = false) {
+  const missing = [];
+  async function present(url) {
+    const response = await cache.match(url);
+    if (!response) return false;
+    if (verifyExisting && (!samePolicy(response, shell.headers) || !await verified(url, response))) {
+      throw new Error('Invalid active cache: ' + url);
+    }
+    return true;
+  }
+  // On rollback, reject damaged live entries before writing any missing ones.
+  await batches(FILES, async url => {
+    if (!await present(url)) missing.push(url);
+  });
+  if (missing.length) {
+    const names = (await caches.keys()).filter(name => pilotCache(name) && name !== CACHE).reverse();
+    await batches(missing.filter(url => url !== '/index.html'), async url => {
+      const response = await resource(url, names, shell.headers);
+      if (verifyExisting && !samePolicy(response, shell.headers)) {
+        throw new Error('Incompatible active cache policy: ' + url);
+      }
+      // The active worker may have restored the same file during our fetch.
+      if (!await present(url)) await cache.put(url, response);
+    });
+    if (missing.includes('/index.html') && !await present('/index.html')) await cache.put('/index.html', shell);
+  }
+  if (!await complete()) throw new Error('Incomplete offline repair');
+}
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const shell = await download('/index.html');
     if (!isolated(shell)) throw new Error('Missing offline document isolation');
     const active = await activeBuild();
     if (active?.version === CACHE) {
-      // A active, B waiting, server back to A. A successful read-only
-      // installation supersedes B. Never clear or patch the live cache.
-      if (!active.ready) throw new Error('Incomplete active cache');
-      await batches(FILES, async url => {
-        const response = await caches.match(url, { cacheName: CACHE });
-        if (!response || !samePolicy(response, shell.headers) || !await verified(url, response)) {
-          throw new Error('Invalid active cache: ' + url);
-        }
-      });
+      // A active, B waiting, server back to A. Supersede B without replacing
+      // any live entries or the record of A's own predecessor.
+      if (typeof active.ready !== 'boolean') throw new Error('Unknown active cache status');
+      await fillMissing(await caches.open(CACHE), shell, true);
       return;
     }
     const names = (await caches.keys()).filter(pilotCache).reverse();
@@ -385,15 +408,10 @@ function tryRepair() {
 }
 async function repair() {
   const cache = await caches.open(CACHE);
-  const cachedShell = await cache.match('/index.html');
-  const shell = cachedShell || await download('/index.html');
+  const shell = await cache.match('/index.html') || await download('/index.html');
   if (!isolated(shell) || !await verified('/index.html', shell)) throw new Error('Invalid repair shell');
-  await batches(FILES.filter(url => url !== '/index.html'), async url => {
-    if (!await cache.match(url)) await cache.put(url, await resource(url, [], shell.headers));
-  });
-  if (!cachedShell) await cache.put('/index.html', shell);
+  await fillMissing(cache, shell);
   // Keep the open fallback document on its own assets until navigation.
-  if (!await complete()) return false;
   (await serving()).ready = true;
   return true;
 }

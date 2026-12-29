@@ -23,6 +23,7 @@ export async function checkUpdateActions(page: Page, start: string, dir: string,
     assert.equal(await target.getByRole('tab', { name: 'Журнал' }).count(), 0);
   };
   const manual = await nextRelease(dir, 'manual');
+  const stale = await nextRelease(dir, 'stale');
   const startup = await nextRelease(dir, 'startup');
   const withdrawn = await nextRelease(dir, 'withdrawn');
   await profile();
@@ -51,6 +52,7 @@ export async function checkUpdateActions(page: Page, start: string, dir: string,
   await context.setOffline(true);
   await now.click();
   await page.getByText('Подключитесь к интернету и повторите попытку.', { exact: true }).waitFor();
+  await page.screenshot({ path: path.join(artifacts, 'update-offline.png'), animations: 'disabled' });
   assert.equal(await build(page), manual.current);
   await context.setOffline(false);
   await page.getByText('Синхронизировано', { exact: true }).waitFor();
@@ -60,13 +62,15 @@ export async function checkUpdateActions(page: Page, start: string, dir: string,
   assert.ok(await page.evaluate(async name => (await caches.open(name)).delete('/icon-192.png'), cacheName));
   await now.click();
   await page.getByText(/Не удалось загрузить все файлы обновления/).waitFor();
+  await page.screenshot({ path: path.join(artifacts, 'update-incomplete.png'), animations: 'disabled' });
   assert.equal(await build(page), manual.current);
   for (let i = 0; i < 50; i++) {
     if (await page.evaluate(async name => !!await caches.match('/icon-192.png', { cacheName: name }), cacheName)) break;
     await page.waitForTimeout(100);
   }
   assert.ok(await page.evaluate(async name => !!await caches.match('/icon-192.png', { cacheName: name }), cacheName));
-  assert.equal(requests.filter(url => url === '/icon-192.png').length, 1);
+  assert.equal(requests.filter(url => url === '/icon-192.png').length, 0,
+    'a missing waiting resource must be restored from a matching verified local copy');
   console.log('Update: the missing file was recovered without replacing the open document');
   const requested = Date.now();
   await now.click();
@@ -77,6 +81,28 @@ export async function checkUpdateActions(page: Page, start: string, dir: string,
   await page.getByTestId('pwa-build').filter({ hasText: manual.next.slice(0, 8) }).waitFor();
   await page.getByText('Синхронизировано', { exact: true }).waitFor();
   await page.getByText('✓ Можно открыть без интернета', { exact: true }).waitFor();
+
+  // Keep the profile busy past the freshness window. The user must never
+  // approve yesterday's waiting version after the server withdrew it.
+  serve(stale);
+  await page.getByTestId('pwa-check-update').click();
+  await now.waitFor();
+  const outdated = await page.evaluateHandle(async () => (await navigator.serviceWorker.ready).waiting);
+  try {
+    assert.ok(await outdated.evaluate(sw => sw?.state === 'installed'));
+    for (let i = 0; i < 4; i++) {
+      await page.getByTestId('pwa-build').click();
+      await page.waitForTimeout(8000);
+    }
+    const rollbackRequests = serve(manual);
+    await now.click();
+    await page.waitForFunction(sw => sw?.state === 'redundant', outdated, { timeout: 20000 });
+    await page.getByTestId('pwa-check-update').waitFor();
+    assert.ok(rollbackRequests.includes('/index.html'));
+    assert.equal(await build(page), manual.next);
+    await page.getByText('Синхронизировано', { exact: true }).waitFor();
+    console.log('Update: the profile rechecked an old offer and discarded the withdrawn version');
+  } finally { await outdated.dispose(); }
 
   // Hold the worker's HTML request until the original document has shown the
   // lock screen. This excludes activation by closing the last client.
@@ -104,7 +130,9 @@ export async function checkUpdateActions(page: Page, start: string, dir: string,
 
   // A rollout was withdrawn while a client was busy. Closing that client
   // must not activate the withdrawn package on the next offline startup.
-  serve(startup);
+  const activeCache = 'trippocket-pilot-' + startup.next;
+  assert.ok(await page.evaluate(async name => (await caches.open(name)).delete('/icon-192.png'), activeCache));
+  const rollbackRequests = serve(startup);
   await page.evaluate(async () => {
     const reg = await navigator.serviceWorker.ready;
     const withdrawnWorker = reg.waiting;
@@ -119,6 +147,8 @@ export async function checkUpdateActions(page: Page, start: string, dir: string,
     });
   });
   assert.equal(await page.getByTestId('device-pin').inputValue(), '0');
+  assert.ok(await page.evaluate(async name => !!await caches.match('/icon-192.png', { cacheName: name }), activeCache));
+  assert.ok(!rollbackRequests.includes('/icon-192.png'));
   await context.setOffline(true);
   await page.close();
   const restored = await context.newPage();
