@@ -3,8 +3,7 @@ import { spawn } from 'node:child_process';
 import { config as loadDotenv } from 'dotenv';
 
 // Integration tests migrate and TRUNCATE their target. They only ever run
-// against a database explicitly named trippocket_test[_suffix]; the test file
-// enforces that again before opening a connection.
+// against trippocket_test. Each test file checks the exact target before connecting.
 loadDotenv({ path: process.env.ENV_FILE ?? '.env', quiet: true });
 
 function toTestUrl(value) {
@@ -54,9 +53,7 @@ const env = {
   TEST_MIGRATION_DATABASE_URL: migrationUrl,
 };
 
-// Run files one at a time. Both suites migrate/TRUNCATE the same disposable
-// database, so the Node test runner's default cross-file parallelism would
-// race. Serializing the files is the smallest safe runner change.
+// The suites migrate and truncate the same database, so run them serially.
 for (const file of testFiles) {
   const code = await new Promise((resolve) => {
     const child = spawn(

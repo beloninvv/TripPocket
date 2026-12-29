@@ -1,7 +1,6 @@
 /**
- * Integration tests migrate and TRUNCATE the target database. This guard runs
- * before any connection is opened and fails closed unless both URLs point at
- * the same, explicitly disposable test database.
+ * Integration tests migrate and TRUNCATE their target. Manual phone databases
+ * persist between runs and must never be treated as disposable fixtures.
  */
 
 export class UnsafeTestDatabaseError extends Error {
@@ -11,15 +10,16 @@ export class UnsafeTestDatabaseError extends Error {
   }
 }
 
-const TEST_DATABASE_NAME = /^trippocket_test(?:_[a-z0-9]+)*$/;
+const DISPOSABLE_DATABASE = 'trippocket_test';
+export const PHONE_DATABASE = 'trippocket_test_phone';
+export const PASSKEY_DATABASE = 'trippocket_test_passkey';
+type TestDatabase = typeof DISPOSABLE_DATABASE | typeof PHONE_DATABASE | typeof PASSKEY_DATABASE;
 
-type ParsedTarget = {
-  hostname: string;
-  port: string;
-  database: string;
-};
+export function phoneDatabaseName(bonjour: boolean) {
+  return bonjour ? PASSKEY_DATABASE : PHONE_DATABASE;
+}
 
-function parseTarget(variable: string, raw: string | undefined): ParsedTarget {
+function parseTarget(variable: string, raw: string | undefined, database: TestDatabase): URL {
   if (!raw || raw.trim() === '') {
     throw new UnsafeTestDatabaseError(`${variable} is required`);
   }
@@ -35,47 +35,55 @@ function parseTarget(variable: string, raw: string | undefined): ParsedTarget {
     throw new UnsafeTestDatabaseError(`${variable} must use the postgres protocol`);
   }
 
-  const database = decodeURIComponent(url.pathname.replace(/^\//, ''));
-  if (!TEST_DATABASE_NAME.test(database)) {
-    throw new UnsafeTestDatabaseError(
-      `${variable} must target an explicitly disposable test database named ` +
-        `trippocket_test or trippocket_test_*; refusing to touch "${database || '(none)'}"`
-    );
+  if (url.pathname !== '/' + database) {
+    throw new UnsafeTestDatabaseError(`${variable} must target ${database}`);
+  }
+  // pg decodes socket hosts and can override connection fields from the query.
+  if (!url.hostname || url.hostname.includes('%') || url.port === '0') {
+    throw new UnsafeTestDatabaseError(`${variable} must specify a PostgreSQL host and valid port`);
+  }
+  if (database !== DISPOSABLE_DATABASE && !['localhost', '127.0.0.1'].includes(url.hostname)) {
+    throw new UnsafeTestDatabaseError('Phone tests require a loopback PostgreSQL URL');
+  }
+  if (url.hash || [...url.searchParams.keys()].some((key) => key !== 'sslmode')) {
+    throw new UnsafeTestDatabaseError(`${variable} only allows the sslmode query parameter`);
   }
 
-  return {
-    hostname: url.hostname.toLowerCase(),
-    port: url.port || '5432',
-    database,
-  };
+  // Return the checked port explicitly so pg cannot substitute PGPORT.
+  if (!url.port) url.port = '5432';
+  return url;
 }
 
-export type DisposableTestTargets = {
-  runtimeUrl: string;
-  migrationUrl: string;
-  database: string;
-};
-
-export function assertDisposableTestDatabase(
+function assertTargets<Database extends TestDatabase>(
   runtimeUrl: string | undefined,
-  migrationUrl: string | undefined
-): DisposableTestTargets {
-  const runtime = parseTarget('TEST_DATABASE_URL', runtimeUrl);
-  const migration = parseTarget('TEST_MIGRATION_DATABASE_URL', migrationUrl);
+  migrationUrl: string | undefined,
+  database: Database
+) {
+  const runtime = parseTarget('TEST_DATABASE_URL', runtimeUrl, database);
+  const migration = parseTarget('TEST_MIGRATION_DATABASE_URL', migrationUrl, database);
 
-  if (
-    runtime.hostname !== migration.hostname ||
-    runtime.port !== migration.port ||
-    runtime.database !== migration.database
-  ) {
+  if (runtime.host.toLowerCase() !== migration.host.toLowerCase()) {
     throw new UnsafeTestDatabaseError(
       'TEST_DATABASE_URL and TEST_MIGRATION_DATABASE_URL must target the same test database'
     );
   }
 
-  return {
-    runtimeUrl: runtimeUrl as string,
-    migrationUrl: migrationUrl as string,
-    database: runtime.database,
-  };
+  return { runtimeUrl: runtime.href, migrationUrl: migration.href, database };
+}
+
+export type DisposableTestTargets = ReturnType<typeof assertDisposableTestDatabase>;
+
+export function assertDisposableTestDatabase(
+  runtimeUrl: string | undefined,
+  migrationUrl: string | undefined
+) {
+  return assertTargets(runtimeUrl, migrationUrl, DISPOSABLE_DATABASE);
+}
+
+export function assertPhoneTestDatabase(
+  runtimeUrl: string | undefined,
+  migrationUrl: string | undefined,
+  bonjour: boolean
+) {
+  return assertTargets(runtimeUrl, migrationUrl, phoneDatabaseName(bonjour));
 }

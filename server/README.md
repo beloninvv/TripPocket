@@ -126,10 +126,11 @@ docker compose exec postgres psql -U postgres -d trippocket_test -c \
   "REVOKE ALL ON DATABASE trippocket_test FROM PUBLIC; GRANT CONNECT ON DATABASE trippocket_test TO trippocket_migrator, trippocket_app;"
 ```
 
-Integration tests refuse to run unless both connection URLs name the same
-`trippocket_test*` database. `npm run test:integration` derives the URLs from
-`DATABASE_URL`/`MIGRATION_DATABASE_URL`; it never falls back to the
-development database.
+Integration tests only accept the exact database name `trippocket_test`.
+When the test URLs are absent, `npm run test:integration` derives them from
+`DATABASE_URL` and `MIGRATION_DATABASE_URL` with that database name.
+The persistent `trippocket_test_phone` and `trippocket_test_passkey` databases
+are reserved for the manual phone harness on loopback.
 
 ## Environment
 
@@ -649,16 +650,17 @@ npm start                  # run dist/index.js
 database. It derives `TEST_DATABASE_URL` and
 `TEST_MIGRATION_DATABASE_URL` from `.env`, or uses them when set. The test file
 validates both URLs before opening a connection, running migrations or
-truncating: each must name `trippocket_test` or `trippocket_test_*`, and both
-must target the same host/port/database. It then truncates only that database
+truncating. Both must name exactly `trippocket_test` on the same host and
+port (default 5432). Only `sslmode` is allowed as a query parameter.
+It then truncates only that database
 and exercises invitation checks, rate-limit races, RLS, composite foreign keys,
 the complete OTP flow, concurrent code replay, CSRF, timing floors, early
 admission blocking, sign-out failure handling, session revocation, foreign-owner
 revocation denial and retention pruning.
 
-The runner executes the integration files **one at a time**. Both suites migrate
-and truncate the same disposable database, so cross-file parallelism would race;
-serializing is the smallest safe change and does not affect production code.
+The runner executes the integration files **one at a time** because the suites
+migrate and truncate the same disposable database. Run the client sync and
+browser suites separately after this command finishes.
 The sync suite additionally covers all nine entity roundtrips, owner isolation
 with identical default IDs, forged ownership and cross-owner links, durable
 idempotency and lost-response replay, atomic rollback, stale-version conflicts,

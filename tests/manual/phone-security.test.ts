@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { assertPhoneTestDatabase, UnsafeTestDatabaseError } from '../../server/tests/helpers/test-database';
 import { prepareCertificates } from './phone-certificates';
 import { bonjourName, isOnLan, isPrivateIPv4, phoneDatabaseUrl, staticPath } from './phone-security';
 
@@ -28,6 +29,30 @@ test('phone database is always dedicated and local', () => {
   assert.equal(passkey.hostname, '127.0.0.1');
   assert.throws(() => phoneDatabaseUrl('postgres://runtime:fake@example.com/trippocket_test'));
   assert.throws(() => phoneDatabaseUrl('postgres://runtime:fake@example.com/trippocket_test', true));
+});
+
+test('phone database guard requires the local database for the selected mode on both URLs', () => {
+  for (const bonjour of [false, true]) {
+    const base = 'postgres://runtime:fake@127.0.0.1:55433/trippocket';
+    const runtime = phoneDatabaseUrl(base + '?host=example.com#ignore', bonjour);
+    const migration = phoneDatabaseUrl(base.replace('runtime', 'migrator'), bonjour);
+    const other = phoneDatabaseUrl(base, !bonjour);
+    const targets = assertPhoneTestDatabase(runtime, migration, bonjour);
+    assert.equal(targets.database, bonjour ? 'trippocket_test_passkey' : 'trippocket_test_phone');
+    assert.equal(targets.runtimeUrl, runtime);
+    assert.equal(targets.migrationUrl, migration);
+    for (const unsafe of [
+      other, base + '_test', base, runtime + '?host=example.com',
+      runtime.replace('127.0.0.1', 'example.com'),
+    ]) {
+      assert.throws(() => assertPhoneTestDatabase(unsafe, unsafe, bonjour), UnsafeTestDatabaseError);
+      assert.throws(() => assertPhoneTestDatabase(runtime, unsafe, bonjour), UnsafeTestDatabaseError);
+      assert.throws(() => assertPhoneTestDatabase(unsafe, migration, bonjour), UnsafeTestDatabaseError);
+    }
+    for (const mismatch of [migration.replace('55433', '55434'), migration.replace('127.0.0.1', 'localhost')]) {
+      assert.throws(() => assertPhoneTestDatabase(runtime, mismatch, bonjour), UnsafeTestDatabaseError);
+    }
+  }
 });
 
 test('only accepts a single Bonjour hostname label before adding .local', () => {

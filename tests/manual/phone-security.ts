@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { isIP } from 'node:net';
+import { phoneDatabaseName } from '../../server/tests/helpers/test-database';
 
-export const PHONE_DATABASE = 'trippocket_test_phone';
-export const PASSKEY_DATABASE = 'trippocket_test_passkey';
+export { PHONE_DATABASE, PASSKEY_DATABASE } from '../../server/tests/helpers/test-database';
 export const PHONE_EMAIL = 'iphone@trippocket.test';
 
 // Only an actual Bonjour computer label is valid in a local test certificate.
@@ -37,7 +37,7 @@ export function phoneDatabaseUrl(raw: string | undefined, bonjour = false): stri
       !['localhost', '127.0.0.1'].includes(url.hostname)) {
     throw new Error('Phone tests require a loopback PostgreSQL URL');
   }
-  url.pathname = '/' + (bonjour ? PASSKEY_DATABASE : PHONE_DATABASE);
+  url.pathname = '/' + phoneDatabaseName(bonjour);
   url.search = '';
   url.hash = '';
   return url.toString();

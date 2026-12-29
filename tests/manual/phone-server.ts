@@ -12,7 +12,7 @@ import { buildApp } from '../../server/src/app';
 import { parseEnv } from '../../server/src/config/env';
 import { createPool } from '../../server/src/db/pool';
 import { runMigrations } from '../../server/src/db/migrate';
-import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
+import { assertPhoneTestDatabase } from '../../server/tests/helpers/test-database';
 import { prepareCertificates } from './phone-certificates';
 import { PHONE_EMAIL, bonjourName, isOnLan, isPrivateIPv4, phoneDatabaseUrl, staticPath } from './phone-security';
 
@@ -54,7 +54,7 @@ async function main() {
   process.loadEnvFile(path.join(ROOT, 'server/.env'));
   const runtimeUrl = phoneDatabaseUrl(process.env.DATABASE_URL, bonjour);
   const migrationUrl = phoneDatabaseUrl(process.env.MIGRATION_DATABASE_URL ?? process.env.ADMIN_DATABASE_URL, bonjour);
-  const targets = assertDisposableTestDatabase(runtimeUrl, migrationUrl);
+  const targets = assertPhoneTestDatabase(runtimeUrl, migrationUrl, bonjour);
   const database = targets.database;
 
   mkdirSync(PRIVATE, { recursive: true, mode: 0o700 });
@@ -104,7 +104,7 @@ async function main() {
   try {
     await admin.query('INSERT INTO allowed_emails (email) VALUES ($1) ON CONFLICT (email) DO NOTHING', [PHONE_EMAIL]);
     const env = parseEnv({ NODE_ENV: 'test', AUTH_TEST_MODE: 'true', PUBLIC_ORIGIN: origin,
-      DATABASE_URL: runtimeUrl, BETTER_AUTH_SECRET: readFileSync(secretFile, 'utf8'), LOG_LEVEL: 'warn',
+      DATABASE_URL: targets.runtimeUrl, BETTER_AUTH_SECRET: readFileSync(secretFile, 'utf8'), LOG_LEVEL: 'warn',
       OTP_EMAIL_HOURLY_LIMIT: '30', OTP_IP_HOURLY_LIMIT: '100', OTP_COOLDOWN_SECONDS: '10' });
     const built = await buildApp({ env, pool, turnstile: null, mailer: {
       async sendOtp(message) {
