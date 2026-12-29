@@ -49,3 +49,17 @@ test('rejects missing, empty, skipped and failing files even beside a passing su
   write('two', "require('node:test')('second', () => {});");
   assert.equal(run().status, 0);
 });
+
+test('rejects a skipped or deferred suite beside passing tests in the same file', t => {
+  const { write, run } = fixture(t);
+  for (const directive of ['skip', 'todo']) {
+    write('mixed', `
+      const { test, describe } = require('node:test');
+      test('ran fixture', () => {});
+      describe.${directive}('sync', () => { test('offline write', () => {}); });
+    `);
+    const result = run();
+    assert.match(result.stdout, /ran fixture/);
+    assert.equal(result.status, 1, directive);
+  }
+});
