@@ -89,6 +89,8 @@
     "notePlaceholder": "На что потратил?",
     "pickCategory": "Выбери категорию",
     "saved": "Записано",
+    "savedFor": "Записано за {{month}}",
+    "savedOn": "Записано на {{date}}",
     "sphere": "Сфера",
     "monthSpent": "Месяц",
     "inTrip": "В поездке",

@@ -16,6 +16,9 @@ import { useUpdateHold } from './WebPilotStatus';
 
 type Props = {
   month: number;
+  lastDate: number | null;
+  targetId: string | null;
+  onLocated: () => void;
   onMonth: (month: number) => void;
   home: string;
   transactions: TransactionWithCategory[];
@@ -111,6 +114,24 @@ export function WebJournal(p: Props) {
   }, [p.month, p.query, p.typeFilter, p.sphereFilter]);
 
   useEffect(() => {
+    if (!p.targetId) return;
+    setSearchOpen(false);
+    setFiltersOpen(false);
+    if (p.loading) return;
+    // A backdated save can be below the first page of an already busy month.
+    const index = p.transactions.findIndex(row => row.id === p.targetId);
+    if (index >= limit) {
+      setLimit(index + 1);
+      return;
+    }
+    const button = root.current?.querySelector<HTMLButtonElement>('.journal-record[data-saved]');
+    if (!button) return;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView({ block: 'center' });
+    p.onLocated();
+  }, [p.targetId, p.loading, p.transactions, limit, p.onLocated]);
+
+  useEffect(() => {
     if (!hasMore || !sentinel.current || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) setLimit((current) => current + PAGE_SIZE);
@@ -132,7 +153,10 @@ export function WebJournal(p: Props) {
       <div className="tp-content">
         <header className="tp-head">
           <h1>{t('expenses.title')}</h1>
-          <div className="journal-head-actions"><MonthNav month={p.month} onChange={p.onMonth} /><ProfileButton /></div>
+          <div className="journal-head-actions">
+            <MonthNav month={p.month} lastDate={p.loading ? undefined : p.lastDate} onChange={p.onMonth} />
+            <ProfileButton />
+          </div>
         </header>
         <div className="journal-summary" aria-label={t('expenses.visibleTotals')} aria-busy={awaitingRows}>
           <div>
@@ -206,6 +230,7 @@ export function WebJournal(p: Props) {
               const tint = isIncome ? 'var(--positive)' : categoryColor(tx.category_id);
               const payment = tx.payment_method;
               return <SwipeRecord key={tx.id} opened={!tx.fund_archived && revealedId === tx.id}
+                saved={tx.id === p.targetId}
                 readOnly={tx.fund_archived} disabled={deleting !== null}
                 onReveal={(opened) => setRevealedId(opened ? tx.id : null)} onEdit={() => p.onEdit(tx)}
                 onDelete={() => void remove(tx)} deleteLabel={t('expenses.deleteEntry', { category })}>
@@ -250,8 +275,9 @@ export function WebJournal(p: Props) {
 }
 
 // Native vertical panning remains available; capture only a deliberate horizontal swipe.
-function SwipeRecord({ opened, disabled, readOnly, onReveal, onEdit, onDelete, deleteLabel, children }: {
+function SwipeRecord({ opened, disabled, readOnly, saved, onReveal, onEdit, onDelete, deleteLabel, children }: {
   opened: boolean;
+  saved: boolean;
   disabled: boolean;
   readOnly?: boolean;
   onReveal: (opened: boolean) => void;
@@ -267,7 +293,7 @@ function SwipeRecord({ opened, disabled, readOnly, onReveal, onEdit, onDelete, d
   const skipClick = useRef(false);
   const [offset, setOffset] = useState<number | null>(null);
   if (readOnly) return <article className="journal-row">
-    <button type="button" className="journal-record" onClick={onEdit}>{children}</button>
+    <button type="button" className="journal-record" data-saved={saved || undefined} onClick={onEdit}>{children}</button>
   </article>;
   function move(event: PointerEvent<HTMLButtonElement>) {
     const active = gesture.current;
@@ -295,7 +321,8 @@ function SwipeRecord({ opened, disabled, readOnly, onReveal, onEdit, onDelete, d
   return <article className={`journal-row${opened ? ' reveal' : ''}${offset !== null ? ' dragging' : ''}`}>
     <button type="button" className="journal-delete" aria-label={deleteLabel} tabIndex={opened ? 0 : -1}
       aria-hidden={!opened} disabled={disabled || !opened} onClick={onDelete}>{t('common.delete')}</button>
-    <button type="button" className="journal-record" style={offset === null ? undefined : { transform: `translateX(${offset}px)` }}
+    <button type="button" className="journal-record" data-saved={saved || undefined}
+      style={offset === null ? undefined : { transform: `translateX(${offset}px)` }}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0 || disabled) return;
         skipClick.current = false;

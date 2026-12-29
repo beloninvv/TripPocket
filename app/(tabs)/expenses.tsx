@@ -1,13 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useCallback, useContext, useMemo, useState } from 'react';
 import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 
 import { WebJournal } from '../../src/components/WebJournal';
 import { Screen } from '../../src/components/Screen';
 import { TextField } from '../../src/components/TextField';
-import { useHomeCurrency, useSpheres, useTransactions } from '../../src/hooks/data';
+import { useHomeCurrency, useSpheres, useTransactions, useWalletDay } from '../../src/hooks/data';
+import { JournalTarget } from '../../src/hooks/journalTarget';
 import type { TransactionType } from '../../src/db/types';
 import { entryRoute } from '../../src/lib/fund';
 import { deleteFundEntry, FundUnavailableError } from '../../src/repositories/fundsRepo';
@@ -39,15 +40,30 @@ export default function JournalScreen() {
   const { spheres } = useSpheres();
 
   const [picked, setPicked] = useState<number | null>(null);
-  const current = startOfMonth(Date.now());
+  const current = startOfMonth(useWalletDay());
   const month = picked ?? current;
   const setMonth = (next: number) => setPicked(next === current ? null : next);
   const home = useHomeCurrency();
   const [typeFilter, setTypeFilter] = useState<TransactionType | null>(null);
   const [sphereFilter, setSphereFilter] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const jump = useContext(JournalTarget);
+  const [targetId, setTargetId] = useState<string | null>(null);
 
-  const { transactions, reload, loading } = useTransactions({
+  useFocusEffect(useCallback(() => {
+    if (!jump?.current) return;
+    const target = jump.current;
+    jump.current = null;
+    const selected = startOfMonth(target.spentAt);
+    setPicked(selected === startOfMonth(Date.now()) ? null : selected);
+    setQuery('');
+    setTypeFilter(null);
+    setSphereFilter(null);
+    setTargetId(target.id);
+    return () => setTargetId(null);
+  }, [jump]));
+
+  const { transactions, reload, loading, lastDate } = useTransactions({
     journal: true,
     from: month,
     to: endOfMonth(month),
@@ -98,6 +114,9 @@ export default function JournalScreen() {
 
   if (Platform.OS === 'web') return <WebJournal
     month={month}
+    lastDate={lastDate}
+    targetId={targetId}
+    onLocated={() => setTargetId(null)}
     onMonth={setMonth}
     home={home}
     transactions={visible}

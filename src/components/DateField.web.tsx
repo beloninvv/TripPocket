@@ -35,34 +35,41 @@ export function DateField({ label, value, onChange, onValidityChange, locale = '
 
   return (
     <View style={{ gap: spacing.sm, minWidth: 0 }}>
-      <style>{`.tp-date-input:focus-visible { outline:2px solid ${colors.primary}; outline-offset:2px } .tp-date-input::-webkit-date-and-time-value { text-align:left }`}</style>
+      <style>{`.tp-date-frame:focus-within { outline:2px solid ${colors.primary}; outline-offset:2px }
+        .tp-date-input::-webkit-date-and-time-value { min-width:0; text-align:left }`}</style>
       <Text style={{ color: colors.textMuted, fontSize: 13, fontWeight: '500' }}>{label}{value == null && nullLabel ? ' · ' + nullLabel : ''}</Text>
-      <input
-        className="tp-date-input"
-        aria-label={label}
-        lang={locale}
-        type={withTime ? 'datetime-local' : 'date'}
-        min={first}
-        required={!clearable}
-        aria-invalid={invalid}
-        aria-describedby={invalid ? errorId : undefined}
-        value={invalidDraft?.text ?? (value == null ? '' : localDateInput(value, withTime))}
-        onChange={(event) => {
-          const { value: next, validity } = event.currentTarget;
-          if (!next && clearable && !validity.badInput) return accept(null);
-          const timestamp = parseLocalDateInput(next, withTime);
-          if (validity.valid && timestamp != null) return accept(timestamp);
-          setInvalidDraft({ text: next, tooEarly: validity.rangeUnderflow });
-          onValidityChange?.(false);
-        }}
-        style={{
-          boxSizing: 'border-box', width: '100%', minWidth: 0, height: 50,
-          backgroundColor: colors.surface, color: colors.text,
-          border: `1px solid ${colors.border}`, borderRadius: 16,
-          padding: `0 ${spacing.md}px`, fontSize: fontSize.md, fontFamily: 'inherit',
-          colorScheme: isDark ? 'dark' : 'light',
-        }}
-      />
+      {/* iOS can add the native picker padding outside its requested width.
+          Keep the visible border and insets on a regular element instead. */}
+      <label className="tp-date-frame" style={{
+        display: 'flex', boxSizing: 'border-box', width: '100%', minWidth: 0, height: 50,
+        padding: `0 ${spacing.md}px`, backgroundColor: colors.surface,
+        border: `1px solid ${colors.border}`, borderRadius: 16,
+      }}>
+        <input
+          className="tp-date-input"
+          aria-label={label}
+          lang={locale}
+          type={withTime ? 'datetime-local' : 'date'}
+          min={first}
+          required={!clearable}
+          aria-invalid={invalid}
+          aria-describedby={invalid ? errorId : undefined}
+          value={invalidDraft?.text ?? (value == null ? '' : localDateInput(value, withTime))}
+          onChange={(event) => {
+            const { value: next, validity } = event.currentTarget;
+            if (!next && clearable && !validity.badInput) return accept(null);
+            const timestamp = parseLocalDateInput(next, withTime);
+            if (validity.valid && timestamp != null) return accept(timestamp);
+            setInvalidDraft({ text: next, tooEarly: validity.rangeUnderflow });
+            onValidityChange?.(false);
+          }}
+          style={{
+            width: '100%', minWidth: 0, maxWidth: '100%', height: '100%', margin: 0, padding: 0,
+            background: 'transparent', border: 0, outline: 'none', color: colors.text,
+            fontSize: fontSize.md, fontFamily: 'inherit', colorScheme: isDark ? 'dark' : 'light',
+          }}
+        />
+      </label>
       {invalidDraft && <span id={errorId} role="alert" style={{ color: colors.danger, fontSize: fontSize.sm }}>
         {invalidDraft.tooEarly ? t('common.dateTooEarly', { first: first.replace('T', ' ') })
           : t(withTime ? 'common.invalidDateTime' : 'common.invalidDate')}

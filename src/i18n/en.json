@@ -89,6 +89,8 @@
     "notePlaceholder": "What did you buy?",
     "pickCategory": "Pick a category",
     "saved": "Saved",
+    "savedFor": "Saved for {{month}}",
+    "savedOn": "Saved for {{date}}",
     "sphere": "Sphere",
     "monthSpent": "Month",
     "inTrip": "On the trip",

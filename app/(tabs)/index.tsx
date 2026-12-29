@@ -36,6 +36,8 @@ import type { PaymentMethod, TemplateRow, TransactionType } from '../../src/db/t
 import { evalExpression, looksLikeExpression } from '../../src/lib/calc';
 import { formatAmount } from '../../src/lib/currencies';
 import { endOfMonth, startOfDay, startOfMonth } from '../../src/lib/date';
+import { fundJournalId } from '../../src/lib/fund';
+import type { SavedEntry } from '../../src/hooks/journalTarget';
 import { TRAVEL_SPHERE_ID } from '../../src/db/migrations';
 import { addTransaction } from '../../src/repositories/transactionsRepo';
 import { getSetting, setSetting } from '../../src/repositories/settingsRepo';
@@ -88,7 +90,7 @@ export default function AddTransactionScreen() {
   // The other tabs can be in front of this still-mounted draft.
   useUpdateHold(saving || !!amount || !!note || !!paymentFundId ||
     !!webTrip || spentAt !== null || method !== 'card' || pickedOptions);
-  const [savedFlash, setSavedFlash] = useState(false);
+  const [savedFlash, setSavedFlash] = useState<SavedEntry | null>(null);
   const saveLock = useRef(false);
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currencyTouched = useRef(false);
@@ -247,6 +249,15 @@ export default function AddTransactionScreen() {
     };
   }, [amountValue, currency, home, paymentFund]);
 
+  function showReceipt(id: string, date: number) {
+    setSavedFlash({ id, spentAt: date });
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+    const now = Date.now();
+    const extended = Platform.OS === 'web' &&
+      (startOfMonth(date) !== startOfMonth(now) || startOfDay(date) > startOfDay(now));
+    flashTimer.current = setTimeout(() => setSavedFlash(null), extended ? 6000 : 1800);
+  }
+
   async function onSave() {
     if (saveLock.current || !canSave || amountValue == null) return;
     saveLock.current = true;
@@ -254,11 +265,13 @@ export default function AddTransactionScreen() {
     // switch during conversion must not retarget this save to another wallet.
     const identity = captureWriteIdentity();
     setSaving(true);
+    setSavedFlash(null);
     try {
       if (paymentFund) {
         assertWriteIdentity(identity);
-        await addFundEntry({ fundId: paymentFund.id, type: 'expense', amount: amountValue,
-          note: note.trim() || null, spentAt: spentAt ?? Date.now() });
+        const date = spentAt ?? Date.now();
+        const id = await addFundEntry({ fundId: paymentFund.id, type: 'expense', amount: amountValue,
+          note: note.trim() || null, spentAt: date });
         assertWriteIdentity(identity);
         setPaymentFundId('');
         setPickedOptions(false);
@@ -266,9 +279,7 @@ export default function AddTransactionScreen() {
         setNote('');
         setSpentAt(null);
         setLinked(null);
-        setSavedFlash(true);
-        if (flashTimer.current) clearTimeout(flashTimer.current);
-        flashTimer.current = setTimeout(() => setSavedFlash(false), 1800);
+        showReceipt(fundJournalId(id), date);
         return;
       }
       if (!categoryId) return;
@@ -283,7 +294,8 @@ export default function AddTransactionScreen() {
         rateUsed = conv.rate;
       }
       assertWriteIdentity(identity);
-      await addTransaction({
+      const date = spentAt ?? Date.now();
+      const id = await addTransaction({
         type,
         paymentMethod: isExpense && Platform.OS === 'web' ? method : null,
         amount: amountValue,
@@ -296,7 +308,7 @@ export default function AddTransactionScreen() {
         amountBase,
         rateUsed,
         note: note.trim() || null,
-        spentAt: spentAt ?? undefined,
+        spentAt: date,
       });
       assertWriteIdentity(identity);
       setSetting('last_currency', currency).catch(() => {});
@@ -314,9 +326,7 @@ export default function AddTransactionScreen() {
       setNote('');
       setSpentAt(null);
       setLinked(null);
-      setSavedFlash(true);
-      if (flashTimer.current) clearTimeout(flashTimer.current);
-      flashTimer.current = setTimeout(() => setSavedFlash(false), 1800);
+      showReceipt(id, date);
     } catch (error) {
       if (error instanceof AccountIdentityMismatchError) {
         notify(t('account.changedDuringSave'));
@@ -377,6 +387,7 @@ export default function AddTransactionScreen() {
         canSave={canSave && (paymentFund ? true : !!currency && !(webTrip && loadingTrip)
           && visibleCategories.some((c) => c.id === categoryId))}
         saved={savedFlash}
+        onOpenSaved={() => setSavedFlash(null)}
         onSave={onSave}
       >
         <CategoryPicker compact key={type + selectedSphere} categories={visibleCategories} value={categoryId}

@@ -37,6 +37,7 @@ import { withTenant } from '../../server/src/db/tenant';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
 import { checkDailyEntry } from './daily-entry';
+import { checkFutureEntries } from './future-entries';
 import { checkAccountRecovery, interruptFirstSetup } from './account-recovery';
 import { checkFirstUse } from './first-use';
 import { checkAutoUpdate, nextRelease, watchHourlyCheck } from './auto-update';
@@ -734,6 +735,17 @@ async function main(): Promise<void> {
         assert.equal(Number(deposits.rows[0].spent_at), expected.depositedAt);
       });
       console.log('Daily entry passed: one purchase, trip, fund and deposit synced with exact amounts and local times');
+      const { salaryAt, purchaseAt } = await checkFutureEntries(page, ARTIFACTS);
+      await withTenant(runtime, owner, async client => {
+        const { rows } = await client.query(
+          'SELECT type, amount, spent_at FROM transactions WHERE owner_id=$1 ORDER BY spent_at', [owner]);
+        assert.equal(rows.length, 3);
+        assert.deepEqual(rows.slice(1).map(row => [row.type, Number(row.amount), Number(row.spent_at)]),
+          [['income', 7811, salaryAt], ['expense', 246, purchaseAt]]);
+        const remaining = await client.query('SELECT type FROM fund_entries WHERE owner_id=$1', [owner]);
+        assert.deepEqual(remaining.rows, [{ type: 'deposit' }]);
+      });
+      console.log('Future entries passed: January totals, year rollover and exactly one synced row per entry');
       return;
     }
     if (conflicts) {

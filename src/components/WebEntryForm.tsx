@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useContext, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { PaymentMethod, FundRow, SphereRow, TransactionType, TripRow } from '../db/types';
 import { CURRENCIES, getCurrency } from '../lib/currencies';
-import { formatDay, startOfDay } from '../lib/date';
+import { formatDay, startOfDay, startOfMonth } from '../lib/date';
+import { JournalTarget, type SavedEntry } from '../hooks/journalTarget';
 import { useTheme } from '../theme/ThemeProvider';
 import { useProductActivity } from '../providers/auth/MetricsProvider';
 import type { ProductActivity } from '../services/productActivity';
@@ -58,7 +59,8 @@ type Props = {
   onDate: (timestamp: number | null) => void;
   saving: boolean;
   canSave: boolean;
-  saved: boolean;
+  saved: SavedEntry | null;
+  onOpenSaved: () => void;
   onSave: () => Promise<void>;
   children: ReactNode;
 };
@@ -67,6 +69,7 @@ type Props = {
 export function WebEntryForm(p: Props) {
   const { t, i18n } = useTranslation();
   const router = useRouter();
+  const journalTarget = useContext(JournalTarget);
   const metrics = useProductActivity();
   const { colors, isDark } = useTheme();
   const [calendar, setCalendar] = useState(false);
@@ -88,6 +91,15 @@ export function WebEntryForm(p: Props) {
   const currentDay = p.spentAt == null || startOfDay(p.spentAt) === startOfDay(Date.now());
   const previousDay = p.spentAt != null && startOfDay(p.spentAt) === startOfDay(yesterday.getTime());
   const chosen = new Date(p.spentAt ?? Date.now());
+  const saved = !p.amount && !p.note && !calendar ? p.saved : null;
+  let receipt = t('add.saved');
+  if (saved && startOfMonth(saved.spentAt) !== startOfMonth(Date.now())) {
+    const month = new Date(saved.spentAt).toLocaleDateString(i18n.language, { month: 'long', year: 'numeric' });
+    receipt = t('add.savedFor', { month: month.replace(/\s*г\.$/, '') });
+  } else if (saved && startOfDay(saved.spentAt) > startOfDay(Date.now())) {
+    const date = new Date(saved.spentAt).toLocaleDateString(i18n.language, { day: 'numeric', month: 'long' });
+    receipt = t('add.savedOn', { date });
+  }
   const date = currentDay ? t('common.today') : previousDay ? t('add.yesterday') :
     chosen.getFullYear() === new Date().getFullYear() ? formatDay(chosen.getTime(), i18n.language) :
     chosen.toLocaleDateString(i18n.language, { day: '2-digit', month: '2-digit', year: '2-digit' });
@@ -264,8 +276,13 @@ export function WebEntryForm(p: Props) {
         </fieldset>
       </div>
       <footer>
-        {p.saved && <button className="entry-saved" aria-live="polite" onClick={() => router.push('/expenses')}>
-          {icon('checkmark-circle', colors.success)} {t('add.saved')} · {t('tabs.expenses')}
+        {saved && <button className="entry-saved" aria-live="polite" onClick={() => {
+          if (journalTarget) journalTarget.current = saved;
+          p.onOpenSaved();
+          router.push('/expenses');
+        }}>
+          {icon('checkmark-circle', colors.success)}
+          <span>{receipt} · {t('tabs.expenses')}</span>
         </button>}
         <button className="entry-save" disabled={!p.canSave || !dateValid || pasteRejected} aria-busy={p.saving}
           onClick={() => { setCalendar(false); setCalculator(false); void p.onSave(); }}>
@@ -371,7 +388,7 @@ const entryStyles = `
 .tp-entry footer { padding-block:8px 12px }
 .tp-entry .entry-save { width:100%; min-height:51px; font-size:17px; border-radius:28px; background:var(--accent); color:var(--on-accent); font-weight:600; justify-content:center }
 .tp-entry .entry-save:disabled { opacity:.52; cursor:default }
-.tp-entry .entry-saved { margin:0 auto 10px; color:var(--accent); font-size:14px }
+.tp-entry .entry-saved { margin:0 auto; padding:6px; min-height:44px; max-width:100%; color:var(--accent); font-size:15px; line-height:1.3 }
 @media (max-width:370px) {
   .tp-entry .entry-date { font-size:14px; padding:0 10px }
   .tp-entry .entry-date > div { display:none }

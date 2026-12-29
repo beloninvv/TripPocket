@@ -3,6 +3,8 @@ import type { TransactionWithCategory } from '../repositories/transactionsRepo';
 
 export const MAJOR_SPHERE_ID = 'sphere_major';
 
+export const fundJournalId = (id: string) => 'fund-entry:' + id;
+
 export function personalShare(entry: FundEntryRow): number | null {
   if (entry.type !== 'expense' || entry.is_return) return null;
   if (entry.personal_amount != null) return entry.personal_amount;

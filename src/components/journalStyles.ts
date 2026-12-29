@@ -30,6 +30,7 @@ export const journalStyles = `
 .tp-journal .journal-day > header > span { text-align:right; font-weight:540; font-variant-numeric:tabular-nums }
 .tp-journal .journal-day-card { border-radius:24px; overflow:hidden; background:var(--surface); box-shadow:var(--depth),inset 0 0 0 1px var(--hair) }
 .tp-journal .journal-row { position:relative; overflow:hidden; touch-action:pan-y }
+.tp-journal .journal-row .journal-record:focus { background:var(--soft) }
 .tp-journal .journal-row + .journal-row .journal-record::after { content:''; height:1px; position:absolute; top:0; left:67px; right:14px; background:var(--line) }
 .tp-journal .journal-record { position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:11px; text-align:left; width:100%; min-width:0; min-height:77px; padding:14px; background:var(--surface); touch-action:pan-y; user-select:none; -webkit-user-select:none }
 .tp-journal .journal-category-icon { display:flex; align-items:center; justify-content:center; width:42px; height:42px; flex:none; border-radius:15px; color:var(--journal-tint); background:color-mix(in srgb,var(--journal-tint) 13%,var(--surface)) }
