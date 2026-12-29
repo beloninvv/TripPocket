@@ -52,7 +52,7 @@
     "test:security": "node scripts/check-security.mjs",
     "test:sync": "node --import tsx --test tests/client-sync/*.test.ts",
     "test:converter": "node --import tsx --test tests/converter/*.test.ts",
-    "test:sync:e2e": "node --import tsx --test tests/client-sync/e2e/*.test.ts",
+    "test:sync:e2e": "node --import tsx scripts/run-sync-e2e.mjs",
     "test:web:e2e": "tsx tests/browser/pwa-smoke.ts",
     "phone:test": "tsx tests/manual/phone-server.ts",
     "test:phone": "tsx --test tests/manual/phone-security.test.ts",
