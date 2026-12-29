@@ -61,7 +61,9 @@ async function approveBackup(page: Page) {
   await confirm.click();
 }
 
-process.loadEnvFile(path.join(process.cwd(), 'server/.env'));
+if (!process.env.TEST_DATABASE_URL?.trim() || !process.env.TEST_MIGRATION_DATABASE_URL?.trim()) {
+  process.loadEnvFile(path.join(process.cwd(), 'server/.env'));
+}
 
 const STATIC_PORT = 8787;
 const API_PORT = 8788;
@@ -104,7 +106,9 @@ assert.ok(!handoff || (!process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIV
   'Run the synthetic device transfer separately from import and responsive tests');
 assert.ok(!useDeviceKey || !useWebKit, 'The virtual WebAuthn fixture requires Chrome');
 const ARTIFACTS = path.join(process.cwd(), 'artifacts', useDeviceKey ? 'pwa-passkey' : useWebKit ? 'pwa-webkit' : 'pwa-smoke');
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = process.platform === 'darwin'
+  ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  : chromium.executablePath();
 // Exercise the exact production CSP, not a more permissive test-only policy.
 let securityPolicies: { login: string; app: string };
 
@@ -121,7 +125,7 @@ function toTestUrl(value: string | undefined): string | undefined {
 
 function assertTestUrl(raw: string): string {
   const url = new URL(raw);
-  if (!url.pathname.startsWith('/trippocket_test')) {
+  if (url.pathname !== '/trippocket_test') {
     throw new Error('Refusing to run browser E2E against a non-test database');
   }
   if (!['127.0.0.1', 'localhost'].includes(url.hostname)) {
