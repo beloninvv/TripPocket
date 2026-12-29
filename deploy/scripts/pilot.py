@@ -2,17 +2,20 @@
 """Guarded Linux pilot deployment. No DNS, mail or tunnel calls during check."""
 import argparse
 import base64
+import errno
 import fcntl
 import http.client
 import ipaddress
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import socket
 import ssl
 import subprocess
 import sys
+import threading
 import time
 from urllib.parse import unquote
 import uuid
@@ -284,13 +287,29 @@ def connect_funnel(host):
     published_funnel(host)
 
 
-def funnel_health(host):
+def funnel_addresses(host):
     published_funnel(host)
     # A private MagicDNS response would only prove connectivity inside the tailnet.
-    addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-    require(addresses and all(ipaddress.ip_address(a[4][0]).is_global for a in addresses),
+    answers = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    addresses = {ipaddress.ip_address(a[4][0]) for a in answers}
+    require(addresses and all(ip.is_global and not ip.is_multicast and not ip.is_reserved
+                              and '%' not in str(ip) for ip in addresses),
             'expected a public Funnel DNS answer')
+    return sorted(map(str, addresses))
+
+
+def funnel_health(host):
+    funnel_addresses(host)
+    return measure_funnel(host)
+
+
+def measure_funnel(host, address=None):
     conn = http.client.HTTPSConnection(host, timeout=8)
+    if address is not None:
+        # Pin just this socket. Host, SNI and certificate validation still use
+        # the hostname. Never change resolution for the other concurrent probes.
+        conn._create_connection = lambda _, timeout, source: socket.create_connection(
+            (address, 443), timeout, source)
     start = time.monotonic()
     try:
         conn.request('GET', '/healthz')
@@ -304,6 +323,39 @@ def funnel_health(host):
                 'https_duration_seconds': round(time.monotonic() - start, 6)}
     finally:
         conn.close()
+
+
+def probe_route(host, address):
+    try:
+        return measure_funnel(host, address)['https_duration_seconds']
+    except OSError as error:
+        if error.errno in (errno.ENETUNREACH, errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL):
+            return 'unreachable'
+        return 'failed'
+    except (ValueError, KeyError, http.client.HTTPException, SystemExit):
+        # Missing HSTS or invalid response bodies must also count as failures.
+        return 'failed'
+
+
+def funnel_routes(host, timeout=12):
+    deadline = time.perf_counter() + timeout
+    addresses = funnel_addresses(host)
+    require(len(addresses) <= 12, 'unexpected number of Funnel addresses')
+    # One slow relay must not discard faster peers. This command runs in a
+    # short-lived process. A stalled TLS socket cannot hold up process exit.
+    finished = queue.Queue()
+    def measure(address):
+        finished.put((address, probe_route(host, address)))
+    for address in addresses:
+        threading.Thread(target=measure, args=(address,), daemon=True).start()
+    results = dict.fromkeys(addresses, 'failed')
+    for _ in addresses:
+        try:
+            address, result = finished.get(timeout=max(0, deadline - time.perf_counter()))
+        except queue.Empty:
+            break
+        results[address] = result
+    return results
 
 
 def edge_containers(service):
@@ -428,24 +480,25 @@ def publish_funnel(settings):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['check', 'init', 'start', 'publish', 'verify', 'close',
-                                           'funnel-health'])
+                                           'funnel-health', 'funnel-routes'])
     action = parser.parse_args().action
     require(DEPLOY == Path('/opt/trippocket/deploy') and os.geteuid() == 0,
             'run as root from /opt/trippocket/deploy')
     os.umask(0o077)
-    if action not in ('verify', 'funnel-health'):
+    if action not in ('verify', 'funnel-health', 'funnel-routes'):
         lock = Path('/run/trippocket-pilot.lock').open('a')
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     # Emergency stop must still work with an expired cert or broken config.
     if action == 'close':
         return close_edges()
-    if action in ('verify', 'funnel-health'):
+    if action in ('verify', 'funnel-health', 'funnel-routes'):
         private(DEPLOY / '.env')
         settings = config(DEPLOY / '.env')
         validate_operator(settings, config(DEPLOY / '.env.example'))
-        if action == 'funnel-health':
+        if action in ('funnel-health', 'funnel-routes'):
             require(settings['PILOT_EDGE'] == 'funnel', 'expected Funnel mode')
-            print(json.dumps(funnel_health(settings['PUBLIC_HOSTNAME'])))
+            probe_fn = funnel_health if action == 'funnel-health' else funnel_routes
+            print(json.dumps(probe_fn(settings['PUBLIC_HOSTNAME'])))
             return
         if settings['PILOT_EDGE'] == 'funnel':
             published_funnel(settings['PUBLIC_HOSTNAME'])

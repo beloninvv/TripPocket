@@ -1,5 +1,6 @@
 """Static metrics and status endpoints on a Docker-internal network."""
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import ipaddress
 import json
 from pathlib import Path
 import time
@@ -16,6 +17,26 @@ def render(sample, path, now):
     if path == '/metrics':
         lines = [f'home_{k} {v}' for k, v in data.items()]
         lines += [f'home_check{{name="{k}"}} {v}' for k, v in checks.items()]
+        routes = sample.get('funnel_routes')
+        if not isinstance(routes, dict) or len(routes) > 12:
+            routes = {}
+        for address, result in routes.items():
+            # Use canonical, unscoped IPs only. Never expose a raw label or error.
+            try:
+                ip = ipaddress.ip_address(address)
+            except ValueError:
+                continue
+            if not ip.is_global or ip.is_multicast or ip.is_reserved or str(ip) != address or '%' in address:
+                continue
+            label = f'{{address="{ip}"}}'
+            if result in ('unreachable', 'failed'):
+                status = -1 if result == 'unreachable' else 0
+            elif type(result) in (float, int) and 0 <= result <= 18:
+                status = 1
+                lines.append(f'home_pilot_funnel_route_duration_seconds{label} {result}')
+            else:
+                continue
+            lines.append(f'home_pilot_funnel_route_status{label} {status}')
         return 200, '\n'.join(lines) + '\n'
     targets = {
         '/ubuntu': data['monitor_fresh'] and all(checks.get(k) for k in ('disk', 'time', 'filter', 'ram', 'docker')),

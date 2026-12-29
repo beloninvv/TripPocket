@@ -180,6 +180,24 @@ class PilotTests(unittest.TestCase):
             self.assertTrue(m.healthy('caddy', pilot=True, measurements=metrics))
             self.assertEqual(metrics, {'tls_expiry_seconds': 1893456000, 'https_duration_seconds': 0.23})
 
+    def test_per_address_report_cannot_override_public_check_or_stay_stale(self):
+        self.stamp(m.PILOT_FUNNEL)
+        def commands(*cmd, **kwargs):
+            if cmd[-1] == 'funnel-health':
+                raise subprocess.TimeoutExpired(cmd, 32)
+            if cmd[-1] == 'funnel-routes':
+                return '{"1.1.1.1":0.2,"8.8.8.8":"failed"}'
+            return '{"status":"ok"}' if cmd[0] == 'curl' else 'healthy'
+        with patch.object(m, 'run', side_effect=commands):
+            state = {}
+            results = m.checks(state, self.now)
+            self.assertFalse(results['pilot_caddy'])
+            self.assertEqual(state['funnel_routes'], {'1.1.1.1': 0.2, '8.8.8.8': 'failed'})
+            self.assertNotIn('public_probe', state)
+            m.PILOT_FUNNEL.unlink()
+            self.assertTrue(m.checks(state, self.now)['pilot_caddy'])
+            self.assertNotIn('funnel_routes', state)
+
     def test_weekly_run_and_each_timer_required(self):
         with patch.object(m, 'run', side_effect=self.systemctl):
             self.assertTrue(m.pilot_timers(self.now))
