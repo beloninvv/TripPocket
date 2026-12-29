@@ -34,6 +34,7 @@ import { parseEnv } from '../../server/src/config/env';
 import { runMigrations as runServerMigrations } from '../../server/src/db/migrate';
 import { createPool } from '../../server/src/db/pool';
 import { withTenant } from '../../server/src/db/tenant';
+import { actions, tabs } from '../../server/src/metrics/events';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
 import { checkDailyEntry } from './daily-entry';
@@ -1239,18 +1240,29 @@ async function main(): Promise<void> {
     const eventCounts = async () => Object.fromEntries((await admin.query<{ kind: string; n: number }>(
       'SELECT kind, count(*)::int AS n FROM product_metrics_events WHERE owner_id=$1 GROUP BY kind', [me.user.id]
     )).rows.map(row => [row.kind, row.n]));
+    // Deleting Ordinary major, Delete me and the trip does not undo their creation events.
+    const beforeImport: Record<typeof actions[number], number> = {
+      income: 0, expense: 3, trip_expense: 1, fund_expense: 2,
+      fund_other: 0, fund_deposit: 1, fund_return: 1, create_fund: 1, create_trip: 1,
+    };
+    const actionCounts = (counts: Record<string, number>) =>
+      Object.fromEntries(actions.map(kind => [kind, counts[kind] ?? 0]));
+    const waitForActions = async (expected: typeof beforeImport, message: string) => {
+      // Metrics drain independently of wallet sync. The first profile visit predates the purchases.
+      let counts = await eventCounts();
+      for (let n = 0; n < 60 && actions.some(kind => (counts[kind] ?? 0) < expected[kind]); n++) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        counts = await eventCounts();
+      }
+      assert.deepEqual(actionCounts(counts), expected, message);
+      return counts;
+    };
     await page.getByTestId('metrics-state').filter({ hasText: 'Включена' }).waitFor();
-    for (let n = 0; n < 60 && !(await eventCounts()).profile; n++) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    const counts = await eventCounts();
-    for (const kind of ['tab_add', 'tab_journal', 'tab_trips', 'tab_funds', 'tab_overview', 'profile',
-      'expense', 'create_fund', 'create_trip', 'fund_expense', 'fund_deposit']) {
+    const counts = await waitForActions(beforeImport, 'each manual action counted exactly once before import');
+    for (const kind of tabs) {
       assert.ok(counts[kind]! > 0, 'missing pilot action ' + kind);
     }
     assert.equal((await activity())[0]?.days.length, 1);
-    const manualCount = (values: Record<string, number>) =>
-      ['income', 'expense', 'trip_expense', 'fund_expense'].reduce((n, k) => n + (values[k] ?? 0), 0);
     await page.getByTestId('metrics-details').click();
     await page.getByTestId('metrics-privacy').filter({ hasText: '90 дней' }).waitFor();
     assert.equal(await page.getByTestId('metrics-action').count(), 0);
@@ -1520,7 +1532,7 @@ async function main(): Promise<void> {
     else await enterPin('0123');
     await tab(page, 'Добавить').waitFor();
     console.log('4. writing offline, reloading offline, then pushing online');
-    assert.equal(manualCount(await eventCounts()), manualCount(counts), 'import and edits do not count as activity');
+    assert.deepEqual(actionCounts(await eventCounts()), beforeImport, 'import and edits do not count as activity');
     await context.setOffline(true);
     await addTransaction(page, '77', 'Offline smoke');
     // A half-open network can leave the initial request pending even when
@@ -1586,11 +1598,8 @@ async function main(): Promise<void> {
     await page.getByText('Системная', { exact: true }).click();
     await assertViewportTheme(page, 'light');
     await page.getByTestId('metrics-state').filter({ hasText: 'Включена' }).waitFor();
-    for (let n = 0; n < 60 && manualCount(await eventCounts()) === manualCount(counts); n++) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    const afterOffline = await eventCounts();
-    assert.equal(manualCount(afterOffline), manualCount(counts) + 1, 'offline expense counted exactly once');
+    const afterOffline = { ...beforeImport, expense: beforeImport.expense + 1 };
+    await waitForActions(afterOffline, 'offline expense counted exactly once');
     assert.deepEqual((await activity()).map(a => a.days.length).sort(), [0, 1]);
     const rowsA2 = await withTenant(runtime, me.user.id, (client) =>
       client.query<{ amount: string }>(
@@ -1795,8 +1804,18 @@ async function main(): Promise<void> {
       console.log('ok: imported backup round-trips without changing business rows and reaches PostgreSQL');
     }
 
+    // Trips was last visited before the first counts check. Its new visit follows
+    // any import events in the FIFO queue, and the API replies only after commit.
+    await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/api/metrics/events') && r.status() === 204 &&
+        r.request().postDataJSON().events.some((event: { kind: string }) => event.kind === 'tab_trips'),
+        { timeout: 6000 }),
+      tab(page, 'Поездки').click(),
+    ]);
+    assert.deepEqual(actionCounts(await eventCounts()), afterOffline, 'history import must not add actions');
+
     console.log('7b. an available service worker update waits for the current wallet');
-    if (!page.url().endsWith('/settings')) await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('button', { name: 'Настройки', exact: true }).click();
     nextBuild = await nextRelease(currentDist);
     rollout = 'ready';
     await page.getByText('Проверить обновления', { exact: true }).click();
