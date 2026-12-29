@@ -16,8 +16,59 @@ async function repo(t) {
   const git = (...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
   git('init', '-q', '--template=');
   const put = async (name, body) => writeFile(join(cwd, name), body);
-  const check = () => spawnSync(process.execPath, [script], { cwd, env, encoding: 'utf8' });
+  const check = (...args) => spawnSync(process.execPath, [script, ...args], { cwd, env, encoding: 'utf8' });
   return { git, put, check };
+}
+
+test('history scan catches a removed export without changing the index or logging private details', async t => {
+  const { put, git, check } = await repo(t);
+  const commit = () => git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+    'commit', '-qm', 'Fixture');
+  await put('safe.json', '{}');
+  git('add', '.');
+  commit();
+  assert.equal(check('--history').status, 0);
+  const file = 'private-name.txt';
+  await put(file, JSON.stringify({ transactions: [{ note: 'hidden-marker' }], categories: [] }));
+  git('add', file);
+  commit();
+  git('rm', '-q', file);
+  commit();
+  await put('unrelated.txt', 'local');
+  git('add', '.');
+  const before = git('ls-files', '-s', '-z');
+  assert.equal(check().status, 0);
+  const result = check('--history');
+  assert.equal(result.status, 1);
+  assert.doesNotMatch(result.stdout + result.stderr, /private-name|hidden-marker/);
+  assert.equal(git('ls-files', '-s', '-z'), before);
+});
+
+test('history scan refuses a shallow checkout even if the latest snapshot is clean', async t => {
+  const { put, git, check } = await repo(t);
+  await put('safe.txt', 'ok');
+  git('add', '.');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Fixture');
+  assert.equal(check('--history').status, 0);
+  await put('.git/shallow', git('rev-parse', 'HEAD'));
+  assert.equal(check('--history').status, 2);
+});
+
+for (const name of ['report.ipynb', 'trippocket-backup-renamed.json']) {
+  test('history scan rechecks an unchanged blob under ' + name, async t => {
+    const { put, git, check } = await repo(t);
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@example.invalid');
+    await put(name, '{}');
+    git('add', '.');
+    git('commit', '-qm', 'Blocked file');
+    // rev-list visits the safe name first, then the original name of the same blob.
+    git('mv', name, 'ordinary.json');
+    git('commit', '-qm', 'Renamed');
+    assert.equal(check().status, 0);
+    assert.equal(check('--history').status, 1);
+    assert.equal(check('--unknown').status, 2);
+  });
 }
 
 test('checks the staged blob, not a local replacement, and logs neither path nor contents', async t => {
