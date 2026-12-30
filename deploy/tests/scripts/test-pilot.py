@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,10 @@ def refused(fn, *args):
         assert 'synthetic-password' not in str(error)
         return
     raise AssertionError(f'{fn.__name__} accepted an invalid pilot')
+
+
+def interrupted(signum, frame):
+    raise SystemExit(128 + signum)
 
 
 defaults = pilot.config(deploy / '.env.example')
@@ -189,14 +194,25 @@ with tempfile.TemporaryDirectory(prefix='trippocket-pilot-') as name:
                            '\n:8080 {\n respond "{header.X-Forwarded-For}|{header.X-Forwarded-Proto}|'
                            '{header.CF-Connecting-IP}"\n}\n')
     direct_file.chmod(0o644)
-    container = subprocess.check_output([
-        'docker', 'run', '-d', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
-        '--user', '10001:10001', '--tmpfs', '/tmp', '-e', 'XDG_CONFIG_HOME=/tmp/config',
-        '-e', 'XDG_DATA_HOME=/tmp/data', '-e', 'PUBLIC_HOSTNAME=pilot.wallet.test',
-        '-v', f'{direct_file}:/etc/caddy/Caddyfile:ro', defaults['CADDY_IMAGE'],
-    ], text=True).strip()
+    label = f'trippocket.ci.caddy={uuid.uuid4().hex}'
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    for sig in signals:
+        signal.signal(sig, interrupted)
     try:
-        curl = ['docker', 'run', '--rm', '--network', 'container:' + container]
+        # Finish registration before handling a cancellation. Otherwise the
+        # daemon could create Caddy after the cleanup already queried its label.
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+        try:
+            container = subprocess.check_output([
+                'docker', 'run', '-d', '--rm', '--label', label, '--network', 'none',
+                '--read-only', '--cap-drop', 'ALL', '--user', '10001:10001', '--tmpfs', '/tmp',
+                '-e', 'XDG_CONFIG_HOME=/tmp/config', '-e', 'XDG_DATA_HOME=/tmp/data',
+                '-e', 'PUBLIC_HOSTNAME=pilot.wallet.test',
+                '-v', f'{direct_file}:/etc/caddy/Caddyfile:ro', defaults['CADDY_IMAGE'],
+            ], text=True, start_new_session=True, timeout=120).strip()
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        curl = ['docker', 'run', '--rm', '--label', label, '--network', 'container:' + container]
         redirect = subprocess.check_output(curl + [
             defaults['CURL_IMAGE'], '-fsSI', '--retry', '3', '--retry-connrefused',
             '--resolve', 'pilot.wallet.test:8081:127.0.0.1', 'http://pilot.wallet.test:8081/login/',
@@ -213,5 +229,10 @@ with tempfile.TemporaryDirectory(prefix='trippocket-pilot-') as name:
         ], text=True)
         assert result == '127.0.0.1|https|'
     finally:
-        subprocess.run(['docker', 'rm', '-f', container], check=True, stdout=subprocess.DEVNULL)
+        for sig in signals:
+            signal.signal(sig, signal.SIG_IGN)
+        ids = subprocess.check_output(['docker', 'ps', '-aq', '--no-trunc', '--filter', f'label={label}'],
+                                      text=True).split()
+        if ids:
+            subprocess.run(['docker', 'rm', '-f', *ids], check=True, stdout=subprocess.DEVNULL)
 print('ok: isolated pilot configuration, PWA, direct TLS, Funnel and tunnel profiles')

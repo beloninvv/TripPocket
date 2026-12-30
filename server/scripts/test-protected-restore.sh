@@ -4,31 +4,42 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-npm run build
-export POSTGRES_PASSWORD TRIPPOCKET_APP_PASSWORD TRIPPOCKET_MIGRATOR_PASSWORD
-POSTGRES_PASSWORD=$(openssl rand -hex 21)
-TRIPPOCKET_APP_PASSWORD=$(openssl rand -hex 23)
-TRIPPOCKET_MIGRATOR_PASSWORD=$(openssl rand -hex 24)
-tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
-cid=$(docker run --rm -d --tmpfs /var/lib/postgresql/data:rw -e POSTGRES_PASSWORD -e TRIPPOCKET_APP_PASSWORD -e TRIPPOCKET_MIGRATOR_PASSWORD -p 127.0.0.1::5432 -v "$PWD/docker/init:/docker-entrypoint-initdb.d:ro" postgres:16-alpine)
-trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -rf -- "$tmp"' EXIT
-port=$(docker port "$cid" 5432/tcp|cut -d: -f2)
-for i in {1..30}; do
-  if docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-[[ "$port" =~ ^[0-9]+$ ]] || exit 1
-export TEST_DATABASE_URL="postgres://trippocket_app:$TRIPPOCKET_APP_PASSWORD@127.0.0.1:$port/trippocket_test"
-export TEST_MIGRATION_DATABASE_URL="postgres://trippocket_migrator:$TRIPPOCKET_MIGRATOR_PASSWORD@127.0.0.1:$port/trippocket_test"
-export DATABASE_URL="$TEST_DATABASE_URL" MIGRATION_DATABASE_URL="$TEST_MIGRATION_DATABASE_URL" ADMIN_DATABASE_URL="$TEST_MIGRATION_DATABASE_URL" DATABASE_SSL_MODE=disable NODE_ENV=test ENV_FILE=/dev/null
-export SYNC_NEXT_KEY_FILE="$tmp/first"
-openssl rand 32 > "$SYNC_NEXT_KEY_FILE"
+source ../scripts/ci/postgres.sh
+ci_postgres_init
+if [[ -n ${TRIPPOCKET_CI_WORKER:-} ]]; then
+  tmp=$(docker exec "$TRIPPOCKET_CI_WORKER" mktemp -d /tmp/trippocket-restore.XXXXXXXXXX)
+  [[ $tmp =~ ^/tmp/trippocket-restore\.[a-zA-Z0-9]{10}$ ]] || exit 1
+  worker_tmp=$tmp
+else
+  npm run build
+  tmp=$pg_tmp
+fi
+ci_postgres_start docker/init/00-roles.sh
+export DATABASE_URL="$TEST_DATABASE_URL" MIGRATION_DATABASE_URL="$TEST_MIGRATION_DATABASE_URL" ADMIN_DATABASE_URL="$TEST_MIGRATION_DATABASE_URL" DATABASE_SSL_MODE=disable NODE_ENV=test
+export SYNC_NEXT_KEY_FILE="$tmp/first" OLD_SCHEMA="$tmp/old"
+
+restore_exec() {
+  if [[ -n ${TRIPPOCKET_CI_WORKER:-} ]]; then
+    docker exec -i -w /work/server -e ENV_FILE -e NODE_ENV -e DATABASE_SSL_MODE \
+      -e DATABASE_URL -e MIGRATION_DATABASE_URL -e ADMIN_DATABASE_URL \
+      -e SYNC_NEXT_KEY_FILE -e SYNC_WRAPPING_KEY_FILE -e OLD_SCHEMA "$TRIPPOCKET_CI_WORKER" "$@"
+  else
+    "$@"
+  fi
+}
+
+# Create only disposable keys and migration fixtures, in the same filesystem as Node.
+restore_exec sh -eu -c '
+  umask 077
+  head -c 32 /dev/urandom > "$1/first"
+  head -c 32 /dev/urandom > "$1/second"
+  mkdir "$OLD_SCHEMA"
+  cp migrations/00[1-9]_*.sql migrations/01[01]_*.sql "$OLD_SCHEMA/"
+' sh "$tmp"
+
 # Upgrade a realistic 011 database before checking a fresh restore. Do not
 # assume existing pilot accounts enrolled in the old optional tracker.
-mkdir "$tmp/old"
-cp migrations/00[1-9]_*.sql migrations/01[01]_*.sql "$tmp/old/"
-OLD_SCHEMA="$tmp/old" node --input-type=module <<'JS'
+restore_exec node --input-type=module <<'JS'
 import { runMigrations } from './dist/db/migrate.js';
 import assert from 'node:assert/strict';
 const result = await runMigrations({ connectionString: process.env.MIGRATION_DATABASE_URL,
@@ -43,7 +54,7 @@ INSERT INTO product_metrics_consent(owner_id, since)
   SELECT id, (now() AT TIME ZONE 'Europe/Moscow')::date - 1 FROM "user" WHERE id <> 'restore-user';
 INSERT INTO product_metrics_days(owner_id,day) SELECT owner_id,since FROM product_metrics_consent;
 SQL
-node dist/db/migrate-cli.js
+restore_exec node dist/db/migrate-cli.js
 docker exec -i "$cid" psql -U postgres -d trippocket_test -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 BEGIN
@@ -58,9 +69,9 @@ END $$;
 INSERT INTO product_metrics_events (owner_id, delivery, day, platform, kind)
   VALUES ('restore-user', gen_random_uuid(), (now() AT TIME ZONE 'Europe/Moscow')::date, 'ios', 'expense');
 SQL
-node dist/cli/admin.js metrics erase off@example.test
+restore_exec node dist/cli/admin.js metrics erase off@example.test
 echo "Upgraded 011, enrolled invited accounts without backfill and excluded probe"
-node --input-type=module <<'JS'
+restore_exec node --input-type=module <<'JS'
 import { Pool } from 'pg';
 import { pushOperations } from './dist/sync/service.js';
 import { normalizeOperation } from './dist/sync/entities.js';
@@ -78,14 +89,13 @@ for (let i = 0; i < changes.length; i += 75) {
 }
 await db.end();
 JS
-node dist/cli/protect-sync.js enable --dry-run
-node dist/cli/protect-sync.js enable --apply
+restore_exec node dist/cli/protect-sync.js enable --dry-run
+restore_exec node dist/cli/protect-sync.js enable --apply
 export SYNC_WRAPPING_KEY_FILE="$SYNC_NEXT_KEY_FILE" SYNC_NEXT_KEY_FILE="$tmp/second"
-openssl rand 32 > "$SYNC_NEXT_KEY_FILE"
-node dist/cli/protect-sync.js rotate --apply
+restore_exec node dist/cli/protect-sync.js rotate --apply
 docker exec "$cid" createdb -U postgres -O trippocket_migrator trippocket_test_restored
 export DATABASE_URL="${TEST_DATABASE_URL}_restored" MIGRATION_DATABASE_URL="${TEST_MIGRATION_DATABASE_URL}_restored" ADMIN_DATABASE_URL="${TEST_MIGRATION_DATABASE_URL}_restored"
-node dist/db/migrate-cli.js
+restore_exec node dist/db/migrate-cli.js
 docker exec "$cid" pg_dump -U postgres -d trippocket_test --format=custom --data-only \
   --no-owner --no-privileges --exclude-table-data=public.schema_migrations \
   --exclude-table='public.product_metrics_*' \
@@ -97,7 +107,7 @@ docker exec "$cid" pg_dump -U postgres -d trippocket_test --format=custom --data
   "SELECT count(*) FROM account_metrics_exclusions WHERE owner_id='excluded'")" = 1 ]]
 echo "Restored operator exclusion, no usage history or generation"
 docker exec "$cid" pg_dump -U postgres --data-only trippocket_test_restored | awk '/PRIVATE_RESTORE_MARKER/{n++} END{if(n) exit 1;print "No plaintext marker in logical dump"}'
-node --input-type=module <<'JS'
+restore_exec node --input-type=module <<'JS'
 import { Pool } from 'pg';
 import { pullChanges } from './dist/sync/service.js';
 import { readWrappingKey, StorageProtectionError } from './dist/sync/protection.js';

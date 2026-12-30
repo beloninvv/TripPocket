@@ -2,7 +2,7 @@
 const { chromium } = require('playwright-core'),
   assert = require('node:assert/strict');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch({ executablePath: chromium.executablePath(), headless: true });
   try {
     for (const width of [320, 390, 728, 1240]) {
       const page = await browser.newPage({ viewport: { width, height: 960 } });

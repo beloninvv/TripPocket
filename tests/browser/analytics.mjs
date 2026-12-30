@@ -33,7 +33,7 @@ try {
   proc.stdin.write(JSON.stringify(html) + '\n');
   const { origin, ticket } = JSON.parse((await started)[0]);
   browser = useWebKit ? await webkit.launch() : await chromium.launch({
-    executablePath: process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    executablePath: chromium.executablePath(),
   });
   const context = await browser.newContext({ viewport: { width: 1110, height: 840 } });
   const page = await context.newPage();

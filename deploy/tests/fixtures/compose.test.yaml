@@ -4,6 +4,13 @@
 # request. Marking the egress network internal keeps the API and backup jobs
 # off the public internet, and the /etc/hosts pins make any accidental
 # Turnstile/SMTP attempt fail on loopback inside the API container.
+
+# Bake may omit Compose's own image labels. Any service rebuilding either
+# shared tag must keep the same owner, including one-off restore jobs.
+x-test-build: &test-build
+  labels:
+    trippocket.ci.stack: "${COMPOSE_PROJECT_NAME}"
+
 services:
   restrepo:
     profiles: ["remote"]
@@ -14,10 +21,25 @@ services:
       - remote_repo:/data
     networks:
       - egress
+  migrate:
+    build: *test-build
   api:
+    build: *test-build
     extra_hosts:
       - "challenges.cloudflare.com:127.0.0.1"
       - "smtp.trippocket.test:127.0.0.1"
+  backup:
+    build: *test-build
+  prune:
+    build: *test-build
+  ops-check:
+    build: *test-build
+  restore-migrate:
+    build: *test-build
+  restore-data:
+    build: *test-build
+  restore-api:
+    build: *test-build
 networks:
   egress:
     internal: true

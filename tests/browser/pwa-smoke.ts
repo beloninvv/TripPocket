@@ -3,10 +3,10 @@
  *
  * It serves the production `dist-web-pilot/` export and proxies `/api/*` to a
  * real Fastify app backed by the disposable `trippocket_test` database. The
- * pages run in local Chrome by default. PWA_BROWSER=webkit selects a local
+ * pages run in Playwright Chromium by default. PWA_BROWSER=webkit selects a local
  * Playwright WebKit installation with a fresh temporary profile. Set
- * PWA_WEBAUTHN=1 for Chrome's virtual platform authenticator on localhost.
- * PWA_HANDOFF=1 runs only the two-profile WebKit to Chrome transfer check.
+ * PWA_WEBAUTHN=1 for Chromium's virtual platform authenticator on localhost.
+ * PWA_HANDOFF=1 runs only the two-profile WebKit to Chromium transfer check.
  * PWA_SIGNUP=1 exercises enrollment with a test challenge and in-memory mail.
  * PWA_HISTORY=1 imports a synthetic multi-year wallet and exercises its reports.
  * PWA_DAILY=1 checks calculator edits, local dates, swipe cancellation and the saved record.
@@ -109,12 +109,10 @@ assert.ok(!signup || (!handoff && !useDeviceKey && !process.env.PWA_IMPORT_FILE 
 const useWebKit = handoff || process.env.PWA_BROWSER === 'webkit';
 assert.ok(!handoff || (!process.env.PWA_IMPORT_FILE && process.env.PWA_RESPONSIVE !== '1'),
   'Run the synthetic device transfer separately from import and responsive tests');
-assert.ok(!useDeviceKey || !useWebKit, 'The virtual WebAuthn fixture requires Chrome');
+assert.ok(!useDeviceKey || !useWebKit, 'The virtual WebAuthn fixture requires Chromium');
 const ARTIFACTS = path.join(process.cwd(), 'artifacts', useDeviceKey ? 'pwa-passkey' : useWebKit ? 'pwa-webkit' : 'pwa-smoke');
-const CHROME = process.platform === 'darwin'
-  ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-  : chromium.executablePath();
-// Exercise the exact production CSP, not a more permissive test-only policy.
+const CHROMIUM = chromium.executablePath();
+// Keep Caddy's policies, restricting only the app's rate requests in the test server.
 let securityPolicies: { login: string; app: string };
 
 function toTestUrl(value: string | undefined): string | undefined {
@@ -296,6 +294,39 @@ async function waitForOtp(mailer: FakeMailer, email: string, from: number): Prom
   throw new Error(`No OTP message for ${email}`);
 }
 
+function assertLocalConnections(policy: string): void {
+  const directives = policy.split(';').map(part => part.trim()).filter(part => /^connect-src\b/i.test(part));
+  assert.deepEqual(directives, ["connect-src 'self'"], 'The test app must block all external rate requests');
+}
+
+const checkedRateContexts = new WeakSet<BrowserContext>();
+
+async function checkRateIsolation(page: Page): Promise<void> {
+  if (checkedRateContexts.has(page.context())) return;
+  // Use a different loopback port so a broken CSP cannot send the probe to the provider.
+  // A rejected fetch alone could just be CORS or a network failure.
+  const policy = await page.evaluate(origin => new Promise<string>((resolve, reject) => {
+    const stop = new AbortController();
+    const timer = setTimeout(() => {
+      stop.abort();
+      reject(new Error('Missing enforced connect-src violation'));
+    }, 5000);
+    document.addEventListener('securitypolicyviolation', event => {
+      if (event.effectiveDirective !== 'connect-src' || event.disposition !== 'enforce' ||
+          new URL(event.blockedURI).origin !== origin) return;
+      clearTimeout(timer);
+      stop.abort();
+      resolve(event.originalPolicy);
+    }, { signal: stop.signal });
+    void fetch(origin + '/v6/latest/RUB', { credentials: 'omit' }).then(
+      () => reject(new Error('Cross-origin rates probe escaped the app CSP')),
+      () => { /* Wait for the browser's CSP event. */ },
+    );
+  }), `http://127.0.0.1:${API_PORT}`);
+  assertLocalConnections(policy);
+  checkedRateContexts.add(page.context());
+}
+
 async function login(page: Page, mailer: FakeMailer, email: string, locked = false): Promise<void> {
   const before = mailer.messages.length;
   await page.locator('#email').waitFor({ timeout: 60_000 });
@@ -309,6 +340,7 @@ async function login(page: Page, mailer: FakeMailer, email: string, locked = fal
     timeout: 60_000,
   });
   await page.getByText(locked ? 'Введите PIN' : 'Новая запись', { exact: true }).waitFor({ timeout: 90_000 });
+  await checkRateIsolation(page);
 }
 
 function tab(page: Page, name: string) {
@@ -384,7 +416,7 @@ async function checkDeviceTransfer(first: Page, mailer: FakeMailer, email: strin
   await prepare(first, '0123');
   await first.close();
   console.log('Transfer: first profile closed after syncing both records');
-  const other = await chromium.launch({ executablePath: CHROME, headless: true });
+  const other = await chromium.launch({ executablePath: CHROMIUM, headless: true });
   try {
     const clean = await other.newContext({
       viewport: { width: 412, height: 915 }, locale: 'ru-RU', isMobile: true, hasTouch: true,
@@ -421,7 +453,7 @@ async function checkDeviceTransfer(first: Page, mailer: FakeMailer, email: strin
   await original.setOffline(true);
   const final = await reopen(original, '0123');
   await checkJournal(final, false);
-  console.log('Transfer passed: WebKit → clean Chrome → WebKit, distinct PINs, offline deletion persisted');
+  console.log('Transfer passed: WebKit → clean Chromium → WebKit, distinct PINs, offline deletion persisted');
 }
 
 // People install from the sign-in page as well as from the wallet. A shortcut
@@ -449,7 +481,11 @@ async function main(): Promise<void> {
   const caddy = await readFile(path.join(process.cwd(), 'deploy/Caddyfile'), 'utf8');
   const policies = [...caddy.matchAll(/Content-Security-Policy "([^"\n]+)"/g)];
   if (policies.length !== 2) throw new Error('Expected the login and app Caddy security policies');
-  securityPolicies = { login: policies[0]![1]!, app: policies[1]![1]! };
+  // Serve the same restriction to every profile and cached shell. Playwright routing
+  // would disable the HTTP cache and interfere with WebKit's SQLite worker.
+  const appPolicy = policies[1]![1]!.replace("connect-src 'self' https://open.er-api.com;", "connect-src 'self';");
+  assertLocalConnections(appPolicy);
+  securityPolicies = { login: policies[0]![1]!, app: appPolicy };
   const runtimeUrl = assertTestUrl(
     (process.env.TEST_DATABASE_URL ?? '').trim() ||
       toTestUrl(process.env.DATABASE_URL) ||
@@ -573,7 +609,7 @@ async function main(): Promise<void> {
       });
     } else {
       browser = await chromium.launch({
-        executablePath: CHROME,
+        executablePath: CHROMIUM,
         headless: true,
         args: ['--no-sandbox', '--disable-dev-shm-usage'],
       });
@@ -777,7 +813,7 @@ async function main(): Promise<void> {
     }
     if (conflicts) {
       const owner: string = await page.evaluate(async () => (await (await fetch('/api/me')).json()).user.id);
-      return await checkSettingConflicts(page, CHROME, ARTIFACTS, p => login(p, mailer, emailA), addTransaction,
+      return await checkSettingConflicts(page, CHROMIUM, ARTIFACTS, p => login(p, mailer, emailA), addTransaction,
         (entity, key) => withTenant(runtime, owner, async client => {
           const journal = await client.query(
             'SELECT count(*) AS n FROM sync_journal WHERE owner_id=$1 AND entity=$2 AND ($3::text IS NULL OR record_key=$3)',

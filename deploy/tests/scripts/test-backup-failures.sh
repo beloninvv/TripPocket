@@ -3,18 +3,44 @@
 # No database, external network, real credentials or host dump files are used.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
+. "$ROOT/scripts/ci/postgres.sh"
+. "$ROOT/scripts/ci/image.sh"
+LABEL="trippocket.ci.backup=$(openssl rand -hex 16)"
+VOLUME=
 TEMP=$(mktemp -d "${TMPDIR:-/tmp}/trippocket-backup-test.XXXXXX")
-VOLUME="trippocket-backup-test-$(date +%s)-$$"
-IMAGE=trippocket-backup-review:local
 cleanup() {
   result=$?
-  trap - EXIT INT TERM
-  docker volume rm "$VOLUME" >/dev/null 2>&1 || true
-  rm -rf "$TEMP"
+  trap - EXIT
+  trap '' HUP INT TERM
+  failed=0
+  # A signal may arrive before the CLI returns the new volume's name.
+  containers=$(docker ps -aq --no-trunc --filter "label=$LABEL") || failed=1
+  for id in $containers; do
+    ci_container_id "$id" && docker rm -f "$id" >/dev/null || failed=1
+  done
+  volume=$(docker volume ls -q --filter "label=$LABEL") || failed=1
+  if [ -n "$volume" ]; then
+    ci_container_id "$volume" && [ "$volume" = "${VOLUME:-$volume}" ] &&
+      docker volume rm "$volume" >/dev/null || failed=1
+  fi
+  ci_remove_image "$LABEL" "$TEMP/backup.iid" || failed=1
+  rm -rf "$TEMP" || failed=1
+  if [ "$failed" != 0 ]; then
+    echo "Failed to clean up disposable backup test $LABEL" >&2
+    if [ "$result" = 0 ]; then result=1; fi
+  fi
   exit "$result"
 }
-trap cleanup EXIT INT TERM
-docker build -q -t "$IMAGE" "$ROOT/deploy/backup" >/dev/null
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+IMAGE=$(docker build -q --label "$LABEL" --iidfile "$TEMP/backup.iid" \
+  --build-arg "POSTGRES_IMAGE=$CI_POSTGRES_IMAGE" "$ROOT/deploy/backup")
+case "$IMAGE" in
+  sha256:*) ci_container_id "${IMAGE#sha256:}" || exit 1 ;;
+  *) echo 'Expected a Docker image ID.' >&2; exit 1 ;;
+esac
 mkdir -p "$TEMP/fixtures"
 cat > "$TEMP/fixtures/pg_dump" <<'SH'
 #!/bin/sh
@@ -47,12 +73,14 @@ RESTIC_KEEP_WEEKLY=1
 PATH=/fixtures:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ENV
 chmod 0600 "$TEMP/test.env"
-docker volume create "$VOLUME" >/dev/null
-docker run --rm --network none --user 0:0 --entrypoint sh \
+VOLUME=$(docker volume create --label "$LABEL")
+ci_container_id "$VOLUME" && [ "$(docker volume ls -q --filter "label=$LABEL")" = "$VOLUME" ] ||
+  { echo 'Expected a new disposable backup volume.' >&2; exit 1; }
+docker run --rm --label "$LABEL" --network none --user 0:0 --entrypoint sh \
   -v "$VOLUME:/backup" "$IMAGE" -c \
   'mkdir -p /backup/state /backup/repo; chown -R 999:999 /backup; chmod 0700 /backup'
 run() {
-  docker run --rm --network none --read-only --cap-drop ALL \
+  docker run --rm --label "$LABEL" --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --tmpfs /tmp \
     --env-file "$TEMP/test.env" -e "DUMP_FAIL=${DUMP_FAIL:-0}" \
     -v "$VOLUME:/backup" -v "$TEMP/fixtures:/fixtures:ro" "$IMAGE" "$@"

@@ -19,19 +19,7 @@ SECRETS="$TEST_ROOT/secrets"
 TLS="$TEST_ROOT/secrets/tls"
 CADDY_PORT="$PORT"
 
-cleanup() {
-  status=$?
-  trap - EXIT INT TERM
-  if [ -n "${PROJECT:-}" ]; then
-    dc --profile tunnel --profile maintenance --profile restore --profile remote \
-      down -v --remove-orphans >/dev/null 2>&1 || true
-  fi
-  if [ -n "${TEST_ROOT:-}" ]; then
-    rm -rf "$TEST_ROOT"
-  fi
-  exit "$status"
-}
-trap cleanup EXIT INT TERM
+. "$SCRIPT_DIR/cleanup-stack.sh"
 
 printf 'PGPASSWORD=%s\n' "$(cat "$SECRETS/postgres_admin_password")" > "$SECRETS/admin.env"
 printf 'PGPASSWORD=%s\n' "$(cat "$SECRETS/trippocket_app_password")" > "$SECRETS/app.env"

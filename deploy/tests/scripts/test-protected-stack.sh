@@ -8,14 +8,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PATHS=$("$SCRIPT_DIR/setup-env.sh")
 . "$PATHS"
 
-cleanup() {
-  result=$?
-  trap - EXIT INT TERM
-  dc --profile remote --profile maintenance --profile restore down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -rf "$TEST_ROOT"
-  exit "$result"
-}
-trap cleanup EXIT INT TERM
+. "$SCRIPT_DIR/cleanup-stack.sh"
 
 export COMPOSE_ENV_FILE="$STACK_ENV" COMPOSE_FILE COMPOSE_EXTRA_FILE="$TEST_OVERRIDE" COMPOSE_PROJECT_NAME="$PROJECT"
 export TRIPPOCKET_KEY_PATH="$TEST_ROOT/active.key"
