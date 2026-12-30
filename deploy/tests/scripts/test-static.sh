@@ -16,7 +16,7 @@ CONFIG_JSON="$TEST_ROOT/compose-config.json"
 dc --profile tunnel --profile maintenance --profile restore config --format json > "$CONFIG_JSON"
 
 info "compose model"
-python3 - "$CONFIG_JSON" <<'PY'
+python3 - "$CONFIG_JSON" "$PROJECT" <<'PY'
 import json, sys
 
 with open(sys.argv[1]) as handle:
@@ -31,6 +31,20 @@ expected = {
 missing = expected - set(services)
 if missing:
     raise SystemExit(f"missing services: {sorted(missing)}")
+
+project = sys.argv[2]
+local_builds = {
+    "server": ("migrate", "api", "restore-migrate", "restore-api"),
+    "backup": ("backup", "prune", "ops-check", "restore-data"),
+}
+for image, names in local_builds.items():
+    for name in names:
+        service = services[name]
+        if service.get("image") != f"{project}-{image}:local":
+            raise SystemExit(f"{name} must build the test project's {image} tag")
+        if service.get("build", {}).get("labels", {}).get("trippocket.ci.stack") != project:
+            raise SystemExit(f"{name} lacks the test project's trippocket.ci.stack build label")
+print("ok: all local builds use project-specific tags and ownership labels")
 
 def published(service):
     return [

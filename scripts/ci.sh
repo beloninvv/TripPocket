@@ -147,7 +147,7 @@ stop_worker() {
 }
 
 remove_worker() {
-  local id attempt
+  local id attempt remaining
   # An interrupted docker run can return before the daemon lists the worker.
   for attempt in 1 2 3 4; do
     id=$(docker ps -aq --no-trunc --filter "label=$worker_label") || return 1
@@ -158,21 +158,24 @@ remove_worker() {
   stop_worker "$id" || return 1
   # --rm can finish asynchronously after the container stops.
   for attempt in 1 2 3 4 5; do
-    id=$(docker ps -aq --no-trunc --filter "label=$worker_label") || return 1
-    [[ -n $id ]] || return 0
+    remaining=$(docker ps -aq --no-trunc --filter "label=$worker_label") || return 1
+    if [[ -z $remaining ]]; then
+      printf '%s\n' "$id"
+      return 0
+    fi
     sleep 1 || return 1
   done
   return 1
 }
 
 cleanup() {
-  local status=$? failed=0
+  local status=$? failed=0 stopped_worker
   trap - EXIT
   trap '' HUP INT TERM
   if [[ -n ${worker_label:-} ]]; then
-    remove_worker || failed=1
+    stopped_worker=$(remove_worker) || failed=1
     remove_worker_network || failed=1
-    ci_remove_image "$worker_label" "$tmp/worker.iid" || failed=1
+    ci_remove_image "$worker_label" "$tmp/worker.iid" "$stopped_worker" || failed=1
   fi
   cd / || failed=1
   rm -rf -- "$tmp" && [[ ! -e $tmp ]] || failed=1

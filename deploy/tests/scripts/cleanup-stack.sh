@@ -28,7 +28,7 @@ cleanup_stack() {
     for tag in "$PROJECT-server:local" "$PROJECT-backup:local"; do
       if image=$(docker image ls --quiet "$tag"); then
         [ -n "$image" ] || continue
-        owner=$(docker image inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$tag") || owner=
+        owner=$(docker image inspect --format '{{index .Config.Labels "trippocket.ci.stack"}}' "$tag") || owner=
         if [ "$owner" = "$PROJECT" ]; then
           docker image rm "$tag" >/dev/null || failed=1
         else
