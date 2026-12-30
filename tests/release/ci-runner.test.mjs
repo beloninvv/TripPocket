@@ -190,28 +190,84 @@ test('deploy cleanup removes both local tags only with the explicit stack build 
   }
 });
 
-test('CI exit trap passes only the confirmed stopped worker ID to image cleanup', t => {
+test('CI starts the worker without automatic removal', t => {
+  const result = runCleanup(t, 'scripts/ci.sh', { ID: 'd'.repeat(64) }, `
+    source ./cleanup.sh
+    tmp=$TEST_ROOT
+    mkdir -p scripts/ci
+    : > scripts/ci/image.sh
+    : > scripts/ci/Dockerfile
+    echo 1.2.3 > .nvmrc
+    openssl() { echo "\${ID:0:32}"; }
+    check_worker_network() { :; }
+    docker() {
+      case "$*" in
+        "build "*) echo "sha256:$ID" ;;
+        "network create "*) echo "$ID" ;;
+        "run "*) echo "$*" >&3; echo "$ID" ;;
+        "cp "*|"exec "*) ;;
+        *) echo "Unexpected: $*" >&3; return 99 ;;
+      esac
+    }
+    start_worker
+  `, '/bin/bash');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^run .*--label trippocket\.ci=worker /);
+  assert.doesNotMatch(result.stdout, / --rm(?:[\s=]|$)/);
+});
+
+test('CI exit trap removes the confirmed worker before cleaning up its image', t => {
   const worker = 'c'.repeat(64);
-  for (const owner of ['run', 'other']) {
-    const result = runCleanup(t, 'scripts/ci.sh', { TRIPPOCKET_CI_WORKER: worker, OWNER: owner }, `
+  function run(state, fault = '', status = 0) {
+    return runCleanup(t, 'scripts/ci.sh', {
+      TRIPPOCKET_CI_WORKER: fault === 'interrupted' ? undefined : worker,
+      LISTED: fault === 'id' ? worker.slice(0, -1) + 'd' : worker,
+      STATE: state, FAULT: fault, STATUS: String(status),
+      OWNER: fault === 'owner' ? 'other' : 'run',
+    }, `
       source ./cleanup.sh
       tmp=$TEST_ROOT
       worker_label=trippocket.ci.run=run
-      stopped=no
       rm() { rmdir "$TEST_ROOT"; }
-      ci_remove_image() { echo "\${3:-}" >&3; }
+      sleep() { :; }
+      ci_remove_image() { echo "image \${3:-}" >&3; [[ -e removed ]]; }
       docker() {
         case "$*" in
-          "ps "*) if [[ $stopped == no ]]; then echo "$TRIPPOCKET_CI_WORKER"; fi ;;
-          "inspect --type container "*" $TRIPPOCKET_CI_WORKER") echo "$TRIPPOCKET_CI_WORKER worker $OWNER running" ;;
-          "stop --time 10 $TRIPPOCKET_CI_WORKER") echo stop >&3; stopped=yes ;;
+          # A stopped container keeps its image in use however long CI polls.
+          "ps "*" label=$worker_label")
+            if [[ $FAULT == interrupted && ! -e polled ]]; then : > polled; return 0; fi
+            if [[ ! -e removed ]]; then echo "$LISTED"; fi ;;
+          "inspect --type container "*" $LISTED") echo "$LISTED worker $OWNER $STATE" ;;
+          "stop --time 10 $LISTED")
+            echo stop >&3
+            [[ $FAULT != stop ]] || return 1
+            STATE=exited ;;
+          "rm $LISTED")
+            echo rm >&3
+            [[ $STATE != running && $FAULT != rm ]] || return 1
+            if [[ $FAULT != stillListed ]]; then : > removed; fi ;;
           *) echo "Unexpected: $*" >&3; return 99 ;;
         esac
       }
       trap cleanup EXIT
+      exit "$STATUS"
     `, '/bin/bash');
-    assert.equal(result.status, owner === 'run' ? 0 : 1, result.stderr);
-    assert.equal(result.stdout, owner === 'run' ? `stop\n${worker}\n` : '\n');
+  }
+  for (const state of ['running', 'created', 'exited']) {
+    const result = run(state);
+    assert.equal(result.stdout, (state === 'running' ? 'stop\n' : '') + `rm\nimage ${worker}\n`, state);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const interrupted = run('running', 'interrupted', 143);
+  assert.equal(interrupted.stdout, `stop\nrm\nimage ${worker}\n`);
+  assert.equal(interrupted.status, 143, interrupted.stderr);
+  for (const [fault, status, trace] of [
+    ['owner', 0, ''], ['id', 0, ''], ['stop', 0, 'stop\n'],
+    ['rm', 0, 'stop\nrm\n'], ['stillListed', 0, 'stop\nrm\n'], ['rm', 23, 'stop\nrm\n'],
+  ]) {
+    const result = run('running', fault, status);
+    assert.equal(result.stdout, trace, fault);
+    assert.equal(result.status, status || 1, result.stderr);
   }
 });
 

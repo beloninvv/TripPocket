@@ -138,10 +138,8 @@ stop_worker() {
     '{{.Id}} {{index .Config.Labels "trippocket.ci"}} {{index .Config.Labels "trippocket.ci.run"}} {{.State.Status}}' \
     "$id") || return 1
   case "$info" in
-    # An interrupted docker run may leave a container that never started.
-    "$id worker ${worker_label#*=} created") docker rm "$id" >/dev/null ;;
     "$id worker ${worker_label#*=} running") docker stop --time 10 "$id" >/dev/null ;;
-    "$id worker ${worker_label#*=} exited") ;; # --rm is already in progress.
+    "$id worker ${worker_label#*=} created"|"$id worker ${worker_label#*=} exited") ;;
     *) return 1 ;;
   esac
 }
@@ -156,26 +154,29 @@ remove_worker() {
     sleep 1 || return 1
   done
   stop_worker "$id" || return 1
-  # --rm can finish asynchronously after the container stops.
-  for attempt in 1 2 3 4 5; do
-    remaining=$(docker ps -aq --no-trunc --filter "label=$worker_label") || return 1
-    if [[ -z $remaining ]]; then
-      printf '%s\n' "$id"
-      return 0
-    fi
-    sleep 1 || return 1
-  done
-  return 1
+  # Wait for explicit removal before releasing the image. Docker's automatic
+  # removal can outlast docker stop when the writable layer is large.
+  docker rm "$id" >/dev/null || return 1
+  remaining=$(docker ps -aq --no-trunc --filter "label=$worker_label") || return 1
+  [[ -z $remaining ]] || return 1
+  printf '%s\n' "$id"
 }
 
 cleanup() {
-  local status=$? failed=0 stopped_worker
+  local status=$? failed=0 removed_worker worker_clean=0
   trap - EXIT
   trap '' HUP INT TERM
   if [[ -n ${worker_label:-} ]]; then
-    stopped_worker=$(remove_worker) || failed=1
+    if removed_worker=$(remove_worker); then
+      worker_clean=1
+    else
+      echo "Could not verify removal of worker $worker_label. Keeping its image." >&2
+      failed=1
+    fi
     remove_worker_network || failed=1
-    ci_remove_image "$worker_label" "$tmp/worker.iid" "$stopped_worker" || failed=1
+    if (( worker_clean )); then
+      ci_remove_image "$worker_label" "$tmp/worker.iid" "$removed_worker" || failed=1
+    fi
   fi
   cd / || failed=1
   rm -rf -- "$tmp" && [[ ! -e $tmp ]] || failed=1
@@ -211,7 +212,7 @@ start_worker() {
   network_id=$(docker network create --driver bridge --label "$worker_label" "$worker_network")
   [[ $network_id =~ ^[0-9a-f]{64}$ ]] || fail 'Invalid Docker network ID.'
   worker_network_id=$network_id
-  TRIPPOCKET_CI_WORKER=$(docker run --rm --init -d --shm-size=1g --security-opt=no-new-privileges \
+  TRIPPOCKET_CI_WORKER=$(docker run --init -d --shm-size=1g --security-opt=no-new-privileges \
     --add-host open.er-api.com:127.0.0.1 --add-host challenges.cloudflare.com:127.0.0.1 \
     --network "$worker_network" --label trippocket.ci=worker --label "$worker_label" -w /work "$image" sleep infinity)
   [[ $TRIPPOCKET_CI_WORKER =~ ^[0-9a-f]{64}$ ]] || fail 'Invalid Docker worker ID.'

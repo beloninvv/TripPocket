@@ -29,8 +29,7 @@ ci_remove_image() (
     [ -z "$error" ] || printf '%s\n' "$error" >&2
     [ "$status" != 0 ] || exit 0
 
-    # Classic Docker can still hold the image after --rm hides the worker
-    # from docker ps. Retry only that conflict with our confirmed worker.
+    # Retry only a stale Docker image reference to our confirmed worker.
     [ "$attempt" -lt 4 ] && [ "${label%%=*}" = trippocket.ci.run ] &&
       [ "${#worker}" = 64 ] || exit "$status"
     case "$worker" in *[!0-9a-f]*) exit "$status" ;; esac
