@@ -271,12 +271,21 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await button('Отмена').tap();
   await page.locator('.tp-trip-overview').tap();
   await check('trip-report', page.locator('.report-mode select'));
+  // A background trip sync reloads the empty funds list and unmounts its guide.
+  // Finish the sync before measuring the guide's layout.
+  await page.locator('.report .tp-profile').tap();
+  await visible('Синхронизировать').tap();
+  const syncDone = page.getByRole('alert').filter({ hasText: 'Синхронизация завершена' });
+  await syncDone.waitFor();
+  await visible('Синхронизировано').waitFor();
+  await syncDone.waitFor({ state: 'hidden' });
   await tab('Копилки');
   await check('funds-empty', button('Новая копилка'));
   await page.locator('.tp-funds .tp-how').tap();
   await sheet.locator('.sheet-main').tap();
   await sheet.locator('.sheet-main').tap();
-  await check('guide-fund', sheet.locator('.sheet-main'));
+  const takeBack = sheet.getByRole('button', { name: /^Вернуть себе\s/ });
+  await check('guide-fund', sheet.locator('.sheet-main').and(takeBack));
   await sheet.locator('.tp-sheet-close').tap();
   await button('Новая копилка').tap();
   await page.getByPlaceholder('Например, ремонт').fill('Путешествие вокруг света');
