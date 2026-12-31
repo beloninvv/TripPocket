@@ -401,6 +401,11 @@
   },
   "categories": {
     "common": "Shared",
+    "search": "Search categories",
+    "searchHint": "Search all groups",
+    "sphereGroup": "Area “{{name}}”",
+    "allGroups": "All groups",
+    "noMatches": "No categories found. Try a different name.",
     "inUse": "This category is used by entries or templates.",
     "sphereInUse": "Move or remove this area's categories and entries first.",
     "duplicate": "This name already exists in this group.",
