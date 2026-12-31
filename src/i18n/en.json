@@ -2,6 +2,7 @@
   "appleJournal": {
     "searchToggle": "Search journal",
     "filterToggle": "Journal filters",
+    "removeFilter": "Remove filter “{{name}}”",
     "fundActions": "Fund actions",
     "fundDetails": "Plan and details",
     "chartRange": "Balance history period",

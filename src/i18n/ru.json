@@ -2,6 +2,7 @@
   "appleJournal": {
     "searchToggle": "Поиск по журналу",
     "filterToggle": "Фильтры журнала",
+    "removeFilter": "Снять фильтр «{{name}}»",
     "fundActions": "Действия с копилкой",
     "fundDetails": "План и данные",
     "chartRange": "Период динамики баланса",
