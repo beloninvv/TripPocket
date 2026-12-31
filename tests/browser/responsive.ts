@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import type { Locator, Page } from 'playwright-core';
+import { checkFundGuideSync } from './fund-guide-sync';
 import { assertViewportTheme } from './viewport-theme';
 
 const profiles = [
@@ -264,6 +265,8 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await page.locator('.trip-form-budget input').fill('1234567,89');
   await check('trip-form', page.locator('.trip-form-dates input').last());
   await keyboard('trip-form', page.locator('.trip-form-budget input'), button('Создать'));
+  // Keep the trip local through the layout checks, regardless of browser speed.
+  await page.context().setOffline(true);
   await button('Создать').tap();
   await check('trips', page.locator('.tp-trip-overview'));
   await page.locator('.tp-trip-edit').tap();
@@ -271,22 +274,9 @@ export async function runResponsiveSuite(page: Page, directory: string, signIn: 
   await button('Отмена').tap();
   await page.locator('.tp-trip-overview').tap();
   await check('trip-report', page.locator('.report-mode select'));
-  // A background trip sync reloads the empty funds list and unmounts its guide.
-  // Finish the sync before measuring the guide's layout.
-  await page.locator('.report .tp-profile').tap();
-  await visible('Синхронизировать').tap();
-  const syncDone = page.getByRole('alert').filter({ hasText: 'Синхронизация завершена' });
-  await syncDone.waitFor();
-  await visible('Синхронизировано').waitFor();
-  await syncDone.waitFor({ state: 'hidden' });
   await tab('Копилки');
   await check('funds-empty', button('Новая копилка'));
-  await page.locator('.tp-funds .tp-how').tap();
-  await sheet.locator('.sheet-main').tap();
-  await sheet.locator('.sheet-main').tap();
-  const takeBack = sheet.getByRole('button', { name: /^Вернуть себе\s/ });
-  await check('guide-fund', sheet.locator('.sheet-main').and(takeBack));
-  await sheet.locator('.tp-sheet-close').tap();
+  await checkFundGuideSync(page, action => check('guide-fund', action));
   await button('Новая копилка').tap();
   await page.getByPlaceholder('Например, ремонт').fill('Путешествие вокруг света');
   await check('fund-form', button('Сохранить'));

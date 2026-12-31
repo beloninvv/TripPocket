@@ -19,6 +19,10 @@ export function WebFunds({ funds, entries, loading }: {
   const { colors, isDark } = useTheme();
   const router = useRouter();
   const [showArchive, setShowArchive] = useState(false);
+  const [initialLoad, setInitialLoad] = useState(loading);
+  useEffect(() => {
+    if (!loading) setInitialLoad(false);
+  }, [loading]);
   const archiveCount = funds.filter(fund => fund.is_archived).length;
   const archived = showArchive && archiveCount > 0;
   useEffect(() => {
@@ -46,7 +50,7 @@ export function WebFunds({ funds, entries, loading }: {
   };
 
   return (
-    <section className="tp-page tp-funds" aria-label={t('funds.title')}>
+    <section className="tp-page tp-funds" aria-label={t('funds.title')} aria-busy={loading}>
       <style>{styles}</style>
       <div className="tp-content">
         <header className="tp-head">
@@ -59,14 +63,27 @@ export function WebFunds({ funds, entries, loading }: {
             <ProfileButton />
           </div>
         </header>
-        {!!funds.length && <HowItWorks topic="fund" />}
+        {/* Keep the same guide mounted across refreshes, even if the first fund arrives. */}
+        {initialLoad && !funds.length ? <div className="fund-loading" role="status">{t('common.loading')}</div> : (
+          <div className={funds.length ? 'fund-guide' : 'fund-empty'}>
+            {!funds.length && <>
+              <FundGarden />
+              <h2>{t('guide.fundEmpty')}</h2>
+              <p>{t('guide.fundEmptyHint')}</p>
+              <button type="button" className="fund-empty-create" aria-label={t('funds.new')} onClick={create}>
+                <Ionicons name="add" size={20} color={colors.onPrimary} />{t('funds.new')}
+              </button>
+            </>}
+            <HowItWorks topic="fund" />
+          </div>
+        )}
         {archiveCount > 0 && <div className="fund-switch" role="group" aria-label={t('funds.title')}>
           <button type="button" aria-pressed={!archived} onClick={() => setShowArchive(false)}>{t('funds.active')}</button>
           <button type="button" aria-pressed={archived} onClick={() => setShowArchive(true)}>
             {t('funds.archive')} · {archiveCount}
           </button>
         </div>}
-        {loading && !funds.length ? <div className="fund-loading" role="status">{t('common.loading')}</div> :
+        {!!funds.length && (
           items.length ? (
             <>
               {archived && <p className="fund-intro">{t('funds.archiveHint')}</p>}
@@ -121,17 +138,8 @@ export function WebFunds({ funds, entries, loading }: {
                 })}
               </div>
             </>
-          ) : archiveCount ? <p className="fund-intro">{t('funds.noActive')}</p> : (
-            <div className="fund-empty">
-              <FundGarden />
-              <h2>{t('guide.fundEmpty')}</h2>
-              <p>{t('guide.fundEmptyHint')}</p>
-              <button type="button" className="fund-empty-create" aria-label={t('funds.new')} onClick={create}>
-                <Ionicons name="add" size={20} color={colors.onPrimary} />{t('funds.new')}
-              </button>
-              <HowItWorks topic="fund" />
-            </div>
-          )}
+          ) : <p className="fund-intro">{t('funds.noActive')}</p>
+        )}
       </div>
     </section>
   );
@@ -211,6 +219,7 @@ const styles = `
 .tp-funds .fund-movement b { color:var(--ink); font-size:14px; font-weight:500; overflow-wrap:anywhere }
 .tp-funds .fund-target { margin-left:auto; text-align:right }
 .tp-funds .fund-loading { color:var(--sub); padding:50px 0; text-align:center; font-size:14px }
+.tp-funds .fund-guide button.tp-how { display:flex; margin:-7px 0 12px }
 .tp-funds .fund-empty { display:flex; align-items:center; flex-direction:column; padding:24px 0 28px; text-align:center }
 .tp-funds .fund-empty h2 { margin:13px 0 10px; color:var(--ink); font-size:21px; font-weight:550; line-height:1.3; letter-spacing:-.04em }
 .tp-funds .fund-empty p { max-width:284px; margin:0 0 26px; font-size:14px; color:var(--sub); line-height:1.65 }
