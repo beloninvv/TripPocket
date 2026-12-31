@@ -25,7 +25,7 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium, webkit, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import { chromium, webkit, type Browser, type BrowserContext, type Dialog, type Page } from 'playwright-core';
 import assert from 'node:assert/strict';
 
 import { buildApp } from '../../server/src/app';
@@ -37,6 +37,7 @@ import { withTenant } from '../../server/src/db/tenant';
 import { actions, tabs } from '../../server/src/metrics/events';
 import { assertDisposableTestDatabase } from '../../server/tests/helpers/test-database';
 import { runResponsiveSuite } from './responsive';
+import { checkCategorySearch } from './category-search';
 import { checkDailyEntry } from './daily-entry';
 import { checkFutureEntries } from './future-entries';
 import { checkAccountRecovery, interruptFirstSetup } from './account-recovery';
@@ -652,7 +653,8 @@ async function main(): Promise<void> {
         return original(input, init);
       };
     });
-    if (!conflicts && !daily) page.on('dialog', (dialog) => void dialog.accept().catch(() => {}));
+    const acceptDialog = (dialog: Dialog) => void dialog.accept().catch(() => {});
+    if (!conflicts && !daily) page.on('dialog', acceptDialog);
     page.on('console', (message) => {
       if (message.type() === 'error') {
         console.log(`[browser console] ${message.text()}`);
@@ -1446,6 +1448,12 @@ async function main(): Promise<void> {
       await tools.getByText(label, { exact: true }).waitFor();
     }
     await page.screenshot({ path: path.join(ARTIFACTS, 'custom-sphere.png') });
+    page.off('dialog', acceptDialog);
+    try {
+      await checkCategorySearch(page, ARTIFACTS);
+    } finally {
+      page.on('dialog', acceptDialog);
+    }
     await tools.getByRole('button', { name: 'Готово' }).click();
     await page.getByText('Синхронизировать', { exact: true }).click();
     await page.getByText('Синхронизировано', { exact: true }).waitFor({ timeout: 60_000 });

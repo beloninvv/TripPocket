@@ -57,7 +57,20 @@ export function WebJournal(p: Props) {
   const [revealedId, setRevealedId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   useUpdateHold(!!deleting || !!revealedId || (searchOpen && !!p.query));
-  const filtered = p.typeFilter !== null || p.sphereFilter !== null || p.query.trim().length > 0;
+  const typeOptions = [
+    [null, t('common.all')], ['expense', t('overview.expense')], ['income', t('overview.income')],
+  ] as const;
+  function sphereLabel(sphere?: SphereRow) {
+    if (!sphere) return t('add.sphere');
+    const name = sphere.name.trim().toLowerCase();
+    return typeOptions.some(([, label]) => label.toLowerCase() === name)
+      ? `${t('add.sphere')} · ${sphere.name}` : sphere.name;
+  }
+  // A sphere already implies expenses. Show only the user's explicit choice.
+  const activeFilter = p.sphereFilter !== null
+    ? sphereLabel(p.spheres.find(sphere => sphere.id === p.sphereFilter))
+    : typeOptions.find(([type]) => type !== null && type === p.typeFilter)?.[1] ?? null;
+  const filtered = activeFilter !== null || p.query.trim().length > 0;
   const pending = p.transactions.some(tx => tx.fund_operation === 'purchase' && tx.fund_share == null);
   const awaitingRows = p.loading && p.transactions.length === 0;
   const { days, expenses, income, missing } = useMemo(() => {
@@ -168,7 +181,6 @@ export function WebJournal(p: Props) {
             <strong className="journal-positive">{awaitingRows ? '…' : '+' + formatAmount(income, p.home)}</strong>
           </div>
         </div>
-        {filtered && <div className="journal-summary-caption"><button className="journal-reset" onClick={p.onReset}>{t('expenses.reset')}</button></div>}
         {pending && <p className="journal-warning" role="status">{t('payment.missing')}</p>}
         {missing > 0 && <p className="journal-warning" role="status">
           <Ionicons name="information-circle-outline" size={17} color={colors.warning} />
@@ -183,7 +195,7 @@ export function WebJournal(p: Props) {
               <Ionicons name="search-outline" size={21} color="currentColor" />
             </button>
             <button type="button" className="journal-tool" aria-label={t('appleJournal.filterToggle')}
-              aria-expanded={filtersOpen} aria-controls="journal-filters" aria-pressed={p.typeFilter !== null || p.sphereFilter !== null}
+              aria-expanded={filtersOpen} aria-controls="journal-filters" aria-pressed={activeFilter !== null}
               onClick={() => setFiltersOpen(!filtersOpen)}>
               <Ionicons name="options-outline" size={21} color="currentColor" />
             </button>
@@ -198,15 +210,22 @@ export function WebJournal(p: Props) {
           </button>}
         </div>}
         {filtersOpen && <div id="journal-filters" className="journal-filters" aria-label={t('expenses.filters')}>
-          {([
-            [null, t('common.all')], ['expense', t('overview.expense')], ['income', t('overview.income')],
-          ] as const).map(([type, label]) => <button key={type ?? 'all'}
+          {typeOptions.map(([type, label]) => <button key={type ?? 'all'}
             aria-pressed={p.typeFilter === type && p.sphereFilter === null}
             onClick={() => p.onTypeFilter(type)}>{label}</button>)}
           {p.spheres.map((sphere) => <button key={sphere.id} aria-pressed={p.sphereFilter === sphere.id}
             onClick={() => p.onSphereFilter(p.sphereFilter === sphere.id ? null : sphere.id)}>
-            {sphere.name}
+            {sphereLabel(sphere)}
           </button>)}
+        </div>}
+        {filtered && <div className="journal-active-filters">
+          {!filtersOpen && activeFilter !== null && <button type="button" className="journal-remove-filter"
+            aria-label={t('appleJournal.removeFilter', { name: activeFilter })} title={activeFilter}
+            onClick={() => p.sphereFilter !== null ? p.onSphereFilter(null) : p.onTypeFilter(null)}>
+            <span>{activeFilter}</span>
+            <Ionicons name="close" size={16} color="currentColor" />
+          </button>}
+          <button type="button" className="journal-reset" onClick={p.onReset}>{t('expenses.reset')}</button>
         </div>}
         {awaitingRows ? <div className="journal-loading" role="status">
           {t('common.loading')}
@@ -215,7 +234,7 @@ export function WebJournal(p: Props) {
             size={28} color={colors.primary} /></span>
           <h2>{t(filtered ? 'expenses.noMatches' : 'expenses.empty')}</h2>
           <p>{t(filtered ? 'expenses.noMatchesHint' : 'expenses.emptyHint')}</p>
-          <button onClick={filtered ? p.onReset : p.onAdd}>{t(filtered ? 'expenses.reset' : 'add.title')}</button>
+          {!filtered && <button onClick={p.onAdd}>{t('add.title')}</button>}
         </div> : <div className="journal-days" aria-busy={p.loading}>
           {visibleDays.map((day) => <section key={day.date} className="journal-day">
             <header>

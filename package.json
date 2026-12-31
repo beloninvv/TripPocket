@@ -64,7 +64,7 @@
     "react-native-svg": {
       "css-select": "7.0.0"
     },
-    "glob": "14.0.9",
-    "minimatch": "11.0.23"
+    "glob": "15.0.14",
+    "minimatch": "11.0.26"
   }
 }

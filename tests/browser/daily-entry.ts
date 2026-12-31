@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import type { Locator, Page } from 'playwright-core';
 import { drag } from './gestures';
+import { checkJournalFilters } from './journal-filters';
 
 async function invalidDate(field: Locator, save: Locator, value: string) {
   await field.fill(value);
@@ -113,6 +114,7 @@ export async function checkDailyEntry(page: Page, artifacts: string) {
   const item = row.locator('.journal-record');
   const action = row.locator('.journal-delete');
   await item.waitFor();
+  await checkJournalFilters(page, artifacts);
   // At a 390px viewport, 18% of the row is ~63px, between the 38px threshold and 84px limit.
   await drag(page, item, .8, .62);
   await row.locator('.journal-delete:enabled').waitFor();

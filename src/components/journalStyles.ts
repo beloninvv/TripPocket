@@ -6,8 +6,11 @@ export const journalStyles = `
 .tp-journal .journal-summary > div > span { color:var(--sub); font-size:14px }
 .tp-journal .journal-summary strong { font-size:clamp(20px,6.1vw,26px); font-weight:630; letter-spacing:-.043em; overflow-wrap:anywhere; line-height:1.2 }
 .tp-journal .journal-positive { color:var(--positive) }
-.tp-journal .journal-summary-caption { display:flex; justify-content:flex-end; min-height:30px }
-.tp-journal .journal-reset { color:var(--accent); font-size:14px; min-height:36px }
+.tp-journal .journal-active-filters { display:flex; align-items:center; gap:10px; margin-top:10px }
+.tp-journal .journal-remove-filter { display:flex; align-items:center; gap:6px; min-width:0; min-height:38px; padding:7px 10px 7px 13px; border-radius:24px; background:var(--soft); color:var(--accent); font-size:14px; font-weight:550 }
+.tp-journal .journal-remove-filter > span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.tp-journal .journal-remove-filter > div { flex:none }
+.tp-journal .journal-reset { margin-left:auto; flex:none; color:var(--accent); font-size:14px; min-height:38px }
 .tp-journal .journal-warning { display:flex; align-items:flex-start; gap:7px; margin:10px 0; font-size:14px; color:var(--sub); line-height:1.45 }
 .tp-journal .journal-warning > div { flex:none }
 .tp-journal .journal-tools { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:13px 0 3px; min-height:42px }
